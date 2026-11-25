@@ -1,5 +1,25 @@
 # Changes compared to the original code
 
+## V7.6.5 - lethal body shots on the head-only server (built on v7.6.1)
+
+The server rule changed on 25 Nov. Up to the 18:49 session every 100+ damage body hit on me was survived (body damage
+always restored). From 22:04, 3 of 3 killed me (113 chest, 142 / 138 stomach from an AWP), and two chest hits of 68 in
+one tick killed me too. Meanwhile 17 chest hits of 27 on one player over 20 s didn't kill. So body damage he survives
+is given back, and body damage that kills counts. Opponents used this (4 of my 6 deaths at 22:12 were body kills);
+forced head-only never allowed a body shot.
+
+- `Lethal_Body.hpp`: on a head-only server, health = 100 minus the head damage of this life, minus the body damage of
+  the last 0.5 s (hits close together add up before the restore). Every lethal body hit seen on the server, by anyone,
+  is checked against a player_death. Two survivals, and more survivals than kills, switch the fallback off for the
+  session (the old full-restore mode). Replayed on the logs, hits on me only: off in the full-restore sessions, on at
+  22:04 and 22:12 (6 of 6 lethal body hits killed). The log shows it as `LETHAL BODY` lines.
+- Head stays first. When no head shot is possible, the body hitscan runs on a head-only server only if the weapon can
+  do his health to the stomach at all, and fires only when the traced damage after armor is at least his health. A
+  deagle (26-39 body damage here) never qualifies at full health.
+- Predicted shots at lag-breakers aim at the body (stomach) when one chest hit kills him (mainly the AWP). Led shots
+  hit the body 20% and the head 2% of about 6,600 times in all logs. The 1000-unit cap is unchanged.
+- `Lethal body fallback 0` in the menu (Body_Aim_Lethal) turns all of it off. tests/lethal_body.cpp: 13 checks.
+
 ## Reverted to V7.6.1 again (25 Nov, after the v7.6.4 session)
 
 v7.6.4 session 21:56-22:04: head-only switched off only at 22:03:20 and fired no body-fallback shot, so it changed
