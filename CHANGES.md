@@ -1,5 +1,13 @@
 # Changes compared to the original code
 
+## Reverted to V7.6.1 again (25 Nov, after the v7.6.4 session)
+
+v7.6.4 session 21:56-22:04: head-only switched off only at 22:03:20 and fired no body-fallback shot, so it changed
+nothing in play. But it showed the premise was wrong. From 22:00:02 to 22:00:22, 17 chest hits on NIGHT1717 (about 450
+damage) did not kill him, so the server restores body damage. The body kills come from hits faster than the restore
+or on low health. Forced head-only is right for this server. Source and `Release/Compitator_Ware.cpl` are v7.6.1 again
+(tag `v7.6.1-best`). `Compitator_Ware_v7_6_4.cpl` and tag `v7.6.4` remain for reference.
+
 ## V7.6.4 - body aim once body kills are seen (built on v7.6.1)
 
 Source is v7.6.1 (tag `v7.6.1-best`) plus only this change. Prediction_Poses stays 0.

@@ -1062,9 +1062,7 @@ void Aimbot_Scan_And_Fire(Command_Structure* Command, void* Local_Player, void* 
 			}
 
 			// Headshot-only: no led head shots from far away (Extrapolate_Maximum_Distance)
-			// v7.6.4: tied to leading the head, not to head-only mode, so a server where body kills (Headshot_Only_Active
-			// 0 after body kills) keeps the cap while the led point is still his head (Prefer_Body false)
-			if (Prefer_Body(Candidate_Number) == 0 && Interface_Extrapolate_Maximum_Distance.Floating_Point > 0.f)
+			if (Headshot_Only_Active() == 1 && Interface_Extrapolate_Maximum_Distance.Floating_Point > 0.f)
 			{
 				float Far = Interface_Extrapolate_Maximum_Distance.Floating_Point;
 				if (__builtin_powf(Candidate_Data->Update_Origin[0] - Local_Origin[0], 2.f) + __builtin_powf(Candidate_Data->Update_Origin[1] - Local_Origin[1], 2.f) + __builtin_powf(Candidate_Data->Update_Origin[2] - Local_Origin[2], 2.f) > Far * Far)
