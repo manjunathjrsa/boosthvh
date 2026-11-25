@@ -1,0 +1,761 @@
+__int32 Anti_Bruteforce_Angles_Count;
+
+float* Anti_Bruteforce_Angles;
+
+__int32 Anti_Bruteforce_Index;
+
+// Anti_Aim_Learn (below)
+
+void Anti_Aim_Note_State();
+
+void Anti_Aim_Forget_States();
+
+// Hidden anti-aim choices must not share a predictable random stream with observable choices such as packet-group
+// length. Use Windows' system generator first; it is designed for unpredictable output and does not expose a small
+// recoverable state. The independent xorshift states below are compatibility fallbacks only.
+
+bool Anti_Aim_System_Random_U32(unsigned __int32* Value)
+{
+	using System_Random_Type = BOOLEAN(WINAPI*)(void*, unsigned long);
+
+	static System_Random_Type System_Random = []() -> System_Random_Type
+	{
+		HMODULE Library = GetModuleHandleA("advapi32.dll");
+
+		if (Library == nullptr)
+		{
+			Library = LoadLibraryA("advapi32.dll");
+		}
+
+		return Library == nullptr ? nullptr : (System_Random_Type)GetProcAddress(Library, "SystemFunction036");
+	}();
+
+	return System_Random != nullptr && System_Random(Value, sizeof(*Value)) != 0;
+}
+
+unsigned __int32 Anti_Aim_Random_U32()
+{
+	unsigned __int32 Value;
+
+	if (Anti_Aim_System_Random_U32(&Value))
+	{
+		return Value;
+	}
+
+	static unsigned __int64 State;
+
+	if (State == 0)
+	{
+		LARGE_INTEGER Counter;
+
+		QueryPerformanceCounter(&Counter);
+
+		State = (unsigned __int64)Counter.QuadPart ^ ((unsigned __int64)GetTickCount() << 32) ^ (unsigned __int32)&State;
+
+		if (State == 0)
+		{
+			State = 0x9e3779b97f4a7c15ull;
+		}
+	}
+
+	State ^= State >> 12;
+
+	State ^= State << 25;
+
+	State ^= State >> 27;
+
+	return (unsigned __int32)((State * 2685821657736338717ull) >> 32);
+}
+
+// Packet-group length jitter (Copy_Command.hpp, Choke_Jitter). Its output is observable (every enemy sees my packet
+// intervals), so it has its own stream: not the CRT rand() (an LCG whose state follows from a few outputs, so a
+// fakelag predictor could reconstruct the next lengths), and not the hidden stream above (the two must not correlate).
+// Same xorshift64*, seeded separately with a different constant mixed in.
+
+unsigned __int32 Choke_Random_U32()
+{
+	unsigned __int32 Value;
+
+	if (Anti_Aim_System_Random_U32(&Value))
+	{
+		return Value;
+	}
+
+	static unsigned __int64 State;
+
+	if (State == 0)
+	{
+		LARGE_INTEGER Counter;
+
+		QueryPerformanceCounter(&Counter);
+
+		State = ((unsigned __int64)Counter.QuadPart * 0xd1b54a32d192ed03ull) ^ ((unsigned __int64)GetCurrentThreadId() << 32) ^ (unsigned __int32)&State;
+
+		if (State == 0)
+		{
+			State = 0xbf58476d1ce4e5b9ull;
+		}
+	}
+
+	State ^= State >> 12;
+
+	State ^= State << 25;
+
+	State ^= State >> 27;
+
+	return (unsigned __int32)((State * 2685821657736338717ull) >> 32);
+}
+
+void Anti_Bruteforce_Set_Angles(Interface_Structure* Interface)
+{
+	Anti_Bruteforce_Angles_Count = 1;
+
+	Anti_Bruteforce_Angles = (float*)__builtin_realloc(Anti_Bruteforce_Angles, Anti_Bruteforce_Angles_Count * sizeof(float));
+
+	Anti_Bruteforce_Angles[Anti_Bruteforce_Angles_Count - 1] = atof(Interface->String);
+
+	char* String = __builtin_strchr(Interface->String, ',');
+
+	Set_Anti_Bruteforce_Angles_Label:
+	{
+		if (String != nullptr)
+		{
+			Anti_Bruteforce_Angles_Count += 1;
+
+			Anti_Bruteforce_Angles = (float*)__builtin_realloc(Anti_Bruteforce_Angles, Anti_Bruteforce_Angles_Count * sizeof(float));
+
+			String = (char*)((unsigned __int32)String + 1);
+
+			Anti_Bruteforce_Angles[Anti_Bruteforce_Angles_Count - 1] = atof(String);
+
+			String = __builtin_strchr(String, ',');
+
+			goto Set_Anti_Bruteforce_Angles_Label;
+		}
+	}
+
+	Anti_Bruteforce_Index = 0;
+
+	Anti_Aim_Forget_States();
+}
+
+// Fake_Pitch: a second hidden state next to the desync angle, the real pitch.
+// The user command carries the pitch in 16 bits (steps of 0.0055 degrees), and the server's rule is "over 180: subtract
+// 360", then clamp to [-90, 90]. Exactly 180 is not over 180, so it becomes +90: looking down. One step more (180.0055)
+// becomes -179.99, so -90: looking up. Other clients receive the pitch in 11 bits (steps of 0.176 degrees), where both
+// values are the same number (about 180.09, see Update_Animation.hpp). So an enemy can't tell whether the head is
+// tilted down or up, and a cheat that always corrects this value to "down" aims at a head that isn't there.
+// Only used with Angle_X 180. It changes together with the desync angle (below).
+
+__int8 Anti_Bruteforce_Pitch_Up;
+
+constexpr float Anti_Bruteforce_Pitch_Up_Offset = 0.008f;
+
+__int8 Anti_Bruteforce_Real_Pitch_Up()
+{
+	return Interface_Fake_Pitch.Integer == 1 && Anti_Bruteforce_Pitch_Up == 1;
+}
+
+// Mode 1: step to the next angle (used when an enemy hits me); with Fake_Pitch the pitch changes every full round
+
+void Anti_Bruteforce_Switch()
+{
+	Anti_Bruteforce_Index = (Anti_Bruteforce_Index + 1) % Anti_Bruteforce_Angles_Count;
+
+	if (Anti_Bruteforce_Index == 0)
+	{
+		Anti_Bruteforce_Pitch_Up ^= 1;
+	}
+
+	wprintf(L"[ + ] Anti_Bruteforce -> %f\n", Anti_Bruteforce_Angles[Anti_Bruteforce_Index]);
+
+	Anti_Aim_Note_State();
+}
+
+// Modes 2 and 3: jump to a random state. A state is an angle, or with Fake_Pitch an angle and a pitch (down / up).
+// The current state can be drawn again: "always a different one" told the enemy something (with two angles, that
+// after every shot of his I'm on the other side), a draw from all states tells him nothing.
+
+// Anti_Aim_Learn: the friends' resolvers learn which of my states hits, so this learns back. Per enemy (and for all of
+// them, index 0), each state counts the shots he fired at me and his head hits. The next state is the one with the
+// lowest sampled head-hit rate (Thompson sampling: a guess drawn around each state's rate, wider the less is known), so
+// a clearly worse state is left and an unknown one still gets tried. One draw in four is plain random, so the choice
+// never settles into something his resolver can learn. Counts are halved past 60 shots (300 for everyone): his
+// resolver adapts as well.
+// Whose numbers: the enemy the anti-aim faces (Anti_Aim_Primary, set by Anti_Aim_Compute_Base).
+// The hit is booked on the state I had on the server when he fired, not the one when the event arrived: that is about
+// one round trip plus half my choke earlier (Statistics_Anti_Aim_Lag), 0.2-0.4 s at my ping, about one whole state.
+
+constexpr __int32 Anti_Aim_Maximum_States = 64;
+
+float Anti_Aim_State_Shots[65][Anti_Aim_Maximum_States];
+
+float Anti_Aim_State_Heads[65][Anti_Aim_Maximum_States];
+
+__int32 Anti_Aim_Primary;
+
+struct Anti_Aim_State_Change_Structure
+{
+	float Time;
+
+	__int32 State;
+};
+
+Anti_Aim_State_Change_Structure Anti_Aim_State_History[64];
+
+__int32 Anti_Aim_State_History_Number;
+
+__int32 Anti_Aim_Pitches()
+{
+	return Interface_Fake_Pitch.Integer == 1 ? 2 : 1;
+}
+
+__int32 Anti_Aim_States()
+{
+	return min(Anti_Bruteforce_Angles_Count * Anti_Aim_Pitches(), Anti_Aim_Maximum_States);
+}
+
+__int32 Anti_Aim_Current_State()
+{
+	return Anti_Bruteforce_Index * Anti_Aim_Pitches() + (Anti_Aim_Pitches() == 2 ? Anti_Bruteforce_Pitch_Up : 0);
+}
+
+void Anti_Aim_Note_State()
+{
+	__int32 State = Anti_Aim_Current_State();
+
+	if (Anti_Aim_State_History_Number != 0)
+	{
+		if (Anti_Aim_State_History[(Anti_Aim_State_History_Number - 1) % 64].State == State)
+		{
+			return;
+		}
+	}
+
+	Anti_Aim_State_History[Anti_Aim_State_History_Number % 64] = { (*(Global_Variables_Structure**)607726732)->Real_Time, State };
+
+	Anti_Aim_State_History_Number += 1;
+}
+
+__int32 Anti_Aim_State_At(float Time)
+{
+	__int32 Count = min(Anti_Aim_State_History_Number, 64);
+
+	for (__int32 Back = 1; Back <= Count; Back += 1)
+	{
+		Anti_Aim_State_Change_Structure* Entry = &Anti_Aim_State_History[(Anti_Aim_State_History_Number - Back) % 64];
+
+		if (Entry->Time <= Time)
+		{
+			return Entry->State;
+		}
+	}
+
+	return Count == 0 ? Anti_Aim_Current_State() : Anti_Aim_State_History[(Anti_Aim_State_History_Number - Count) % 64].State;
+}
+
+// Which state he shot at is only known to within a window: Time (Statistics_Anti_Aim_Lag) is one measured round trip
+// plus half my last choke before the event, but the group he saw can be up to half a choke either side of that, and
+// with lag compensation intact he shot a record from his own latency plus interpolation earlier (up to about 0.15 s).
+// Twenty-third round: the shot and the head hit are split over the states I had during [Time - 0.15, Time + 0.03],
+// by how long each one lasted in it, instead of all going to the state at Time. States hold 0.45 s or more, so most
+// bookings still go to one state; the ones near a change no longer go wholly to a state he may never have seen.
+
+constexpr float Anti_Aim_Learn_Window_Back = 0.15f;
+
+constexpr float Anti_Aim_Learn_Window_Ahead = 0.03f;
+
+void Anti_Aim_State_Weights(float Start, float End, float* Weights)
+{
+	__builtin_memset(Weights, 0, sizeof(float) * Anti_Aim_Maximum_States);
+
+	__int32 Count = min(Anti_Aim_State_History_Number, 64);
+
+	float Total = 0.f;
+
+	for (__int32 Index = 0; Index != Count; Index += 1)
+	{
+		Anti_Aim_State_Change_Structure* Entry = &Anti_Aim_State_History[(Anti_Aim_State_History_Number - Count + Index) % 64];
+
+		// The oldest change known also covers the time before it, the newest one lasts until now
+
+		float Entry_Start = Index == 0 ? -1e30f : Entry->Time;
+
+		float Entry_End = Index == Count - 1 ? 1e30f : Anti_Aim_State_History[(Anti_Aim_State_History_Number - Count + Index + 1) % 64].Time;
+
+		float Overlap = min(End, Entry_End) - max(Start, Entry_Start);
+
+		if (Overlap > 0.f && Entry->State >= 0 && Entry->State < Anti_Aim_Maximum_States)
+		{
+			Weights[Entry->State] += Overlap;
+
+			Total += Overlap;
+		}
+	}
+
+	if (Total <= 0.f)
+	{
+		__int32 State = Anti_Aim_State_At(Start);
+
+		if (State >= 0 && State < Anti_Aim_Maximum_States)
+		{
+			Weights[State] = 1.f;
+		}
+
+		return;
+	}
+
+	for (__int32 State = 0; State != Anti_Aim_Maximum_States; State += 1)
+	{
+		Weights[State] /= Total;
+	}
+}
+
+void Anti_Aim_Learn(__int32 Enemy, float Time, float Shot, float Head)
+{
+	float Weights[Anti_Aim_Maximum_States];
+
+	Anti_Aim_State_Weights(Time - Anti_Aim_Learn_Window_Back, Time + Anti_Aim_Learn_Window_Ahead, Weights);
+
+	__int32 States = Anti_Aim_States();
+
+	for (__int32 Pass = 0; Pass != 2; Pass += 1)
+	{
+		__int32 Number = Pass == 0 ? 0 : Enemy;
+
+		if (Number < 0 || Number >= 65 || (Pass == 1 && Number == 0))
+		{
+			continue;
+		}
+
+		for (__int32 State = 0; State != States; State += 1)
+		{
+			Anti_Aim_State_Shots[Number][State] += Shot * Weights[State];
+
+			Anti_Aim_State_Heads[Number][State] += Head * Weights[State];
+		}
+
+		float Total = 0.f;
+
+		for (__int32 Index = 0; Index != Anti_Aim_Maximum_States; Index += 1)
+		{
+			Total += Anti_Aim_State_Shots[Number][Index];
+		}
+
+		if (Total > (Number == 0 ? 300.f : 60.f))
+		{
+			for (__int32 Index = 0; Index != Anti_Aim_Maximum_States; Index += 1)
+			{
+				Anti_Aim_State_Shots[Number][Index] *= 0.5f;
+
+				Anti_Aim_State_Heads[Number][Index] *= 0.5f;
+			}
+		}
+	}
+}
+
+// The states mean something else after Anti_Bruteforce_Angles changes: forget what was learned. For the default
+// "90, -90" with Fake_Pitch, every state starts at the whole log's 8.7% head hits per enemy shot at me (150 of 1715),
+// worth 30 shots each, so it doesn't start blind. Twenty-third round: until then the seeds were per state (6.0% to
+// 9.7%), but those rows were booked on the side the log showed, and with the BOOST choke the side mostly never
+// changed on the server (Desync_Choked_Offset), so the differences were not the states' own.
+// State = angle index * 2 + pitch up.
+
+void Anti_Aim_Forget_States()
+{
+	__builtin_memset(Anti_Aim_State_Shots, 0, sizeof(Anti_Aim_State_Shots));
+
+	__builtin_memset(Anti_Aim_State_Heads, 0, sizeof(Anti_Aim_State_Heads));
+
+	if (Anti_Bruteforce_Angles_Count == 2 && Anti_Bruteforce_Angles[0] == 90.f && Anti_Bruteforce_Angles[1] == -90.f)
+	{
+		float Seed[4] = { 0.087f, 0.087f, 0.087f, 0.087f };
+
+		for (__int32 State = 0; State != 4; State += 1)
+		{
+			Anti_Aim_State_Shots[0][State] = 30.f;
+
+			Anti_Aim_State_Heads[0][State] = Seed[State] * 30.f;
+		}
+	}
+}
+
+float Anti_Aim_Random_Normal()
+{
+	float First = (float)((Anti_Aim_Random_U32() + 1.0) / 4294967297.0);
+
+	float Second = (float)(Anti_Aim_Random_U32() / 4294967296.0);
+
+	return __builtin_sqrtf(-2.f * __builtin_logf(First)) * __builtin_cosf(6.2831853f * Second);
+}
+
+__int32 Anti_Aim_Pick_State(__int32 States)
+{
+	// Thompson sampling already explores uncertain states.  The explicit random
+	// branch is there against lock-in, and since the twenty-third round also
+	// against being learned: the friends' cheats learn my pattern over a round
+	// (head hits per shot of an enemy: 6% over his first 40 shots at me in a
+	// session, 10-16% after 120), and a state picked 90% of the time is a
+	// pattern. One draw in three is plain random, so no state is ever picked
+	// more than about 3 times in 4 however good its numbers look. The states
+	// differ little anyway (whole log, 7.6-9.7% head hits per shot each).
+	if (Interface_Anti_Aim_Learn.Integer == 0 || Anti_Aim_Random_U32() % 3 == 0)
+	{
+		return Anti_Aim_Random_U32() % States;
+	}
+
+	__int32 Enemy = Anti_Aim_Primary > 0 && Anti_Aim_Primary < 65 ? Anti_Aim_Primary : 0;
+
+	__int32 Best = Anti_Aim_Random_U32() % States;
+
+	float Best_Rate = 1e30f;
+
+	for (__int32 State = 0; State != States; State += 1)
+	{
+		// Everyone's rate is the prior for this enemy (worth 6 shots); everyone's own prior is 8% over 8 shots
+
+		float Global_Rate = (Anti_Aim_State_Heads[0][State] + 0.64f) / (Anti_Aim_State_Shots[0][State] + 8.f);
+
+		float Heads = Global_Rate * 8.f;
+
+		float Shots = 8.f;
+
+		if (Enemy != 0)
+		{
+			Heads = Anti_Aim_State_Heads[Enemy][State] + Global_Rate * 6.f;
+
+			Shots = Anti_Aim_State_Shots[Enemy][State] + 6.f;
+		}
+		else
+		{
+			Heads = Anti_Aim_State_Heads[0][State] + 0.64f;
+
+			Shots = Anti_Aim_State_Shots[0][State] + 8.f;
+		}
+
+		float Mean = std::clamp(Heads / Shots, 0.001f, 0.999f);
+
+		float Rate = Mean + __builtin_sqrtf(Mean * (1.f - Mean) / (Shots + 1.f)) * Anti_Aim_Random_Normal();
+
+		if (Rate < Best_Rate)
+		{
+			Best_Rate = Rate;
+
+			Best = State;
+		}
+	}
+
+	return Best;
+}
+
+void Anti_Bruteforce_Randomize()
+{
+	__int32 Pitches = Anti_Aim_Pitches();
+
+	__int32 States = Anti_Aim_States();
+
+	if (States > 1)
+	{
+		__int32 Next = Anti_Aim_Pick_State(States);
+
+		Anti_Bruteforce_Index = Next / Pitches;
+
+		if (Pitches == 2)
+		{
+			Anti_Bruteforce_Pitch_Up = Next % 2;
+		}
+	}
+
+	Anti_Aim_Note_State();
+}
+
+#include "Pose_Break.hpp"
+
+#include "Fake_Duck.hpp"
+
+// Desync 1: the yaw of the choked commands, as an offset from the sent yaw, that leaves the server's feet yaw
+// "Desync" degrees away from the sent (networked) eye yaw.
+//
+// Server animation, base_playeranimstate.cpp (ComputePoseParam_BodyYaw / ConvergeAngles), runs once per user command:
+//   - moving (speed > 0.5): goal feet yaw = eye yaw of that command (CS:S uses 9-way legs), choked commands included;
+//   - the current feet yaw (what the model and its hitboxes use) follows the goal at mp_feetyawrate (720 deg/s, scaled
+//     down linearly below 45 degrees), and snaps to exactly 90 degrees (m_flMaxBodyYawDegrees) when it is further away.
+// So the choked commands drag the feet towards the choked yaw, and the sent command - processed last, right before the
+// lag compensation record of that tick - pulls them back by one step. The choked yaw is therefore set one step beyond
+// the wanted desync (or past 90 degrees, so that the step back snaps to exactly 90).
+// Standing still the goal only moves in 90 degree jumps and snaps back to the eyes after mp_facefronttime (3 s);
+// Micro_Move keeps the server in the moving branch so the same rule applies there.
+//
+// Changing sides (twenty-third round). ConvergeAngles turns the short way round: it normalizes goal - current to
+// [-180, 180] first. Feet at -90 with a choked yaw of +150 are 240 degrees away, normalized -120, so they turn the
+// long way (through the back), and every sent command snaps them back to -90 until they have passed 180, which takes
+// 10 choked commands at 100 tick (tests/anti_aim_desync.cpp). The BOOST choke is 3-9 commands, so almost no state
+// change of the side reached the server: the side the log showed was often not the side I had.
+// Now the first three choked commands of each group lead the feet the short way, through the eyes, whatever side
+// they were on (a jump in ConvergeAngles puts the feet 90 degrees short of the goal, on the side the goal is nearer):
+//   +75: under 180 degrees from any feet down to -104 (so the jump goes the right way); feet end between -15 and 165;
+//   +150: under 180 from all of those; feet end between 60 and about 157;
+//   +200: feet end between 110 and about 164, past 90 on the wanted side (they may stay away from the eyes while
+//         choked, only the sent command has to find them past 90);
+//   then +150 as before (stays past 90). The sent command snaps them to exactly 90.
+// tests/anti_aim_desync.cpp: from any starting feet yaw, 3 choked commands land exactly on the wanted side, 2 on the
+// right side (52.8 or more); with the eyes turning up to 100 deg/s and jumping 90 or 180 between groups (freestanding,
+// a new strongest enemy), 100,000 random groups of 3-9 choked land every one. Already on that side, 1 choked command
+// still keeps 80.4.
+
+float Desync_Choked_Offset(float Desync, float Interval, __int32 Choked_Index)
+{
+	float Step = 720.f * Interval;
+
+	float Amount = std::clamp(__builtin_fabsf(Desync), 0.f, 90.f);
+
+	float Offset;
+
+    // Direct convergence at 45-82 degrees can spend an entire short group
+    // crossing zero after a side change. Use the same first two guides as
+    // the maximum-angle path, then establish at least Amount + Step on the
+    // desired side before the send command pulls the feet back by Step.
+    // This follows the existing convergence model; server behavior still
+    // needs gameplay validation. Preserve small explicit magnitudes.
+	if (Amount >= 45.f)
+	{
+		if (Choked_Index == 0)
+		{
+			Offset = 75.f;
+		}
+		else if (Choked_Index == 1)
+		{
+			Offset = 150.f;
+		}
+		else if (Choked_Index == 2)
+		{
+			Offset = Amount > 90.f - Step ? 200.f : 90.f + Amount + Step;
+		}
+		else
+		{
+			Offset = Amount > 90.f - Step ? 150.f : Amount + Step;
+		}
+	}
+	else
+	{
+		Offset = Amount + Step;
+
+		if (Offset < 45.f)
+		{
+			// Below 45 degrees the step is Step * distance / 45
+
+			Offset = Amount / (1.f - Step / 45.f);
+		}
+	}
+
+	return __builtin_copysignf(Offset, Desync);
+}
+
+// Anti_Aim_At_Threat: the last enemy who shot at me (set by Flush_Shots_At_Me), anti-aim faces away from him for a while
+
+__int32 Anti_Aim_Threat;
+
+float Anti_Aim_Threat_Time;
+
+// Freestanding (Anti_Aim.hpp): 0 none, 1 my head goes to the left side of the strongest enemy (seen from me facing him),
+// 2 to his right; and when a side was last seen
+
+__int8 Anti_Aim_Freestand_Side;
+
+float Anti_Aim_Freestand_Time;
+
+// Freestanding grades itself (Statistics_Freestand_Evaluate): 0 as designed, 1 sides swapped (the head leans the
+// other way than assumed), 2 off. Kept for the whole session.
+
+__int8 Anti_Aim_Freestand_Mode;
+
+// Mode 3: my eye positions over the last commands, to tell whether an enemy bullet was aimed at me.
+// The bullet_impact event arrives a few hundred ms after the position he shot at (my ping, his ping, choke, interp),
+// so the bullet is compared against every position I had during the last Anti_Bruteforce_Eye_Window seconds.
+
+struct Anti_Bruteforce_Eye_Structure
+{
+	float Time;
+
+	float Position[3];
+};
+
+Anti_Bruteforce_Eye_Structure Anti_Bruteforce_Eye_History[128];
+
+__int32 Anti_Bruteforce_Eye_Number;
+
+constexpr float Anti_Bruteforce_Eye_Window = 1.f;
+
+void Anti_Bruteforce_Record_Eye(float Time, float* Position)
+{
+	Anti_Bruteforce_Eye_Structure* Entry = &Anti_Bruteforce_Eye_History[Anti_Bruteforce_Eye_Number % (sizeof(Anti_Bruteforce_Eye_History) / sizeof(Anti_Bruteforce_Eye_History[0]))];
+
+	Entry->Time = Time;
+
+	Byte_Manager::Copy_Bytes(1, Entry->Position, sizeof(Entry->Position), Position);
+
+	Anti_Bruteforce_Eye_Number += 1;
+}
+
+// Shortest distance between the bullet path (Start -> End) and any of my recent eye positions
+
+float Anti_Bruteforce_Bullet_Distance(float Time, float* Start, float* End)
+{
+	float Segment[3] =
+	{
+		End[0] - Start[0],
+
+		End[1] - Start[1],
+
+		End[2] - Start[2]
+	};
+
+	float Segment_Length = Segment[0] * Segment[0] + Segment[1] * Segment[1] + Segment[2] * Segment[2];
+
+	// Large finite value instead of infinity: the project builds with fast floating point (finite math assumed)
+
+	float Least_Distance = 1e30f;
+
+	__int32 Entry_Number = 0;
+
+	Traverse_History_Label:
+	{
+		if (Entry_Number != sizeof(Anti_Bruteforce_Eye_History) / sizeof(Anti_Bruteforce_Eye_History[0]))
+		{
+			Anti_Bruteforce_Eye_Structure* Entry = &Anti_Bruteforce_Eye_History[Entry_Number];
+
+			if (Entry->Time != 0.f)
+			{
+				if (Entry->Time <= Time)
+				{
+					if (Time - Entry->Time <= Anti_Bruteforce_Eye_Window)
+					{
+						float* Position = Entry->Position;
+
+						float Fraction = 0.f;
+
+						if (Segment_Length > 0.f)
+						{
+							Fraction = std::clamp(((Position[0] - Start[0]) * Segment[0] + (Position[1] - Start[1]) * Segment[1] + (Position[2] - Start[2]) * Segment[2]) / Segment_Length, 0.f, 1.f);
+						}
+
+						float Distance = __builtin_powf(Start[0] + Segment[0] * Fraction - Position[0], 2.f) + __builtin_powf(Start[1] + Segment[1] * Fraction - Position[1], 2.f) + __builtin_powf(Start[2] + Segment[2] * Fraction - Position[2], 2.f);
+
+						if (Distance < Least_Distance)
+						{
+							Least_Distance = Distance;
+						}
+					}
+				}
+			}
+
+			Entry_Number += 1;
+
+			goto Traverse_History_Label;
+		}
+	}
+
+	return __builtin_sqrtf(Least_Distance);
+}
+
+// Set by weapon_fire (mode 2) or by a shot at me (mode 3), applied on the next command, so that player_hurt
+// from the same shot (which arrives in the same packet) is still logged against the angle he actually shot at
+
+__int8 Anti_Bruteforce_Pending_Switch;
+
+__int8 Anti_Bruteforce_Pending_Shot_At_Me;
+
+// Anti_Bruteforce_Interval: next time the state is drawn again without waiting for a shot (Real_Time)
+
+float Anti_Bruteforce_Next_Time;
+
+// When the state was last drawn (Real_Time): the clock running backwards (a new map) is told by this, not by
+// Next_Time lying far ahead, which any Anti_Bruteforce_Interval over ~1.7 s did (it redrew every packet group)
+
+float Anti_Bruteforce_Last_Draw_Time;
+
+// Defined in Extended_Interface.hpp after this header is included
+
+extern Interface_Structure Interface_Maximum_Choked_Commands;
+
+extern Interface_Structure Interface_Break_Lag_Maximum;
+
+extern Interface_Structure Interface_Lag_Exploit;
+
+extern Interface_Structure Interface_Alternative;
+
+void Anti_Bruteforce_Update()
+{
+	Global_Variables_Structure* Global_Variables = *(Global_Variables_Structure**)607726732;
+
+	// A new life: draw a new state at once instead of carrying the last one into the round, so what his cheat learned
+	// about it at the end of the last round is stale (twenty-third round). This runs only while I'm alive (from
+	// Copy_Command), so a gap of over 1 s since the last call is a death (or a freeze, also fine to redraw after).
+
+	static float Anti_Bruteforce_Last_Call_Time;
+
+	if (Global_Variables->Real_Time - Anti_Bruteforce_Last_Call_Time > 1.f || Global_Variables->Real_Time < Anti_Bruteforce_Last_Call_Time)
+	{
+		Anti_Bruteforce_Next_Time = 0.f;
+	}
+
+	Anti_Bruteforce_Last_Call_Time = Global_Variables->Real_Time;
+
+	void* Local_Player = *(void**)607867332;
+
+	// Never change a state in the middle of a packet group.  The choked commands
+	// build the server pose and the sent command closes it; mixing two states in
+	// that group weakens desync and makes delayed feedback impossible to assign.
+	if (*(__int32*)540627872 != 0)
+	{
+		return;
+	}
+
+	float Real_Time = Global_Variables->Real_Time;
+	__int8 Change = 0;
+
+	// A flag only means something in its own mode: one left from the other mode would fire once after switching
+	if (Interface_Anti_Bruteforce.Integer != 2) Anti_Bruteforce_Pending_Switch = 0;
+	if (Interface_Anti_Bruteforce.Integer != 3) Anti_Bruteforce_Pending_Shot_At_Me = 0;
+
+	if (Anti_Bruteforce_Pending_Shot_At_Me == 1 && Interface_Anti_Bruteforce.Integer == 3)
+	{
+		Anti_Bruteforce_Pending_Shot_At_Me = 0;
+		Change = 1;
+	}
+	else if (Anti_Bruteforce_Pending_Switch == 1 && Interface_Anti_Bruteforce.Integer == 2)
+	{
+		Anti_Bruteforce_Pending_Switch = 0;
+		Change = 1;
+	}
+	else if (Interface_Anti_Bruteforce.Integer >= 2 && Interface_Anti_Bruteforce_Interval.Floating_Point > 0.f)
+	{
+		Change = Real_Time >= Anti_Bruteforce_Next_Time || Real_Time < Anti_Bruteforce_Last_Draw_Time;
+	}
+
+	if (Change == 1)
+	{
+		Anti_Bruteforce_Randomize();
+
+		Anti_Bruteforce_Last_Draw_Time = Real_Time;
+
+		void* Channel = *(void**)540608912;
+		using Latency_Type = float(__thiscall*)(void*, __int32);
+		float Latency = Channel == nullptr ? 0.2f : Latency_Type(537919008)(Channel, 0);
+		float Speed = Local_Player == nullptr ? 0.f : __builtin_hypotf(*(float*)((unsigned __int32)Local_Player + 224), *(float*)((unsigned __int32)Local_Player + 228));
+		// The same rule and settings as the real choke (Copy_Command.hpp); it used a fixed 21 before. The jitter of
+		// the next groups isn't drawn yet, so its middle (1 of 0-3) is used.
+
+		__int32 Choke = Boost_Combat_Policy::Choke_Target(Speed, Global_Variables->Interval_Per_Tick, Interface_Maximum_Choked_Commands.Integer, 1, Break_Lag_Current(Real_Time, Speed));
+
+		// Lag_Exploit: the groups are up to Maximum_Choked_Commands long whatever the speed
+
+		if (Interface_Lag_Exploit.Integer == 1 && Interface_Alternative.Integer == 1)
+		{
+			Choke = std::clamp(Interface_Maximum_Choked_Commands.Integer, 1, 21);
+		}
+		float Minimum_Hold = Boost_Combat_Policy::Defense_Hold(Latency, Global_Variables->Interval_Per_Tick, Choke);
+		float Hold = Interface_Anti_Bruteforce_Interval.Floating_Point > Minimum_Hold ? Interface_Anti_Bruteforce_Interval.Floating_Point : Minimum_Hold;
+		Anti_Bruteforce_Next_Time = Real_Time + Hold * (0.80f + (Anti_Aim_Random_U32() % 401) / 1000.f);
+	}
+}

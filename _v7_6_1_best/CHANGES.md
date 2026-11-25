@@ -1,0 +1,1948 @@
+# Changes compared to the original code
+
+## V7.6.1 - v6.2 autostrafe, packet-count fix, break-lag jitter
+
+Built on v7.6. The unfinished v7.7 pitch-slot work was reverted; its files are in `_v7_7_wip_backup/`.
+
+- **Space autostrafe restored to v6.2**: the mouse turn picks the side (±400 sidemove); a slow turn
+  strafes toward the view at the speed-optimal angle. The C circle (Insomnia, v7.2) and the v7.6 rule that
+  auto-stop/auto-peek give way to held jump are unchanged.
+- **Packet-count prediction (Extrapolate_Mode 2)**: `Cycle_Distribution` weights his groups by recency
+  (0.8 per group) instead of a flat 32-group average. Against tiktok (25 Nov 18:41-18:51) all 271 shots were
+  led and the count was under-predicted 58 times vs 10 over. Offline replay of the logged group sequences:
+  count right 58.0% -> 73.9% (tiktok), 50.6% -> 56.7% (all opponents, 11,890 predictions).
+- **`Break_Lag_Jitter` (default 2)**: after a group passes 64 units, 0..N more commands are choked (drawn per
+  group, never past the cap). Sending on the first command past 64 units gave a fixed rhythm at a given
+  speed; he hit my head 9 of 43 times with lag compensation broken. An ideal predictor's count accuracy
+  falls from 100% to ~86% for +1 tick of mean exposure. `0` restores v7.6.
+
+Validation: Release build without warnings; 7 test suites pass (88 policy checks, 3 new). Not yet played.
+Output: `Release/Compitator_Ware_v7_6_1.cpl` (also `Compitator_Ware.cpl`); v7.6 stays as `Compitator_Ware_v7_6.cpl`.
+
+## V7.6 - Space bhop and rendering cost
+
+Ordinary bhop now constructs its acceleration direction from velocity on every
+command. Removed the fast-camera-turn branch that could brake sharply. Added
+WASD intent, low-speed launch direction and deterministic command handling;
+auto-stop/auto-peek yield to held bhop input. The accepted C-circle algorithm
+is retained. Curve fitting runs only when extrapolation needs it, local player
+updates bypass opponent motion tracking, and rounded UI strips use the verified
+native rectangle-array method with a legacy fallback.
+[Log evidence and implementation details](V7_6_BHOP_PERFORMANCE.md).
+
+## V7.5 - fixes from the latest combat log
+
+Added a cached, bounded fit of recent positions for coherent curved movement,
+including endpoint tangent and jointly estimated angular speed. Invalid,
+reversing or inconsistent fits retain the velocity predictor. Fixed circular
+chord speed reconstruction; long observations are excluded from the packet
+distribution instead of being clipped to a fictitious 24-tick group. Prediction
+checks count stationary updates consistently and calibrate only matched packet
+counts. Native SetupMove now preserves server-provided max speed and base
+velocity. Air-acceleration reads accept large finite boost values and report
+specific failure reasons. Aim-wait logs distinguish range, rhythm and timing.
+[Evidence, limits and build details](V7_5_LOG_FIXES.md).
+
+## V7.4 — repair V/P hotkeys
+
+The v7.3 startup log proved only that bind/alias text had been queued. Replaced
+the alias toggle with actual native camera-state dispatch and added direct
+window-event/frame-poll input handling, shared edge detection and action logs.
+Native bindings are refreshed from the game thread using the unrestricted
+command path. P requests `cl_cmdrate 1` and reads back the client value instead
+of claiming that an unclamped value was applied. [Details](V7_4_HOTKEY_FIX.md).
+
+## V7.3 — requested key bindings
+
+Loading the application defines native first/third-person toggle aliases and
+binds V to the toggle. The first press selects third-person. P runs exactly
+`cl_cmdrate 1` and does not toggle the rate back. Native input handling retains
+console/chat behavior. Menu, HUD and startup markers identify v7.3.
+
+## V7.2 — requested Insomnia circle behavior
+
+Replaced the v7.1 circle controller with accumulated movement yaw, a speed-based
+step and fixed sidemove adapted from the supplied Insomnia source. Its horizontal
+obstacle lookahead uses bounded traces/cache work. Previous HUD/menu performance
+changes remain. [Reference, integration details and validation](V7_2_INSOMNIA_CIRCLE.md).
+
+## V7.1 — circle strafe and frame time
+
+Reworked Source-based circle steering, input ownership and bounded swept-hull
+planning. Reduced closed-menu, HUD and text-measurement work; fixed movement
+intent ordering for peek/stop. Shifts now default off after the logged -15 tick
+combat correction. See [evidence, controls and limits](V7_1_MOVEMENT_PERFORMANCE.md).
+Validation is build/static inspection only; live FPS and movement remain unmeasured.
+
+## V7.0 — 25 November 2026
+
+Implemented the eight-page Midnight menu, versioned named/weapon profiles,
+model-aware head geometry, geometry refresh without duplicate updates,
+epoch-checked resolver feedback, evidence-ranked and rotating alternate probes,
+manual/inverter binds, bounded cover caching and jitter-aware timing snapshots.
+Added optional braking/scope/peek/spread scoring and experimental staged command
+shifts with acknowledgement/prediction checks and automatic rollback. Details,
+defaults, build command and limits: [V7 implementation](V7_IMPLEMENTATION.md).
+Validation for this release is build/static inspection only. No live accuracy,
+FPS or exploit-support improvement is claimed from this build.
+
+The following sections describe earlier revisions. This workspace currently has
+no Git metadata; the historical Git reset instructions below do not apply to it.
+
+Baseline: commit `166d50c` (branch `css_nosteam`). Nothing below is committed.
+`git diff` shows every line, and `git checkout . && git clean -fd` restores the original code.
+
+## Summary
+
+### BOOST high-ping combat policy (22:57 build)
+
+- Added `Boost_Combat_Policy.hpp` and an isolated 16-check test covering choke targets, feedback hold time, contextual resolver scoring, lag-record preference and extrapolation reliability.
+- Anti-aim state changes now occur only at the start of a choke/send cycle and remain stable across the packet group. Bayesian state selection keeps learned states and reduces blind exploration from 25% to 10%; hold time includes measured latency and the projected choke window.
+- Fakelag is speed-derived: three commands while nearly stationary, the first command count predicted to move past 66 units while fast, and a short fallback when a lag-compensation break is unreachable. This removes the repeated 21-command stationary exposure seen in the 22:30 log.
+- Resolver learning now keeps separate evidence for 0-2, 3-9 and 10+ choked commands, with the global result acting as an empirical prior.
+- Lag-record scoring strongly prefers the newest usable update; safe coverage is secondary, on-shot records no longer receive a large bonus, and at most three recent records are scanned.
+- Extrapolation blends two consistent velocity samples and rejects hard direction changes. Since the thirty-ninth round it times the lead on the server's clock and never pauses (the per-opponent cooldown is gone).
+- `Headshot_Only` defaults to `1` (forced: the friends' server counts only headshots), so `Body_Aim`, `Body_Aim_Lethal` and the body hitscan points are off by default. Set `Headshot_Only 2` (automatic detection) on a server where body damage counts. It briefly defaulted to `2`; see "Thirty-second round" for why it went back to `1`.
+- The thirty-seventh round (end of this file, before "Tried and removed") has the fixes from the fourth code read.
+
+| Area | What changed |
+|---|---|
+| New files | `Anti_Bruteforce.hpp`, `Statistics.hpp`, `Autowall.hpp`, `Hit_Marker.hpp`, `Visuals.hpp`, `.gitignore` |
+| Changed files | `Copy_Command.hpp`, `Event_Processor.hpp`, `Extended_Interface.hpp`, `Move.hpp`, `Priority.hpp`, `Bruteforce.hpp`, `Precache.hpp`, `Update_Animation.hpp`, `Draw_Crosshair.hpp`, `Shutdown.hpp`, `Entry_Point.cpp`, `README.md`, `Segregation.vcxproj`, `Segregation.vcxproj.filters` |
+| Size | See `git diff --stat` (the file lists above are complete) |
+| Build output | `Release/` and `Segregation/Release/` (intermediate files) are build folders, not source; `.gitignore` excludes them |
+
+## Changed default settings
+
+| Setting | Original | Now |
+|---|---|---|
+| `Bruteforce_Angles` | `0, -90, 90` | `0, 90, 45, -90, 135` (see "Thirty-ninth round"; `90, 135, 0, 45, -90` since the ninth) |
+| `Break_Lag_Maximum` | (new) | `14` (see "Thirty-ninth round"; `7` since the twenty-seventh) |
+| `Bruteforce_Memory_Tolerance` | `0` | `1` |
+| `Target_On_Simulation` | `1` | `3` (see "Ninth round") |
+| `Duck_Advantage` | `1` | `0` |
+| `Maximum_Choked_Commands` | `21` | `21` (unchanged; briefly set to 13 and put back) |
+
+## New settings
+
+| Setting | Default | Purpose |
+|---|---|---|
+| `Anti_Bruteforce` | `3` | 0 off, 1 switch angle when hurt, 2 random angle after every enemy shot, 3 random angle after an enemy shot that passed near my head or hit me |
+| `Anti_Bruteforce_Angles` | `90, -90` (was `90, -90, 50, -50` until the ninth round) | With `Desync 1`: the server-side desync in degrees. With `Desync 0`: offsets added to the choked yaw angles |
+| `Anti_Bruteforce_Distance` | `40` | How close (units) an enemy bullet must pass to my head to count as a shot at me |
+| `Body_Aim_Lethal` | `1` | Shoot the body (stomach or chest, whichever does more) when the predicted damage kills |
+| `Hitscan_Point_Scale` | `0.7` | How far out the head hitscan points sit (6 faces + 8 corners of the head box) |
+| `ESP` | `1` | Boxes, health, name, distance, head dot on enemies |
+| `Player_Chams` | `1` | Player models through walls, T orange / CT blue |
+| `Wall_Alpha` | `1` (was `0.6`) | Wall opacity (was a fixed 0.25); opaque by default since 23 Nov for frame rate |
+| `Wall_Tint` | `0.75 0.75 0.75` | Wall color (was red `1 0.5 0.5`) |
+| `Hit_Marker` | `2` | 0 off, 1 X and damage numbers on your hits, 2 also the damage you take |
+| `Hit_Marker_Time` | `1.5` | Seconds the damage numbers stay (the X: half of it) |
+| `Resolve_Pitch` | `1` | Treat an enemy pitch received in (180, 180.5] as 90 (down), which is what the server uses |
+| `Body_Aim` | `0` (was `2` until the ninth round) | 0 head only, 1 body only, 2 body after `Body_Aim_Misses` head misses |
+| `Body_Aim_Misses` | `2` | Head misses before switching to body (reset on any hit or kill) |
+| `Autowall` | `1` | Shooting through walls using the game's penetration rules |
+| `Autowall_Minimum_Damage` | `30` | Minimum predicted damage for a shot through a wall |
+| `Hitscan` | `1` | If the main point can't be hit, try head edge points, then stomach, chest and legs |
+| `Circle_Strafe` | `1` | Circle strafe while `Circle_Strafe_Key` is held (see "Fortieth round") |
+| `Circle_Strafe_Key` | `67` | Virtual-key code for `Circle_Strafe` (C) |
+| `Lag_Exploit` | `0` | With `Alternative 1`: every packet group choked to a random length in [`Lag_Exploit_Minimum`, `Maximum_Choked_Commands`], no send at 64 units (see "Thirty-eighth round") |
+| `Lag_Exploit_Minimum` | `14` | Shortest packet group with `Lag_Exploit 1` |
+| `Statistics_Log` | `1` | Writes `Whitemagic_Log.txt` next to `Whitemagic.cpl` (named `Segregation_Log.txt` / `Segregation.cpl` before the seventeenth round) |
+| `Get_Statistics` | command | Prints the per-angle summary to the console and the log |
+| `Reset_Statistics` | command | Prints the summary, then clears it |
+
+## File by file
+
+### `Anti_Bruteforce.hpp` (new)
+- Parses `Anti_Bruteforce_Angles` into a list.
+- `Anti_Bruteforce_Switch()` steps to the next angle (mode 1).
+- `Anti_Bruteforce_Randomize()` picks a different random angle (mode 2).
+- `Anti_Bruteforce_Update()` applies a queued switch at the start of the next command, so a hit from the same shot is still logged against the angle that was active.
+
+### `Statistics.hpp` (new)
+- Per-angle counters for your shots (resolver angle) and for enemy shots at you (anti-aim angle).
+- Tracks each of your shots until its result is known: head or body hit, miss, or unregistered. A result is final once the bullet impact arrives, or after 1 second.
+- Logs your state when an enemy fires or hits: speed, ground or air, choke, and whether lag compensation was broken.
+- Performance timing: a `PERF` line every 10 s and a `SPIKE` line for frames over 50 ms.
+- Counts `Head_Misses` per player for `Body_Aim 2`.
+
+### `Autowall.hpp` (new)
+- A copy of the game's bullet penetration loop for the v34 `client.dll`, using the weapon's damage, range and penetration values, the ammo's penetration power, and surface materials.
+- `Autowall_Damage()` returns the predicted damage to the target, the hitgroup, and whether a wall was crossed.
+
+### `Copy_Command.hpp`
+- Anti-aim: when `Anti_Bruteforce` is on, the current anti-bruteforce angle is added to both choked yaw angles.
+- Aimbot:
+  - Body aim selection (`Body_Aim`), using the stomach hitbox, or the chest if there is none.
+  - Autowall check in `Perform_Trace`.
+  - Hitscan fallback: head edge points first, then stomach, chest and legs.
+  - Body shots no longer advance the bruteforce index.
+- Calls the statistics code for each shot, each sent packet and per-command timing.
+- `Maximum_Choked_Commands` is read once into a local variable. The fake-lag logic itself is the original.
+
+### `Event_Processor.hpp`
+- `player_hurt` on you: logs the hit, and switches the anti-aim angle in mode 1.
+- `player_death` on you: logs the death.
+- Your hits and kills: recorded for the statistics; a kill resets `Head_Misses`.
+- New `weapon_fire` handling: counts enemy shots and queues the mode-2 switch.
+- `bullet_impact` keeps its original behaviour and also marks your pending shot as registered.
+
+### `Extended_Interface.hpp`
+- Registers all the new settings and changes the defaults listed above.
+
+### `Move.hpp`
+- Timing around the existing per-tick work, plus the `PERF`/`SPIKE` check. No behaviour change.
+
+### `Priority.hpp`
+- `Global_Variables_Structure`: the 12 unnamed bytes are now named `Real_Time`, `Frame_Count` and `Absolute_Frame_Time`. Same layout.
+- `Player_Data_Structure`: new `Head_Misses` field.
+
+### `Entry_Point.cpp`
+- Includes `Autowall.hpp`.
+- Registers a listener for the `weapon_fire` event.
+
+### `README.md`, `Segregation.vcxproj`, `Segregation.vcxproj.filters`
+- README rows for the new settings.
+- The three new headers are added to the project.
+
+## Second round (2026-11-13): smarter anti-bruteforce, lethal body aim
+
+Why: in the log, all 4 anti-aim angles got hurt at the same rate (19-22%), because mode 2 switched on every
+enemy `weapon_fire` on the map (knife, grenades, shots at teammates). Body hits averaged 30 damage and head hits 93,
+body shots hit 39% and head shots 12%, so a body shot is the better choice once it can kill.
+
+- `Anti_Bruteforce.hpp`: history of my eye positions (last 128 commands); `Anti_Bruteforce_Bullet_Distance()` gives
+  the closest distance from a bullet path to any position I had in the last second (events arrive a few hundred ms late).
+  Mode 3 switches to a random different angle on the next command.
+- `Event_Processor.hpp`:
+  - Enemy `bullet_impact`: bullet path from his origin + 60 to the impact. If it passes within `Anti_Bruteforce_Distance` of me, it is a shot at me.
+  - `player_hurt` on me also counts as a shot at me.
+  - Shots are collected per enemy and handled once on the next command (`Flush_Shots_At_Me`), so pellets and penetration impacts count once.
+  - Mode 1 now switches there too, so a hit is counted against the angle that was actually hit.
+  - Every `player_hurt` stores the victim's remaining health and armor; `player_spawn` resets them (new listener in `Entry_Point.cpp`).
+- `Statistics.hpp`:
+  - `ENEMY FIRE` lines are replaced by `SHOT AT ME` (with "hit me" / "missed by N units"), and the anti-aim table counts only those shots.
+  - `MY SHOT` shows `LETHAL (X dmg vs Y hp)` for lethal body shots.
+- `Copy_Command.hpp`:
+  - `Find_Group_Point` replaces the two copies of the hitbox search (body aim and hitscan).
+  - `Body_Aim_Lethal` runs `Autowall_Damage` on the stomach and the chest, applies the armor ratio unless he was seen with 0 armor, and aims there when the damage is enough to kill.
+  - The unregistered-shot revert no longer overwrites `Head_Misses`, `Health` and `Unarmored`.
+- `Priority.hpp`: `Player_Data_Structure` gets `Health` and `Unarmored`.
+
+## Third round (2026-11-13): anti-aim that works standing, walking and in the air
+
+Based on the Source SDK code the README links to (`base_playeranimstate.cpp`, `cs_playeranimstate.cpp`:
+max body yaw 90, `mp_feetyawrate 720`, `mp_facefronttime 3`, 9-way legs) and on the log:
+
+| My state | Enemy shots | Hurt | Head share | Lag comp broken |
+|---|---|---|---|---|
+| In air | 487 | 19% | 23% | 54 of 92 hits |
+| Moving on ground | 178 | 25% | 24% | 1 of 45 hits |
+| Standing | 47 | 15% | 57% | 0 of 7 hits |
+
+- **Pitch 180 and yaw 180 stay.** The server clamps pitch 180 to +90, so your head points down. Clients receive about 180.09 and clamp it to −90, so it looks up unless their cheat corrects it. Yaw 180 faces away from the enemy, which puts your head behind your own body from their side (79% of hits on you are body hits). The weak part was the desync, not these two angles.
+- **The old desync didn't do what it was meant to.** With all yaw angles at 180, the only desync came from the anti-bruteforce offset (≤ 90).
+  - Standing still, the feet only turn when your eyes are more than 90° away, and they snap back after 3 s. A simulation of the SDK code shows the desync off for the first 3 s, then cycling on and off every few seconds.
+  - Every anti-bruteforce angle got hit at the same rate.
+- `Desync` (new, default 1): the choked yaw is calculated so that the server's feet yaw ends up exactly at the anti-bruteforce angle after the sent command. That command runs last in the tick, right before the lag compensation record. `Anti_Bruteforce_Angles` now means "desync in degrees" (default `90, -90, 50, -50`). A simulation of the SDK code reaches the target whenever 4 or more commands are choked. `Desync 0` is the old behaviour.
+- `Micro_Move` (new, default 40): standing on the ground with no keys pressed, a tiny step against the current velocity keeps the speed at about 2 u/s. That is above the animation's 0.5 u/s "moving" threshold, so standing works like moving and the desync holds. The position doesn't change because each step cancels the last.
+- `Hide_Shot` (new, default 1, only with `Alternative 1`): the shot command is choked and sent together with the next anti-aim command, so the aim angles and the aim pose are never what the server ends the tick with. Before, the shot was sent on its own and followed by a forced extra send ("choked 0" in the log, when enemies hit 43%).
+- `Anti_Aim_At_Threat` (new, default 1): face away from the enemy who shot at you in the last 3 s instead of the nearest one.
+- Statistics: the anti-aim table and the `SHOT AT ME` / `HURT BY` lines now show your movement state (standing / moving / air).
+
+## Fourth round (2026-11-13): autowall damage with armor, more head points, enemy fake pitch
+
+Compared with `GetTotalDamage` in github.com/deathcore2013/insomnia-css-v34 (`Aimbot.cpp`). The penetration loop is the
+same as ours; ours follows this `client.dll`'s FireBullet more closely. Theirs starts the exit search at 48 units instead
+of 24 and never resets it between walls, and keeps the previous wall's material on grates. What theirs has and ours
+lacked: armor in the damage, and corner points. Its weapon-data offsets match ours (0x620, 0x7DC-0x7E8), which also
+gives the armor ratio at 0x664.
+
+The log showed why: through-wall headshots dealt 16 / 35 / 25 for predicted 33 / 47 / 36. That is exactly the
+game's armor rule for a USP (1.0), Deagle (1.5) and M4A1 (1.4).
+
+- `Autowall.hpp`: `Autowall_Apply_Armor()` copies `CCSPlayer::OnTakeDamage`.
+  - Armor covers generic, chest, stomach and arms, and the head only with a helmet.
+  - Health damage = damage × 0.5 × weapon armor ratio. If the armor runs out, the rest goes to health (2 per armor point).
+  - `Autowall_Required_Damage()` = `Autowall_Minimum_Damage`, capped at the target's remaining health, so a wall shot that kills is always allowed.
+- `Event_Processor.hpp`: armor left from `player_hurt`. The helmet is learned from head hits (armor went down means helmet). Both are unknown after `player_spawn`, and then 100 armor with a helmet is assumed.
+- `Copy_Command.hpp`:
+  - The shot check, hitscan and `Body_Aim_Lethal` all use damage after armor; `Body_Aim_Lethal_Armor_Ratio` is gone.
+  - Head hitscan tests 14 points (6 faces + 8 corners) at `Hitscan_Point_Scale`.
+- `Update_Animation.hpp`: `Resolve_Pitch` (see the table above). The `MY SHOT` lines log `his pitch` to confirm whether enemies use it.
+- `Priority.hpp`: `Unarmored` is replaced by `Armor`, `Armor_Known`, `Helmet`, `Helmet_Known`, `Network_Pitch` and `Pitch_Resolved`.
+
+## Fifth round (2026-11-13): hit marker and damage numbers
+
+Based on the hit marker in insomnia-css-v34: `PaintTraverse.cpp` `DrawHitmarker` / `HitESP` and `GameEventManager.cpp`. Its vgui surface
+offsets (`DrawSetColor` 0x2C, `DrawLine` 0x3C) are the same ones this project already uses. Theirs draws a white X
+and a "-damage" above the victim's head.
+
+- `Hit_Marker.hpp` (new), drawn from `Redirected_Draw_Crosshair`:
+  - The X is white on a body hit, yellow on a headshot, and red and larger on a kill. It fades over half of `Hit_Marker_Time`.
+  - Damage text sits to the right of the crosshair: `-93 head  KILL` or `-35 chest  65 hp` (health left, from `player_hurt`).
+  - Several events from one shot (shotgun pellets) arriving within 50 ms are merged into one number.
+  - Lines stack: the newest at the bottom, older ones pushed up one line each. They fade out over `Hit_Marker_Time`.
+  - `Hit_Marker 2` also shows the damage you take, in red, below the crosshair.
+  - Text uses a Verdana 13 bold font made through the surface (`CreateFont` 0x100, `SetFontGlyphSet` 0x104, text calls 0x44-0x58, offsets from insomnia's `ISurface.h`), with a hand-drawn shadow.
+- `Event_Processor.hpp`: feeds `player_hurt` (yours and on you) and `player_death` (your kills) into it.
+- New settings: `Hit_Marker` (default 2) and `Hit_Marker_Time` (default 1.5 s).
+
+## Sixth round (2026-11-13): walls, through-wall players, ESP
+
+Checked against the game binaries in `C:/Program Files (x86)/Counter-Strike Source`:
+- **engine.dll:** the engine client object the cheat already uses (`0x203663B4`) has its vtable at `0x202E62B4`. Index 9 there is `GetPlayerForUserID` (the address the cheat calls) and index 37 is `GetGameDirectory`, so index 38 is `WorldToScreenMatrix`.
+- **MaterialSystem.dll:** the `CMaterial` vtable is at `0x10078E40`, and the hooked `Precache` is in it.
+  - `+116` (`AlphaModulate`) and `+120` (`ColorModulate`) are the offsets the cheat already uses.
+  - `+124` is `SetMaterialVarFlag(flag, on)`: two arguments, compares the flag and recomputes the render state.
+  - `+0` is `GetName`.
+
+- `Precache.hpp`:
+  - World textures use `Wall_Alpha` (default 0.6, was a fixed 0.25) and `Wall_Tint` (default `0.75 0.75 0.75`, was a red `1 0.5 0.5`).
+  - `Player_Chams` sets `MATERIAL_VAR_IGNOREZ` (0x8000) on `models/player/` materials and tints T orange and CT blue.
+  - The materials are remembered, so these settings apply immediately. World materials are forgotten on disconnect (`Shutdown.hpp`); player model materials are kept.
+- `Visuals.hpp` (new), drawn from the crosshair hook:
+  - A box per enemy: red when visible, yellow behind a wall (one trace per enemy).
+  - A health bar, the name, health and distance, and a dot on the head as the resolver places it.
+- `Hit_Marker.hpp`: the font is now shared through `Surface_Font()`.
+- `Entry_Point.cpp`: `Precache.hpp` is now included before `Shutdown.hpp`.
+
+There is no glow in this engine version (it was added in later Source games), so `Player_Chams` is the equivalent.
+
+## Seventh round (2026-11-14): fixes from the code review
+
+- `Priority.hpp`: `Set_Priority` checks its input. A missing priority (`Set_Priority 5`) used to crash on `atoi(nullptr)`, and an index outside 1–64 wrote outside `Players_Data`. The priority is clamped to −127…127, and bad input prints the usage.
+- `Entry_Point.cpp` (self-injection): `GetModuleFileNameW` now gets the buffer size in characters (260), not bytes (520), and the remote buffer is allocated at the full path size instead of 1 byte.
+- `Statistics.hpp`: a manual shot (attack held with no aimbot target) while an aimbot shot's result is still unknown, or less than 1 s before an aimbot shot, made its `bullet_impact` / `player_hurt` count for the aimbot shot. Such aimbot shots are now logged as `UNKNOWN` and left out of every counter and of `Head_Misses`.
+- `Copy_Command.hpp`: `Hide_Shot` shifted the target tick by one even when the shot couldn't be choked (`Maximum_Choked_Commands` already reached), so those shots used the wrong lag-compensation tick. The shift now applies only when the shot is actually choked.
+- `Bruteforce.hpp`, `Anti_Bruteforce.hpp`: the angle counts are 32-bit (they were 8-bit, so more than 127 angles wrapped around), and the angle array is sized with `sizeof(float)` instead of the size of a pointer.
+- `Visuals.hpp`: enemies behind the camera are skipped before `SetupBones`. ESP draw time is now in the `PERF` and `SPIKE` log lines.
+- `.gitignore`: build output and Visual Studio files.
+
+## Eighth round (2026-11-14): target choke in the shot log
+
+The log shows body aim missing 64% of the time, and desync barely moves the body, so most misses are probably not the resolver. `Target_On_Simulation 2` already skips targets whose last update broke lag compensation (moved more than 64 units). This round checks whether misses go up with how much the target chokes.
+
+- `Priority.hpp`, `Post_Data_Update.hpp`: every simulation update stores the player's `Choked_Ticks` (commands choked before it) and `Update_Distance` (units moved since the previous update). These are recorded whatever `Target_On_Simulation` is set to.
+- `Statistics.hpp`:
+  - `MY SHOT` lines add `his choke N, moved M units`, plus `(his lagcomp BROKEN)` over 64 units.
+  - `Get_Statistics` adds a table of head and body hit rates by target choke (0, 1-3, 4-9, 10-15, 16+), counting registered shots only.
+- `Copy_Command.hpp`: the bruteforce rollback after an unregistered shot now also keeps `Network_Pitch`, `Pitch_Resolved` and the two new fields. Before, it restored the pre-shot pitch-resolver state, which could make `his pitch` in the log wrong.
+
+## Crash fix (2026-11-14): chams crashed the game when joining
+
+- **Cause:** `Precache.hpp` applied `Player_Chams` before the game's own `CMaterial::Precache`. `SetMaterialVarFlag` writes into the material's shader parameters (`+0x24`), which don't exist yet at that point, so the game crashed with a null pointer in `materialsystem.dll+0x40e8`. This happened the first time a player model loaded, which is when you join a server. The engine caught it and shut down, and the shutdown crashed in `datacache.dll+0xb423`, which is what Windows recorded. All 5 crashes from 11-13 22:52 to 11-14 09:06 were this.
+- **First fix attempt (failed):** applying chams right after the hooked function returns caused endless recursion and a stack overflow (crash at 09:09). The hooked function (`0x100068D0`) is only the inner step of `CMaterial::Precache` (`0x100055E0`), which marks the material as precached (`+0x20 |= 2`) after the hook returns. `ColorModulate` calls `Precache` itself, so calling it in between re-entered the hook again and again.
+- **Fix:** the hook no longer touches player materials. It only queues them, and `Precache_Apply_Pending` (called every tick from `Redirected_Move`) applies `Player_Chams` once a material is marked precached and has its shader parameters. A material loaded again is queued again. World materials are handled as before.
+
+- **Enemy team only:** a player material is shared by everyone on a team, so the chams also went on your own model and your teammates'. `IGNOREZ` draws a model's far side through its near side, which made them look transparent. Chams now go only on the other team's materials, and they're redone when your team changes (`Precache_Apply_Pending` checks the team every tick).
+
+## Ninth round (2026-11-14): aimbot and anti-aim tuned from the logs
+
+Source: `Segregation_Log.txt` up to 11-14 08:45, with 1,000 of my shots, 352 hits on me and 93 deaths. Almost all enemies are `[AresWare]` players.
+
+| Finding | Data | Change |
+|---|---|---|
+| Body aim kills much slower | Registered shots: head 20.0 dmg/shot, 7.8 shots per kill; body 12.1 dmg/shot, 42.5 shots per kill (11 kills from 467 shots) | `Body_Aim` 2 → 0. `Body_Aim_Lethal 1` still takes a body shot when the predicted damage kills |
+| Enemy desync is on the positive side | Head-hit rate per bruteforce angle: +90 29%, +135 28%, 0 22%, +45 18%, −90 11%, −45 4%, −135 3%. Memorized +90: 69% | `Bruteforce_Angles` → `90, 135, 0, 45, -90` |
+| Fire rate capped by enemy fakelag | Me: at most 5 shots per second (1.84 average); each enemy: up to 8–11 | New `Target_On_Simulation 3` (default): between updates, shoot at his last record if that update moved him 40 units or less (see below) |
+| ±50 desync no better than ±90 | Enemy hit rate on me: 90 → 26% (14% of hits to the head), −90 → 32%, 50 → 39%, −50 → 31% | `Anti_Bruteforce_Angles` → `90, -90` |
+| Lag compensation only breaks in the air | Hit rate on me: lagcomp broken 27%, intact 41%. At 100 tick, 21 choked ticks at 250 u/s is about 52 units, under the 64-unit limit, so on the ground it can't break | None (that's a physical limit), but worth knowing when you play |
+
+- **`Target_On_Simulation 3`:** the server restores a player's last record unless he breaks lag compensation (moves more than 64 units in one server tick) between that record and my shot. If his last update moved 40 units or less, even a jump (about 38 units up over 21 ticks) keeps the step under 64, so the record stays usable. The existing ±0.2 s check still rejects records that are too old. A teleporting update still makes him unusable until the next one, as in mode 2.
+- **Statistics:** `MY SHOT` lines say `fresh record` or `stale record`, and `Get_Statistics` prints the hit rate for each, so mode 3 can be checked against mode 2. `SHOT AT ME` and `HURT BY` lines now include `aa pitch / yaw` (`Angle_X` / `Angle_Y`), so different anti-aim angles can be compared.
+- **`Angle_X 180` / `Angle_Y 180` are unchanged, on purpose.** `Angle_X 180` is the pitch: the server turns it into 90 (looking down), the same pose as `Angle_X 89`, but cheats without a pitch fix see −90 (up), so it can only help. With yaw 180 and pitch down, the head sits behind the chest from the enemy's view, and a bullet counts the first hitbox it hits. That matches the log: 79% of hits on me are body hits. There are no logs with other values to compare against. The new `aa pitch / yaw` field makes that possible.
+
+## Tenth round (2026-11-14): optimal strafe angle and Auto_Bhop
+
+- `Auto_Bhop.hpp` (new), `Copy_Command.hpp`:
+  - **Optimal strafe angle:** the strafer always pushed exactly sideways (90°) to the velocity. In the air, speed is only added while the speed along the wish direction is under 30, but the acceleration uses the full wish speed: `a = sv_airaccelerate × max speed × tick`. The best angle is `cos T = (30 − a) / v` when `a < 30`, and 90° when `a ≥ 30`. The strafer now reads the server's `sv_airaccelerate` from the client's replicated copy (`client.dll` ConVar `0x243E9340`; the name pointer at `+12` is checked, otherwise 10 is assumed) and assumes the largest max speed (260, scout), so it is never worse than before. With `sv_airaccelerate` 12 or more, 90° is already optimal and nothing changes. With 10 (the default), speed grows up to about 40% faster.
+  - **Standing still:** the strafe side is now taken relative to the target direction instead of a velocity of zero (which pointed east).
+  - **`Auto_Bhop`** (command, toggles): holds jump and strafes by itself towards a heading set by `Auto_Bhop_Mode`:
+    - `0`: where you look.
+    - `1` (roam): its own direction, turning only for obstacles.
+    - `2` (chase, default): the enemy the aimbot would pick (highest `Set_Priority`, then nearest; dormant players only if there is nobody else). Within `Auto_Bhop_Chase_Distance` (default 250) it circles him, on the side it is already moving to. With no enemy it roams.
+  - **Obstacles:** it checks the path for `Auto_Bhop_Look_Ahead` seconds of travel (default 0.4 s, at least 96 units) with 6 `MASK_PLAYERSOLID` rays: waist and head height, through the middle and both sides. Walkable surfaces (normal z ≥ 0.7) don't count as obstacles. If blocked, it keeps the last free heading, then the free heading closest to the preferred one (20° steps), then the one with the most room.
+  - **Stuck:** under 100 u/s for 1 s, it goes for 1 s towards the freest of 8 directions.
+  - **Limits:** under 30 u/s it moves straight at the heading until there's speed to strafe with. There is no navigation mesh on the client, so chasing can't find a way around buildings.
+  - **Ledges** (`Auto_Bhop_Avoid_Ledges 1`): along each checked direction, the floor is traced down at a third, two thirds and the end of the free path. No floor within 256 units below (fall damage starts at about 210) ends the path just before that point.
+  - **Turning circle:** strafing turns the velocity by about `a / v` per tick, so the tightest circle is `v² / (a × tick rate)`: about 330 units at 1,000 u/s and 560 at 1,300. The look-ahead is never shorter than that, since a wall closer than the turning circle can't be avoided any more. Chase mode circles at `Auto_Bhop_Chase_Distance` or the turning circle, whichever is larger.
+- `Extended_Interface.hpp`: `Auto_Bhop`, `Auto_Bhop_Look_Ahead`, `Auto_Bhop_Mode`, `Auto_Bhop_Chase_Distance`, `Auto_Bhop_Avoid_Ledges`.
+
+## Movement statistics (2026-11-14)
+
+- **Why:** in the 10:06–10:08 part of the 10:04 session, only 10–70% of packets broke lag compensation, at about 5 packets per second (so under about 300 u/s), and the log couldn't show why.
+- `Statistics.hpp`, `Copy_Command.hpp`, `Auto_Bhop.hpp`: every `PERF` line now ends with `move: avg speed, in air %, auto bhop %, heading blocked %, braking %, stuck escapes`. These are counted per command while alive. "Heading blocked" is the share of `Auto_Bhop` commands where the preferred heading wasn't free.
+
+## Auto_Bhop on cluttered maps (2026-11-14)
+
+- **Problem:** on a cluttered CS:GO port it struggled. The look-ahead is never shorter than the turning circle (300–500 units at bhop speed), so almost no heading was free. It fell back to "most room", which jumped between far apart headings every tick, so it zig-zagged into props and lost speed.
+- **Braking:** when no heading is free for the whole look-ahead, the speed is capped at the speed whose turning circle fits in 70% of the room along the chosen heading (at least 64 units): `v = sqrt(room × a / tick)`, about 560 u/s with 150 units of room. Above that it strafes at 135° from the velocity instead of the optimal angle. It still turns towards the heading but loses up to 0.7 × `a` per tick. Once there's room again, it speeds back up.
+- **Choosing a heading when everything is blocked:** room × (1 − turn / 400°) instead of room alone, so a big turn has to buy a lot of extra room.
+- **Statistics:** a `braking %` field in the `PERF` line.
+
+## Eleventh round (2026-11-14): fixes from the second code read
+
+- `Precache.hpp`: player materials are kept across disconnects, but the engine can free one the next map doesn't use. Before each use the material is now checked (same vtable as when it was queued, name still under `models/player/`, read under `__try`). A material that fails is dropped from the list, and the hook queues it again if it is loaded again.
+- `Copy_Command.hpp`: when `Hide_Shot` turned a "send" into a choke, the origin was already stored as sent, so the 64-unit fake-lag check measured from a position that never went out. The stored origin is now put back.
+- `Priority.hpp`, `Post_Data_Update.hpp`, `Copy_Command.hpp`: new `Updated` field. `Target_On_Simulation 3` only shoots at a last record if an update was actually recorded. Before, a player with no update yet had `Update_Distance` 0 and counted as usable.
+- `Entry_Point.cpp` (self-injection): the snapshot, process and thread handles are closed, and a failed `OpenProcess`, `VirtualAllocEx` or `CreateRemoteThread` no longer continues with a null handle.
+- **Not changed, hitscan cost:** the log shows `Copy_Command` at 0.09 ms on average over 768 `PERF` windows (worst window 0.88 ms), and only 2 of 1,771 `SPIKE` frames had it over 2 ms.
+
+## Twelfth round (2026-11-14): fast targets, and a time limit on the target scan
+
+What the log says (there are no shots in it after 08:45, so the ninth round's settings are still unmeasured):
+
+| Finding | Data (08:31 session) |
+|---|---|
+| The aimbot hits normal targets and misses fast ones | Body aim: `BY Insomnia` 49 of 52, `reed` 25 of 76. `reed`'s distance changed by about 270 units between two shots in the same second |
+| Enemies hit me while my lag compensation is broken | 106 of my 128 hits taken were in the air with `lagcomp BROKEN` |
+| My latency is about 200 ms | `ping 200` on 917 of 1,000 shots |
+
+A target that moves more than 64 units between packets can't be moved back to a record by the server. It can only be hit where it is when the shot arrives. With 200 ms of latency and his packets 40-80 ms apart, he has moved on by several packets by then. Low-latency enemies don't have that problem with me, because their shot arrives before my next packet.
+
+- **`Extrapolate`** (new, default 1), `Copy_Command.hpp`: when no target can be shot at a record, a target whose last update broke lag compensation is shot at with lead. The aim point is his pelvis moved along his velocity (with gravity) by the update's age plus my latency, rounded down to whole choke cycles of his. Skipped if that path runs into the world, if his data is older than two of his cycles, or if the lead is over 0.5 s. It needs `Target_On_Simulation` 2 or 3. It is a straight-line guess: it misses when he turns or lands inside the lead time.
+- `Priority.hpp`, `Post_Data_Update.hpp`: `Update_Velocity` and `Update_Real_Time` per player.
+- `Statistics.hpp`: such shots are logged as `EXTRAPOLATED N ms` and counted separately in `Get_Statistics` ("My shots by record"), so the next log shows whether it works.
+- **`Hitscan_Time_Limit`** (new, default 2 ms), `Copy_Command.hpp`: once the target scan of one command has taken this long, the remaining targets only get their main point tested, without `Body_Aim_Lethal` and the hitscan points. `PERF` and `SPIKE` lines now show the scan time (`aim scan`) apart from the rest of `Copy_Command`. Before, the log could not tell whether the rare 5-15 ms commands came from the scan.
+- **Anti-aim: no change.** Head hits are 22 of 128 hits taken in that session, so the desync holds. Most damage is body hits taken in the air, which is position, not angles.
+
+## Thirteenth round (2026-11-14): anti-aim, head hits
+
+Headshots are 64 of 93 deaths (every one of the 22 deaths in the 08:31 session), so the head is what the anti-aim has to protect. How the 73 head hits happened:
+
+| Finding | Data (whole log) |
+|---|---|
+| Head hits come when I'm slow | Share of hits that are head hits: 52% under 5 u/s, 29% at 5-300, 20% at 300-800, 10% over 800. 43 of 70 head hits are under 300 u/s |
+| The same by lag compensation | Intact 34% head (44 of 129), broken 12% (26 of 219) |
+| Most are the enemy's first shot | 42 of 73 had no shot or hit from that enemy in the 2 s before, so switching the angle after a shot comes too late for them |
+| Two states are not enough | With `Anti_Bruteforce_Angles` `90, -90`, "a random different angle" is always the other side. `reed`: 15 head hits of 48 hits |
+
+- **`Fake_Pitch`** (new, default 1), `Anti_Bruteforce.hpp`, `Copy_Command.hpp`: the real pitch becomes a second hidden state. With `Angle_X 180` the command sends either exactly 180 (the server clamps it to +90, down) or 180.0055, one 16-bit step more (over 180, so -360 and clamped to -90, up). Other clients receive the pitch in 11 bits, where both are the same value, so they can't tell down from up. It changes together with the desync angle: 4 states instead of 2, the next one picked at random.
+- `Statistics.hpp`: the anti-aim table and the `SHOT AT ME` / `HURT BY` lines show `pitch up` as part of my state, and the table has a `head%` column, so the next log shows whether pitch up takes fewer head hits than pitch down.
+- **Not verified in the game.** It rests on two things read from the code and the SDK: the 16-bit user command angles (what `Compress_Angle` matches) and the 11-bit networked pitch (the `180.09` of `Resolve_Pitch`). Check with `thirdperson;sv_showhitboxes N` on a listen server: the head box should tilt back when the console prints a switch to pitch up. If enemies hit the head more on `pitch up` rows, set `Fake_Pitch 0`.
+- **What the log can't fix:** being slow. Under 300 u/s the enemies have an exact record of me and hit the head 3 to 5 times as often per hit.
+
+## Fourteenth round (2026-11-14): first log of the twelfth and thirteenth rounds
+
+Sessions 11:09, 11:46 and 14:17: 408 of my shots, 420 enemy shots at me, 66 deaths (59 headshots). `reed`: I hit him with 40 of 229 shots (17.5%), he hit me with 96 of 285 (33.7%).
+
+| Finding | Data | Action |
+|---|---|---|
+| Two of the five resolver angles never hit `reed` | Head-aim shots by angle: -90 hit 0 of 31, 135 hit 3 of 30, 0 hit 11 of 36, 45 hit 8 of 36, 90 hit 7 of 35. The list was still tried in order, so 2 of every 5 head shots were wasted | `Bruteforce_Adaptive` |
+| `Extrapolate` hit 0 of 6 | "his choke 0" on all 408 shots, also with 64-84 units moved in that update. So the choke count was always 0, and the velocity (distance / choke time) came out several times too high | Choke time now also measured on my clock |
+| `Fake_Pitch` made no difference | Enemy hit rate: pitch up 79 of 227 (34.8%), pitch down 67 of 193 (34.7%). Head share of hits: up 45%, down 37% | Left on, no gain shown |
+| Breaking lag compensation no longer protects | Enemy hit rate: broken 74 of 220 (33.6%), intact 72 of 200 (36.0%) | None possible in code, see below |
+| Medium speed is the worst place to be | Enemy hit rate by my speed: under 5 u/s 20%, 5-300 46%, 300-800 50%, over 800 23% | See below |
+| My own speed ruins my aim | By my average speed in the 10 s around the shot: under 600 u/s 90 of 361 hit (25%), over 600 u/s 2 of 41 (5%) | Cause not found; my speed is now on every `MY SHOT` line |
+| "Always a different state" was predictable | With two angles, after each of his shots I was on the other side, every time | Draw from all states |
+
+- **`Bruteforce_Adaptive`** (new, default 1), `Bruteforce.hpp`, `Copy_Command.hpp`, `Event_Processor.hpp`, `Statistics.hpp`: per enemy, every registered head-aim shot is counted against the angle it used, with whether it hit the head. The next angle is the one with the best head-hit rate so far plus a bonus for rarely tried angles, instead of the next one in the list. Counts are halved whenever 40 shots are on record (he changes settings too), and cleared on connect and when `Bruteforce_Angles` changes. With `reed`'s numbers the two dead angles would get about 1 shot in 10 instead of 2 in 5.
+- **Choke measurement**, `Post_Data_Update.hpp`: the time between two of his updates is now the longer of the simulation-time difference and the difference on my own clock (up to 32 ticks). `Extrapolate` uses it for his velocity and his cycle. Still unproven: 6 shots, no hits, all with the wrong velocity.
+- **`Anti_Bruteforce_Interval`** (new, default 0.5), `Anti_Bruteforce.hpp`: in modes 2 and 3 the anti-aim state is also drawn again every 0.25 to 0.75 s. Reacting to a shot takes one ping to learn of it and another ping plus a choke cycle to reach the server (about 0.5 s at 190 ms), by then he has fired several more times.
+- **`Anti_Bruteforce_Randomize`**: the new state is drawn from all states, the current one included.
+- **`MY SHOT` lines** end with `me: speed N, in air / on ground`.
+- **Why broken lag compensation stopped helping, and what can't be fixed by angles:** between two of my packets I stand still on the server (60 ms at 1200 u/s, 80 to 210 ms at 300-800 u/s). An enemy with a low ping shoots that position directly and needs no lag compensation. Only a short window helps (over 800 u/s), or cover.
+- The anti-aim table still books a hit on the state at the moment the event arrives; with the interval that can be a different state than the one he shot at, so its per-angle rows are less exact than before.
+- Not tested in the game.
+
+## Fifteenth round (2026-11-14): Cover_Lag
+
+The fourteenth round left one thing as "can't be fixed": at 300-800 u/s the server has me standing at my last packet's position for 80-210 ms, and a low-ping enemy shoots it directly (hit rate on me 50%). The length of that window can't be changed: the next packet has to be 64 units away to break lag compensation, and sending earlier keeps the server's records connected, so he is moved back to any of them. What can be chosen is where the position is.
+
+- **`Cover_Lag`** (new, default 1, only with `Alternative 1`), `Copy_Command.hpp`: each command, lines are traced from every enemy's eyes to my head, chest and shins.
+  - Hidden now, in sight two ticks ahead: the packet is sent now, the server leaves me behind the cover.
+  - In sight now, the last sent position hidden: the 64-unit send is held back until `Maximum_Choked_Commands` (21 ticks: 105 units at 500 u/s), so I cross the gap while the server still has me behind the cover.
+  - In the open (last sent position in sight as well) the send rule is the old one. A shot sends as before.
+- Limits: enemy positions are what I see, one ping old. A wall he can shoot through still counts as cover. In the open and on gaps wider than one choke cycle it does nothing. Not tested in the game.
+- How to check in the next log: `SHOT AT ME` lines at speed 300-800, the share of `hit me`, against the 50% of this round.
+
+## Sixteenth round (2026-11-14): false "standing" records, menu
+
+Session 15:19 (the fourteenth round's build), only `reed`: I hit 17 of 211 shots (8%, one head hit in 167 head-aim shots), he hit 67 of 255 (26%, down from 34%; 14% when I was over 800 u/s).
+
+| Finding | Data |
+|---|---|
+| Shots at "standing, fresh" records with an old simulation time never hit | `moved 0 units, fresh record`: tick delta 0 and above 1 hit of 95, below 0 11 of 101. A target really updating every tick always shows tick delta -9..-6 |
+| He was not standing | Between such shots the distance to him changes by hundreds of units, and the real updates in between show 12-13 units per tick |
+| So the update check was fooled | His simulation time also changes on updates that bring no new position while he chokes. `Post_Data_Update` took those as a new record: distance 0, choke 0, usable. The real update (over 64 units, not usable) was overwritten a tick later, which is also why `Extrapolate` almost never ran |
+
+- **`Post_Data_Update.hpp` rewritten**: an update is measured against the last one accepted here (own copy of his position and time), not against the entity's "previous" fields. An update with the same position is ignored while he moved within the last 0.3 s (longer than any choke cycle); only after that is he taken as standing. Choke is counted on my clock between accepted updates.
+- **`Copy_Command.hpp`**: the tick asked from the server is the simulation time of the last accepted update, not whatever the entity reads now.
+- Effect to expect: a moving, choking enemy who breaks lag compensation is no longer shot at as a record at all, only by `Extrapolate`, which now gets his real distance, cycle and velocity for the first time. Fewer shots, and the per-angle resolver numbers stop being diluted by shots that could not hit.
+- **`Menu.hpp`** (new): the settings as a panel in the game, Home to open. Keyboard only (Up / Down row, Left / Right value, Page Up / Page Down page, Enter for actions): the game keeps the mouse and the calls that free the cursor are not known for this build. Drawn from the crosshair hook, so only while alive with a weapon. Pages: Aim, Anti-aim, Visuals, Movement, Settings. Player chams, wall opacity and wall tint (five presets) are on the Visuals page; they were console-only before (`Player_Chams`, `Wall_Alpha`, `Wall_Tint`).
+- A value changed in the menu takes effect at once; the text the console shows for that variable is only updated when it fits the variable's buffer.
+- Not tested in the game.
+
+## Seventeenth round (2026-11-14): White Magic, HUD
+
+- **Renamed to White Magic.** The build is now `Release/Whitemagic.cpl` (`TargetName` in `Segregation.vcxproj`; the project file keeps its name), the log is `Whitemagic_Log.txt` (the old `Segregation_Log.txt` is left as it is), and the name in the menu, the console window title and the disconnect reason changed with it.
+- **`Hud`** (new, default 1), `Menu.hpp`: a watermark in the top right corner (name, frames per second, latency, tick rate) and a "Resolver & Telemetry" panel on the left: enemies being sent to me, the choke of my last packet, aimbot shots with hit rate and unregistered count (since the last `Reset_Statistics`), the last shot's result, and the resolver angle for the last target. Drawn while alive, like the ESP.
+- The menu key is Home.
+- From the friend's screenshot, not done: third-person camera, chams on my own model, the keybinds list, weapon name and flags on the ESP, night mode. Each needs game addresses that are not in this code yet.
+- Not tested in the game.
+
+## Eighteenth round (2026-11-14): fixes from the third code read
+
+Baseline committed first (`0d9aa3f`, branch `whitemagic`), so this round is its own diff.
+
+- **Simulation time offset**, `Post_Data_Update.hpp` (found in the "Seg legend GPT" copy, checked here): the hook gets the networkable (player + 8; index +72 and origin +660 prove it), so the simulation time is +96 and the old one +100. The original code read +104 / +108, which is player +112 / +116. Since the sixteenth round that value was the tick asked from the server: the GPT copy's log at 18:25, still on this code, shows `first record tick delta 200821` and 0 valid records.
+- **`Wait_For_Impact`** (new, default 1 = unchanged), `Copy_Command.hpp`, `Statistics.hpp`: after a shot nothing fired until its `bullet_impact` came back or 0.5 s passed, about 5 shots per second at 200 ms ping, which is probably the cap the ninth round put down to enemy fake lag. 0 fires at the weapon's rate; shots whose results overlap are logged `UNKNOWN` and left out of every counter and of `Bruteforce_Adaptive`. A hit can still roll the bruteforce back to a later shot's angle in that mode.
+- **Menu keys**, `Menu.hpp`: the game window's procedure is wrapped, and while the menu is open (and drawn in the last 200 ms) the key-down of Home, the arrows, Page Up / Down and Enter don't reach the game. Before, the arrows also moved and turned the player.
+- **World materials after a map change**, `Precache.hpp`: a map change on the same server doesn't disconnect, so the list wasn't cleared, and the engine frees the old map's materials. Each one is now checked before use (same vtable, still "World textures", under `__try`), like the player materials.
+- **Bruteforce rollback**, `Copy_Command.hpp`: an unregistered shot now restores only `Memory_Tolerance`, `Tolerance`, `Shots_Fired` and `Memorized_Y`, instead of the whole struct with 18 fields copied back by hand. Same result, and new fields need nothing there.
+- **`Bruteforce_Adaptive` after a miss**, `Bruteforce.hpp`, `Statistics.hpp`: the next angle is picked at shot time, before the result, so it always left the current angle out. Once a miss is on record the angle is picked again from all angles, the missed one included, so a clearly best angle gets the next shot.
+- **Body aim without autowall**, `Copy_Command.hpp`: accepts chest to legs (groups 2-7), like the autowall path; before only chest and stomach.
+- **`Compute_Flat_Offset`**, `Post_Network_Data_Received.hpp` (original code): read `Fields[Size]`, one past the end of each table.
+- **README**: `Whitemagic.cpl` and `Whitemagic_Log.txt`, and the `Wait_For_Impact` row.
+- Built (Release / Win32, no warnings). Not tested in the game. Older builds were removed from `Release/` at your request; `0d9aa3f` rebuilds the round-17 version.
+
+## Nineteenth round (2026-11-14): first log after the offset fix, mouse in the menu
+
+Session 20:17 (the eighteenth round's build), `sexregation` and `reed`: 251 of my shots, 53 hits (21%), 13 head hits; 353 enemy shots at me, 92 hits (26%); 37 deaths, all headshots.
+
+| Finding | Data | Action |
+|---|---|---|
+| The simulation time fix works | Tick deltas are -10 to 2 again (were around 200,000 with no valid records) | None |
+| `Extrapolate` works now | 24 of 111 hit (22%); it was 0 of 6 | None |
+| Records right after a short update of a fast, choking enemy never hit | Record shots by his last update: standing 11 of 33, slow 10 of 27, fast with choke 3+ 6 of 16, fast with choke 0-2 **2 of 51** | `Will_Break` |
+| Resolver angles show no winner | Head hits by angle: -90 4, 0 3, 135 2, 90 1, 45 1, of 122 head-aim shots | None: most misses are position, not angle (body aim hit 32 of 129) |
+| I get hit in the air, and die to the head | 87 of 98 hits on me were in the air; hit rate on me: lagcomp broken 21%, intact 41% | None found in this log |
+
+- **`Will_Break`**, `Post_Data_Update.hpp`, `Copy_Command.hpp`, `Priority.hpp`: an update of up to 3 ticks from an enemy who broke lag compensation within the last second, and who is fast enough to break it again within one of his cycles, is no longer shot at as a record (fresh or stale). He sends two commands in a row when he shoots, then chokes until he is 64 units away; the server won't move him back across that jump, and it comes long before a 200 ms shot arrives. Such a target goes to `Extrapolate`, which uses the cycle of his last break for the lead.
+- **Mouse in the menu**, `Menu.hpp`, `Paint_Traverse.hpp` (new), `Extended_Interface.hpp`: both pieces come from the "Seg legend GPT" copy, where they ran.
+  - The menu and HUD are drawn from the global VGUI paint hook (`MatSystemTopPanel`), so the menu also opens in the main menu and while dead. If the hook fails, the console says so and the crosshair hook draws them as before.
+  - Opening sends `cl_mouseenable 0` (engine `ClientCmd`), closing `cl_mouseenable 1`: the cursor is free and the view stays still. The menu draws its own cursor.
+  - Click a page or a row (switch, action, next tint), drag a slider, click the left / right half of a value box for one step, `x` closes. Clicks and the wheel don't reach the game while it is open. The keyboard still works.
+- Built (Release / Win32, no warnings). Not tested in the game.
+
+## Twentieth round (2026-11-14): head or body per enemy, Extrapolate off
+
+Session 20:40, only `sexregation`: 166 of my shots, 30 hits (18%), 9 head hits; 204 of his shots at me, 52 hits; 24 deaths, all headshots. Tables below use both sessions against him (20:17 and 20:40).
+
+| Finding | Data | Action |
+|---|---|---|
+| Body aim beats head aim against him | At records: head aim 187 shots, 14.1 health per shot (16 kills); body aim 21 shots, 13 hits (62%), 23.8 per shot. Against the AresWare players (ninth round) it was the other way round | `Body_Aim 3` (default) |
+| Extrapolated shots barely pay | 142 shots, 22% hit, 5.7 per shot, no kills; and every shot ends my own choke cycle early | `Extrapolate` default 0 |
+| My anti-aim state makes no difference to him | His hit rate: -90 down 25%, -90 up 27%, 90 down 24%, 90 up 23%; about half of his hits are head hits in every state | None in code |
+| My speed does | His hit rate: under 300 u/s with 15+ choked and lagcomp intact 58% (11 of 19); standing 36%; 300-800 u/s 30%; over 800 u/s 15%, and 8% when the packet was short and broke lagcomp | None in code: under about 305 u/s, 21 ticks can't reach 64 units. Keep the speed up (`Auto_Bhop`) |
+| No resolver angle stands out | Head hits per head-aim shot: -90 7 of 50, 45 6 of 39, 0 3 of 34, 135 2 of 32, 90 1 of 32 | None |
+
+- **`Body_Aim 3`**, `Copy_Command.hpp`, `Statistics.hpp`, `Priority.hpp`: per enemy, registered shots at records are counted head-aim and body-aim apart, with the health they took (capped at what he had left). The next shot goes where more was taken per shot. Priors worth 2 shots (head 20, body 15) so the head is tried first and early misses don't decide it; old results are halved past 30 shots, which also lets the side not in use drift back towards its prior and get tried again. `Body_Aim_Lethal` still overrides. 0-2 work as before.
+- **`Extrapolate`** default 1 → 0. Still in the menu.
+- Several of the unregistered shots were fired in the tick I died (`KILLED BY` right after), so the server never ran them.
+- Built (Release / Win32, no warnings). Not tested in the game.
+
+## Twenty-first round (2026-11-14): the friends' server only counts headshots
+
+Session 20:59 (the twentieth round's build): 387 of my shots, 261 hits (67%), **0 kills**; 16 deaths, all headshots. `Body_Aim 3` had moved to the body, which hit 73% and did nothing.
+
+| Finding | Data |
+|---|---|
+| Body damage never kills on this server | 6810 body damage into `sexregation` in this session, no kill; all 19 of my kills in the log were head hits; 77 of 77 of my deaths since 20:17 were headshots; I took up to 501 body damage in one life |
+| So the twentieth round's `Body_Aim 3` was wrong here | It compared health taken per shot, and body hits "took" health that the server gave back |
+| Head hits on me depend on speed and lag compensation, not the angle | Head hits per enemy shot at me: standing 18.5%, under 300 u/s 22%, 300-800 u/s 12.7%, over 800 u/s **3.3%**; lagcomp intact 23.2%, broken **4.6%**. By state: 90 up 5.4%, 90 down 8.4%, -90 up 9.1%, -90 down 10.3% (15-26 head hits each, not enough to pick one) |
+| `Auto_Bhop` was never on | `auto bhop 0%` on all 80 `PERF` lines |
+
+- **`Headshot_Only`** (new, default 2), `Event_Processor.hpp`, `Copy_Command.hpp`, `Priority.hpp`, `Write_Events.hpp`, `Menu.hpp`: 0 off, 1 on, 2 on once detected. Detection: any player taking more than 250 body damage (`dmg_health` of non-head `player_hurt`) in one life; reset on spawn per player and on connect overall; logged as `HEADSHOT ONLY -> detected`. While active: the aim point is always the head (`Body_Aim` and `Body_Aim_Lethal` ignored), `Hitscan` only tries the head points (no body fallback: the target is skipped), and `Extrapolate` doesn't run (it aims at the pelvis). The HUD shows `headshot only` or `body counts`.
+- Built (Release / Win32, no warnings). Not tested in the game.
+
+## Twenty-second round (2026-11-14): anti-aim gaps, lag records, safe point, faster fire
+
+From a full read of the aimbot and anti-aim. New game offsets were read from `client.dll` (v34) with `llvm-objdump`:
+in `SetupBones` (0x240382E0) the renderable's `+0x4A8` is the readable-bones mask (cleared means the bones are built
+again), `+0x494` the frame's bone counter, `+0x66C` / `+0x678` the cached bones and their count. The resolver's
+torso-rotation function (0x2400A6E0) writes the render yaw at animation state `+0x40` and passes the body yaw to
+0x2400A8D0, the same two writes `Compute_Torso_Rotation.hpp` already makes.
+
+**Anti-aim** (`Anti_Aim.hpp`, new; `Copy_Command.hpp`)
+- **`Anti_Aim_Always`** (default 1): with no enemy sent to me, the anti-aim used to switch off and send my real angles.
+  An enemy entering my PVS saw them until my anti-aim reached the server (one ping plus a choke cycle). Now it faces
+  away from the last enemy seen (for 10 s), or from my view.
+- **`Anti_Aim_Multi`** (default 1): faces away from the weighted average direction of all enemies. One who can see my
+  head (world trace) counts 4 times one who can't, and the threat 3 times. When they stand on opposite sides, the
+  strongest one decides alone.
+- **`Freestanding`** (default 1): traces from the strongest enemy's eyes to points 20 units left and right of my head.
+  If exactly one is behind a wall, the head is turned there (`Angle_Y` becomes ±90, mirrored for pitch up). The side
+  holds for 0.3 s. Logged as `freestanding left/right` on `SHOT AT ME` / `HURT BY` lines.
+  It grades itself on head hits per enemy shot at me, with a side held against without one (40 shots of each). If the
+  side gets hit 1.3 times as often, it swaps the sides (in case the head leans the other way than assumed). If that is
+  no better, it turns off. Logged as `FREESTANDING -> ...`.
+- **Knife, grenades, C4, +use:** the original code cleared attack and attack 2 whenever the aimbot didn't fire, and its
+  fire path skips weapons with no clip, so none of these could be used. Their buttons now go through. The anti-aim
+  keeps the view angles while they are pressed and for 0.35 s after (a grenade leaves 0.1 s after release, along the
+  eyes), and while +use is held.
+
+**Aimbot** (`Lag_Records.hpp`, new; `Autowall.hpp`, `Copy_Command.hpp`, `Post_Data_Update.hpp`, `Priority.hpp`, `Event_Processor.hpp`)
+- **Lag records:** every accepted update of an enemy is stored on the next command (up to 12 per player). Each holds his
+  hitboxes in world space for every `Bruteforce_Angles` angle (up to 8): feet yaw set, bone mask cleared,
+  `SetupBones`. Afterwards the resolver's own angle is put back.
+- **`Backtrack`** (default 1): older records can be shot. A record is usable inside the same ±200 ms window as before,
+  and only if no newer update moved him over 64 units (the server's lag compensation gives up at such a step). A
+  target whose newest update is `Will_Break` stays unusable, as before.
+- **`Safe_Point`** (default 1): head points on the resolver's head box (the `Aim_Height` point, center, 6 faces,
+  8 corners). A point counts only if the ray reaches the head first for that angle. Mode 1 prefers the point that also
+  hits the head for the most other angles, weighted by each angle's head-hit rate on him. Mode 2 shoots the head only
+  at a point that is right for every angle. Mode 0 takes the points in order.
+- **Hit test:** done by my own ray-vs-box math (`Lag_Records_Ray_Box`, tested offline: 200,000 random rotated boxes,
+  0 failures). Walls are checked by `Autowall_Damage` with a stop distance and a trace filter that passes through all
+  players, since the game's trace only knows where the target is now. After spread compensation, the real bullet
+  direction is checked again.
+- **Self-check:** on his newest update, each record shot is also traced with the game's own trace.
+  `Get_Statistics` prints `hitbox check against the game's trace: N of M agree`. After 30 checks, below 80% the record
+  path turns itself off for the session (logged `LAG RECORDS -> off by itself`), and the aimbot uses only the old path.
+- **`Resolver_No_Choke`** (default 1): 8 updates in a row moving with nothing choked means no desync is possible (the
+  server's feet follow his eyes), so angle 0 is used without moving the bruteforce.
+- **`Resolver_On_Shot`** (default 1): the update that came with his `weapon_fire` (his eyes are his aim, the pitch is
+  real) is preferred.
+- When the record scan finds nothing, the old path runs as before on his newest update, including body aim, lethal
+  body and the body hitscan. `Safe_Point 2` lets that path shoot the body only.
+
+**Fire rate** (`Statistics.hpp`, `Event_Processor.hpp`)
+- **`Wait_For_Impact`** default 1 → 0. Shots waiting for a result now sit in a queue (up to 8), and each event goes to
+  the shot whose fire time plus the measured event delay fits it best. A shot with no events is unregistered, as
+  before. A head hit sends the resolver back to the angle of the shot that hit, not the last shot's.
+  `UNKNOWN` is now only used next to manual shots.
+
+**Log:** `MY SHOT` lines from the record scan end with `lag record N back (he fired in it), safe point C/T`.
+`Get_Statistics` has a "Lag records" block: head hit rate on the newest update, older updates, and updates he fired
+in; partial against full safe points; the no-choke resolver; and the hitbox self-check.
+
+**Menu:** Aim page: Backtrack, Safe point, both resolver hints. Anti-aim page: the three anti-aim switches. The panel
+grows to fit the longest page.
+
+**Not shooting at fast enemies** (log 22:14, the first build of this round): reed bhopped at 600-1300 u/s and broke
+lag compensation on almost every update (59-62 units per update, choke 6-8). `Will_Break` (round 19) correctly makes
+such a target unusable at a record, and the only way left to shoot him, `Extrapolate`, had been off since round 20.
+The result was 2 shots in 30 s. This is not new in this round: any fast, choking enemy had the same gap.
+- **`Extrapolate`** default 0 → 1 (`Copy_Command.hpp`). On a headshot-only server it now leads the head's center
+  instead of the pelvis; before, it didn't run there at all.
+- It grades itself (`Statistics.hpp`): after 40 registered extrapolated shots, if under 1 in 10 did damage (head damage
+  when the head was led), it turns off for the session, logged `EXTRAPOLATE -> off by itself`.
+
+**Anti-aim that learns back** (`Anti_Bruteforce.hpp`, `Anti_Aim.hpp`, `Statistics.hpp`). What the whole log says about
+head hits per enemy shot at me:
+
+| | head hits per shot |
+|---|---|
+| lag compensation intact (any speed) | 20-25% |
+| lag compensation broken | 3-11% |
+| best anti-aim state (90, pitch up) | 6.0% |
+| worst anti-aim state (-90, pitch down) | 9.7% |
+
+Breaking lag compensation protects 4-6 times more than any angle (over about 305 u/s in the air with 21 choked
+ticks; on the ground the 250 u/s cap can't reach 64 units). Between the angle states the gap is small, but the
+friends' resolvers learn.
+- **`Anti_Aim_Learn`** (new, default 1): each state counts the shots each enemy fired at me and his head hits. The next
+  state is drawn by Thompson sampling: the lowest head-hit rate drawn around each state's numbers, using the enemy
+  the anti-aim faces, with everyone's numbers as the prior. One draw in four is plain random. Counts are halved past
+  60 shots per enemy (300 overall). The numbers start from the log above, worth 30 shots per state.
+- **Booked on the right state:** a hit is credited to the state I had on the server when he fired. That is one
+  measured round trip plus half my last choke before the event arrived. At 200 ms ping that is about one whole state
+  earlier, so the old per-angle tables were partly booked on the wrong state.
+- `Get_Statistics` prints the learned numbers per state.
+
+**Crosshair** (`Draw_Crosshair.hpp`): the rotating symbol is gone, with its six `Uber_Alles_*` variables and README
+rows. In its place: four 7-pixel arms with a 4-pixel gap and a center dot, off-white with a 1-pixel dark outline. On each
+shot it flashes the menu's blue and the gap opens by 5 pixels, settling over 0.2 s (`Crosshair_Shot_Time`, set in
+`Copy_Command.hpp`).
+
+**Inject and play:** every new switch is on by default, and the unproven parts (record math, freestanding, extrapolation)
+check themselves and switch off on their own. Nothing has to be set.
+
+Built (Release / Win32, no warnings). Not tested in the game. Things to check first in the next log:
+1. The hitbox self-check share. It should be close to all.
+2. `freestanding` rows against the rest in the hurt and head-share numbers.
+3. Head hit rate by record kind.
+
+### Twenty-third round — anti-aim
+
+From `Release/Whitemagic_Log.txt` (whole log: 1,715 enemy shots at me, 150 head hits; sessions from 23:01 on: 445
+shots, 42 head hits), the SDK's `ConvergeAngles` / `ComputePoseParam_BodyYaw` (base_playeranimstate.cpp) and
+`BacktrackPlayer` (player_lagcompensation.cpp: the 64-unit check is the full 3D distance, as the send rule has it).
+
+| Finding | Data (head hits per enemy shot at me) |
+|---|---|
+| Lag compensation still matters most | intact 19.4% (84 of 433), broken 5.1% (66 of 1,282) |
+| The four states are the same | 90 down 8.4%, 90 up 7.6%, -90 down 9.6%, -90 up 9.7% |
+| **The desync side almost never changed on the server** | `ConvergeAngles` turns the short way: feet at -90 with a choked yaw of +150 are 240 away, normalized -120, so they go the long way round and each sent command snaps them back to -90. A side change took 10 or more choked commands (simulated, `tests/anti_aim_desync.cpp`). BOOST chokes 3-9: since 23:01, 435 of 445 shots at me came with under 10 choked |
+| Standing with 3 choked | 8 of 33 (24%), against 7 of 103 (7%) standing with 4 or more (lagcomp intact in both) |
+| The friends' cheats learn me | per enemy and session: his first 40 shots at me 5.8%, shots 40-79 7.8%, 80-119 9.6%, 120-159 13.6%, 160+ 11.0% (reed 5.6% then 10-16.5%). By my life in the session: lives 1-9 5.4-6.9%, lives 10+ 12-16%. A side that never moves is easy to learn |
+| Freestanding didn't help | while it held a side 13 of 119 (10.9%), without 29 of 326 (8.9%), same sessions. Its swap at 23:45:56 was about 5 head hits against 1 |
+
+- **Desync side change** (`Anti_Bruteforce.hpp`, `Desync_Choked_Offset`; `Copy_Command.hpp` anti-aim block): the
+  first three choked commands of each packet group go to +75, +150, +200 (mirrored for the other side), then +150 as
+  before. That leads the feet through the eyes to the wanted side from wherever they are. Simulated with the SDK's
+  code: from any start, 3 choked land exactly on ±90, 2 on the right side (52.8 or more); 100,000 random groups of 3-9
+  with the eyes turning up to 100 deg/s and jumping 90 or 180 between groups all land. Already on the side,
+  1 choked keeps 80.4 (was 90).
+- **Fakelag** (`Boost_Combat_Policy.hpp` `Choke_Target`, `Copy_Command.hpp` fakelag block): no group is shorter than
+  4 commands. Standing / slow / unreachable break: 4-7 commands (was 3 standing, 6 otherwise). Against fakelag
+  predictors each group draws its own length: 0-3 extra commands in the short window and 0-2 commands of waiting after
+  the 64-unit break (the distance only grows, so it stays broken; the cap still sends). The lengths are no longer a
+  fixed function of my speed.
+- **State picker** (`Anti_Aim_Pick_State`): one draw in three is plain random (was one in ten), so no state is picked
+  more than about 3 times in 4. The seeds are now 8.7% for every state (the old per-state seeds were booked on sides
+  the server mostly never had).
+- **Booking** (`Anti_Aim_Learn`): a shot and a head hit are split over the states I had during
+  [Time - 0.15 s, Time + 0.03 s] by how long each lasted in it (his lag compensation reaches back about 0.15 s), not all
+  given to the state at Time.
+- **New life:** the first command after a gap of over 1 s (dead) draws a new state at once.
+- **`Freestanding`** default 1 → 0 (`Extended_Interface.hpp`). Still in the menu.
+- Unchanged on purpose: `Angle_X 180` with `Fake_Pitch 1` (up and down hit the same, 8.6% and 9.0%, and the pitch is
+  hidden by the 11-bit network value), `Angle_Y 180`, `Anti_Bruteforce_Angles "90, -90"` (the enemy receives my eye
+  yaw, so his resolver works relative to it: the only hidden parts are the desync side and the pitch, and 90 is the
+  most the server allows; ±50 was worse in round 9), `Anti_Bruteforce 3`, `Anti_Bruteforce_Interval 0.5` (the BOOST
+  hold, about 0.6 s at 200 ms, is longer anyway), `Micro_Move 40`.
+- Tests: `tests/anti_aim_desync.cpp` (new, 7 checks), `tests/boost_combat_policy.cpp` (22 checks). Built (Release /
+  Win32, no warnings). Not tested in the game. Check first in the next log: head hits per shot over an enemy's first
+  40 against his 120+ (it should stay flat), and standing with lagcomp intact.
+- The `my anti-aim angle` on `SHOT AT ME` / `HURT BY` lines is the state when the event arrived (about a round trip
+  after he fired), so per-state rows in the log stay rough. (Fixed in the firing part below: they now show the state
+  when he fired.)
+
+### Twenty-third round — firing
+
+Since `Wait_For_Impact` went to 0, 27-34% of my shots were logged `UNREGISTERED` (3-12% before). The log says that
+was mostly my bookkeeping, not the server:
+
+| Finding | Data |
+|---|---|
+| I never fired faster than the weapon | at most 10 `MY SHOT` lines in any second (AK: 0.1 s cycle) |
+| Unregistered shots come right after a registered one, almost never in a row | 23:51: 6 of 96 after another unregistered shot, 90 of 223 after a registered one. Real drops would not care what came before |
+| Two bullets were booked as one shot | AK single hits are 26/27 (limbs), 31-34, 106-111 (head). 23:42 and 23:51 have 52, 53, 54, 59, 60, 61, 129, 139: two bullets' events in one frame all went to the oldest shot. 5 of the 7 such hits in 23:51 are followed by an "unregistered" shot |
+| The cause | Events were given to the oldest shot unless their arrival time fitted the next shot's fire time better, and every event of a frame went to one shot. With shots 100 ms apart and more choke and jitter than that, that misses often |
+| Firing didn't stop at 23:47-23:50 because of Extrapolate | Shots went on at 16-21 a minute for 4 minutes after `EXTRAPOLATE -> off by itself` (23:42:37). At 23:47-23:50 frames took 60-118 ms for minutes (86 `SPIKE` lines, `Move` up to 42 ms), and I died 8 times. The 23:51 cooldowns (`Prediction_Recovery`) always came back after 2 s; the gaps in 23:51 are times with no fight |
+
+- **Events go to the shot whose ray they lie on** (`Statistics.hpp`, `Event_Processor.hpp`; `Copy_Command.hpp` saves
+  each shot's eye and bullet direction with `Statistics_Set_Shot_Ray`). An impact goes to the oldest shot still open in
+  this frame with the point within 32 units (plus 3% of the distance) of its ray; a nearer impact on the same ray is the
+  next bullet. A hurt goes to the shot whose impact came just before it, a death to the shot whose hurt did. Impacts on
+  no shot's ray are left alone; if most impacts are like that, the matching turns off by itself (`SHOT EVENTS`).
+- **Unregistered only when it is certain:** a later shot's events have come (the server runs my commands in order), or
+  the shot is overdue: measured delay plus 4 average deviations (at least 0.15 s), 0.4-1 s. The "fits the next shot
+  better" rule is gone. A head hit sends the resolver back to the angle of the shot it was credited to.
+- **Fire gate on the server's clock** (`Statistics_Fire_Ready`, `Statistics_Fire_Clock_Update`): the next-attack times
+  are compared with my tickbase (`m_nTickBase` +0xE08) times the interval, which is what the server uses, not curtime.
+  A command built in the same frame as the one before gets one tick more. No shot goes out until prediction has run my
+  last one (the weapon still shows the old next-attack time, as in multi-command frames); at most 0.5 s. If the tickbase
+  is over 2 s from curtime the gate uses curtime (`FIRE CLOCK` line). The offset is logged after 1000 commands.
+- **Self-correcting margin** (`Statistics_Fire_Learn`): shots fired on the first allowed tick against shots fired 5+
+  ticks after the weapon was ready. If the first go unregistered clearly more often (1.5 times plus 8 points, 30 + 15
+  shots), the gate waits one tick more (up to 3); if they are no worse, one tick less. Logged `FIRE GATE`.
+- **Extrapolate cooldowns:** unchanged (2 s per enemy, retried). The "retry" line is now written also when a late
+  result ends the cooldown.
+- **Anti-aim notes from the other agent:** `SHOT AT ME` / `HURT BY` / `KILLED BY` and the per-angle table now use the
+  state I had when he fired (`Anti_Aim_State_At(Statistics_Anti_Aim_Lag())`). `Freestanding` can only swap or turn off
+  if the gap is also over 2.5 standard errors. The `HEADSHOT ONLY` line no longer says Extrapolate is off (it leads the head).
+- `Get_Statistics` prints a fire gate line: clock, offset, margin, held commands, event delay, unmatched impacts.
+- Built (Release / Win32, no warnings). Not tested in the game. Check first in the next log: the unregistered share
+  (it should be near the old 3-12%), the `FIRE CLOCK` offset, and whether any `FIRE GATE` margin change shows up.
+
+### Twenty-third round — resolver and prediction
+
+Sessions 23:01, 23:42 and 23:51 (BOOST build): 475 of my shots, 343 registered, 33 head hits (9.6%). Mostly `reed`
+bhopping at 600-1300 u/s with choke 20-22 (cycle 210-230 ms), at 200 ms ping.
+
+| Finding | Data (registered shots, head hits) |
+|---|---|
+| Extrapolated shots barely hit the head | 4 of 175 (2.3%); 36 hit anything |
+| The continuous lead is wrong between his packets | By lead / his cycle (lagcomp broken): about 1.0: 1 of 73; 1.5: **0 of 37**; 1.25 and 1.75: 2 of 21. The server runs his choked commands only when his packet arrives, so he moves in jumps of one cycle; a lead of 1.5 cycles aims between two of his positions ~140 units apart |
+| Records of fast enemies don't hit | Moving 4+ units per tick: **1 of 44** (choke 0-2: 1 of 37, choke 3+: 0 of 7); whole log 6 of 465. Slower: 28 of 124 (choke 3+ 25.6%). Typical miss: `his choke 1, moved 13 units` (650 u/s) from reed, whose cycles are 21 ticks: his next packet breaks lag compensation before my shot arrives, but `Will_Break` only looked at 1-3 tick updates within 1 s of a break |
+| Older records only miss | 1 back: 2 of 29; newest: 19 of 92. 1-back with `safe point 4/5`: 0 of 20 (all fast targets) |
+| Coverage count didn't separate | Newest record by angles covered: 1: 21%, 2: 17%, 3: 25%, 4: 33%, 5: 0 of 3 |
+| Resolver angles | Records, head-aim: 0 25%, 90 21%, 135 15%, 45 11%, -90 8%. Choke 10+: 0, 45, 90 hit 38-43%; choke 0-2 all 0-16% (mostly the fast-target misses above). Not enough to change the list |
+
+**Prediction** (`Copy_Command.hpp` Extrapolate block, `Boost_Combat_Policy.hpp`, `Post_Data_Update.hpp`, `Priority.hpp`)
+- **Packet phase:** the lead is a whole number of his cycles: 0 (my shot runs before his next packet: he is exactly at
+  his update's origin) or N. `Packet_Phase` gives the most likely N and its probability from his measured cycle (mean
+  and deviation of his choked updates), my round trip and the update's age, knowing his next update hasn't arrived
+  yet. Checked against a Monte Carlo of the server timing (30 cases, 0 mismatches, worst probability error 0.008).
+- **Wait for a clear moment:** below 55% sure, or if a moment 15 points surer comes within the next 8 ticks, the shot
+  waits. For a regular 220 ms cycle, 19 of 22 phases are shootable; only the ~30 ms around his packet are skipped.
+- **Path:** from his update's origin (his exact server position), not the interpolated pelvis. Velocity at the end of
+  his cycle (heading half a cycle on, half a cycle of gravity, capped at the jump impulse). A strafer's arc: the turn
+  between his last two update velocities, only when his last two turns agree, at most what air acceleration allows
+  (asin(30 / speed) per tick: 132 deg/s at 1300 u/s). Simulated per tick and traced every 4 ticks: landing at over
+  300 u/s jumps again (bhop), slower stays on the ground, a wall makes him slide. Before, any path touching the world
+  was skipped.
+- **`Will_Break`** (`Post_Data_Update.hpp`): any update, not only 1-3 ticks, is checked against his longest cycle of the
+  last 2 s (and his last break within 1 s): distance per tick x that cycle over 64 units. Such targets go to
+  Extrapolate instead of a record shot.
+- Log: a `PREDICT` line after each extrapolated shot (his cycle and deviation, when my shot lands after his update,
+  cycles ahead and how sure, speed, turn, lands / slides). `EXTRAPOLATED N ms` is now the lead in whole cycles (0 ms =
+  shot at his update's position).
+
+**Resolver** (`Lag_Records.hpp`, `Boost_Combat_Policy.hpp`)
+- **Safe point weighting:** each resolver angle that reaches the head counts with its belief weight (his head-hit rate
+  for that angle in his choke context, `Resolver_Mean`, no exploration bonus), times how many of 5 rays (the ray and 4
+  parallel ones 1.5 units around it) enter that angle's head box. Points in the middle of the overlap win over corners
+  that just touch every box. The main point's preference is now a tie breaker; the newest update still wins
+  (`Record_Score_Weighted`). The log's `safe point C/T` count is unchanged.
+- **`Resolver_No_Choke`:** needs 13 sent commands in a row at 100 tick instead of 8: the server's feet come back from 90
+  degrees at 7.2 per command down to 45, then only 16% of the rest per command, so 8 still left about 33 degrees.
+- Not changed, and why: 135 is not a feet yaw the server can have (it caps at 90 from the eyes), but it hit 28% in
+  round 9 and 15% now (its head box lands near 90's). The list is a setting; left as it is.
+- Tests: `tests/resolver_prediction.cpp` (new, 30 checks), `tests/boost_combat_policy.cpp` (22), `tests/anti_aim_desync.cpp`
+  (7): all pass. Built (Release / Win32, no warnings). Not tested in the game. Check first in the next log: head hits of
+  extrapolated shots by `PREDICT` cycles ahead (0 should be like a standing target) and by how sure; record shots at
+  fast targets should be gone.
+
+### Twenty-third round — performance
+
+From the 645 `PERF` and 1,525 `SPIKE` lines of the whole log:
+
+| Finding | Data |
+|---|---|
+| The slow sessions are the game in the background, not the cheat | 23:01 (avg 49 fps): 23:09-23:42 ran at 11-13 fps for 33 minutes, standing still (`avg speed 2`, only `Micro_Move`), no ESP drawn, nothing else in the log. 23:47-23:48 the same at 10-15 fps, standing, killed 8 times. Spike frames are whole multiples of the 15.6 ms Windows timer: 1,052 of 1,525 at 76-80 ms (5 ticks of it), 187 at 92-96 ms (6), 58 at 62-64 ms (4). That is a thread waiting on the timer (Windows throttling a window that isn't in front); the cheat has no `Sleep` on the game thread |
+| The cheat's share of a spike frame | `Move` + `Copy_Command` + ESP = 5-14% of the frame, per session, in the `SPIKE` lines |
+| What costs what in normal play (over 40 fps) | `Move` 15-25% of the time (1-2.5 ms a tick, 100 ticks a second), `Copy_Command` 0.7-1.6%, ESP 0.1-1.2% |
+| What `Move` is | Almost all game code: reading packets, prediction, and the game's update-all-animations twice. The original author appears to have taken the game's own per-frame prediction and animation calls out (`Entry_Point.cpp` NOPs at 0x2003EC70 and 0x24035AE2, not confirmed by disassembly) and runs them per tick here, so above 100 fps they run less often than the game would. Only the second animation pass (one tick of frame time) is extra |
+
+- Not changed: the second animation pass, the prediction call and the fire events. They're part of the
+  lag-compensation design, and nothing proves them redundant on a tick without a new packet: the zero-time pass still
+  applies my new anti-aim angles and new poses, and prediction with no new packet only runs the new command anyway (the
+  game's own `cl_pred_optimize`). Packets are already read only once a frame (`Read_Packets.hpp`).
+- **`PERF PARTS` line** every 10 s (`Move.hpp`): average and worst ms for each part of `Move` (packets, prediction,
+  animations, events, animations of one tick, chams), the original `CL_Move` (command and send), the HUD and menu
+  paint (not in any `PERF` section before), ticks per frame, and how often the game window was in front.
+- **`SLOW MOVE` line** (`Move.hpp`) when one tick's `Move` takes over 10 ms (at most one a second): which part, the last
+  frame's time, and whether the game window was in front. The next log shows where `Move`'s 42-102 ms ticks go.
+- **Paint hook** (`Paint_Traverse.hpp`): the hook runs for every VGUI panel, a few hundred a frame, and read every
+  panel's name. Now it only reads the remembered `MatSystemTopPanel`'s name (checked each frame), and searches again
+  if that panel isn't painted for 2 frames.
+- Built (Release / Win32). Not tested in the game. Check first in the next log: the `PERF PARTS` split, and `game
+  window in front` in the slow windows (it should be near 0%).
+
+### Twenty-third round — presets and a short menu
+
+- `Menu.hpp`: the menu has three pages. **Presets** holds the preset picker (click the left or right half, or use
+  Left / Right) and Auto bhop. **Visuals** has ESP, HUD, chams, wall opacity, tint and hit marker. **Settings** has
+  sounds, the log and statistics. Every other setting still exists in the console.
+- **`Preset`** (new, default 0), `Presets_Apply`: sets every value below back to Balanced, then applies the chosen
+  preset's own values. The anti-aim is the same in all four.
+
+| Setting | Balanced | Aggressive | Safe | Performance |
+|---|---|---|---|---|
+| `Autowall_Minimum_Damage` | 30 | 20 | 40 | 30 |
+| `Hitscan_Point_Scale` | 0.7 | 0.8 | 0.6 | 0.7 |
+| `Hitscan_Time_Limit` | 2 | 3 | 2 | 1 |
+| `Safe_Point` | 1 | 1 | 2 | 1 |
+| `Backtrack` | 1 | 1 | 1 | 0 |
+| `Cover_Lag` | 1 | 0 | 1 | 1 |
+
+### Twenty-fourth round: fixes from the code read, Pose_Break
+
+**Fixes**
+- **Enemy choke from his simulation time** (`Post_Data_Update.hpp`). Rounds 14 and 16 measured his ticks between updates on my clock because the simulation time "always showed choke 0" and "changed without a new position", but both were read from the wrong field (round 18 fixed the offset). My clock moves once per frame, so several snapshots in one frame gave `Ticks 1` and too high a velocity. Now the simulation-time step is used (1-32 ticks); the clock is only the fallback, and only the fallback keeps the 0.3 s "same position" guard. A `CHOKE SOURCE` line every 2000 enemy updates says how often each was used and how often they agreed.
+- **Unregistered shots with `Wait_For_Impact 0`** (`Copy_Command.hpp`, `Statistics.hpp`): the old `Shot_Time` rollback only followed the last shot, so it now runs only with `Wait_For_Impact 1`. With 0, `Statistics_Finalize_Shot` puts the bruteforce back to the angle of each unregistered shot, if no later shot at him moved on from it and nothing is memorized.
+- **`Headshot_Only` detection** (`Event_Processor.hpp`): only chest to legs (hitgroups 2-7) count as body damage. Hitgroup 0 (HE, falls, world) no longer does.
+- **`AIM WAIT`**: only with an enemy in the list, every 10 s (was every 2 s, also with nobody around).
+- **Mouse** (`Menu.hpp`, `Shutdown.hpp`): the menu closes (and sends `cl_mouseenable 1`) when the game window closes or loses focus and on disconnect / quit, so the config can't be saved with `cl_mouseenable 0`. On load, `cl_mouseenable 1` is sent once, to repair a config an older build left that way.
+- **Anti-bruteforce flags** (`Anti_Bruteforce.hpp`): a pending flag of the other mode is cleared, so switching modes can't fire a stale switch.
+
+**`Pose_Break`** (new, default 3; `Anti_Bruteforce.hpp`, `Copy_Command.hpp`, `Statistics.hpp`, menu Presets page)
+- The engine's lag compensation (this version) restores a record's origin and angles. The angles' yaw is my feet yaw then, because the server's anim state sets abs yaw to `m_flCurrentFeetYaw`. It does **not** restore the pose parameters (LagRecord: flags, origin, angles, mins / maxs, simulation time). The hitboxes a backtracked shot is traced against are the record's feet plus my *current* `body_yaw`.
+- So if my desync side changed after the record he shot at, the server's head is turned by twice the desync (180 degrees at +-90) around the spine, to the far side of the body. His resolver aims where the record's own pose had the head, and the server finds a back, a shoulder, an arm or nothing.
+- Only shots at records (my lag compensation intact) are affected: 84 of the 150 head hits in the log, 19.4% of such shots.
+- The side is drawn on the first choked command of every packet group (groups are 4+ commands, and the side change lands in 3: `tests/anti_aim_desync.cpp`). Whether it changed between his record and his shot depends on how many of my groups pass in his round trip, which isn't known. Mode 1 is random each group (50% for any lag), mode 2 alternating (100% at a lag of 1 group, 0% at 2), and mode 3 learns which is better: Thompson sampling on head hits per enemy shot at me with lagcomp intact, one arm per 10 s block, seeded at 19.4% over 10 shots.
+- With it on, the side that `Anti_Bruteforce` / `Anti_Aim_Learn` picked is mirrored or not per group, so their per-angle numbers stop meaning much. The pitch state (`Fake_Pitch`) is still theirs.
+- Log: `pose break random/alternating` on `SHOT AT ME` / `HURT BY` lines; `Get_Statistics` prints both arms.
+- Built (Release / Win32, no warnings). **Not tested in the game.** It rests on reading the SDK (pose parameters not in `LagRecord`, abs yaw = feet yaw on the server). Check first in the next log: head hits per enemy shot at me with lagcomp intact, against 19.4%. If it isn't lower, set `Pose_Break 0`.
+- Pose_Break moved to its own `Pose_Break.hpp` (included where it was, in `Anti_Bruteforce.hpp`) so `tests/pose_break.cpp` (new, 19 checks) runs the real code: mode 0 / Desync 0 untouched, mode 2 flips every group, mode 1 changes about 50%, only the sign changes, shots booked on the arm at fire time, fade keeps 150-300 shots and the rate, 10 s redraw. Simulated enemies (head 19.4% if my side is unchanged since his record, 3% if changed, the 3% a guess): mode 3 sits on the better arm 87-95% of the last 10 of 30 minutes at lag 1, 2 and 3 groups, and at 1 shot per 5 s needs about 5-10 minutes to find it. All five tests pass.
+
+### Twenty-fifth round: Auto_Bhop path check along the real arc
+
+What the log says: on all 24 `PERF` windows with Auto_Bhop on (2026-11-14 20:41 to 2026-11-15 08:21), braking was 0%, the preferred heading was blocked 30-50% of the time at about 1000 u/s, and speed fell from about 1000 to 230-450 u/s while still bhopping (22:39-22:40). That is hitting things.
+
+Causes in the code:
+- **Straight rays, curved flight.** Each heading was checked with straight rays, but at 1000 u/s the strafer turns at about 170 degrees per second, so a heading 40 degrees off is reached along an arc, and the arc is what hit the wall.
+- **Braking never happened.** It only braked when all 18 headings were blocked in a straight line, and some straight line was almost always free.
+- **Thin rays.** 6 rays 15 units apart let poles and railings through, nothing between 64 and 72 units high was checked, and players (`CONTENTS_MONSTER`) counted as walls, so in chase mode the enemy blocked the way to himself.
+
+Changes:
+- `Auto_Bhop_Path.hpp` (new, no engine addresses): every heading is checked along the arc the strafer will fly, from my velocity, turning towards the heading at the turn rate (a / v per tick), in 6 segments, with a 32 x 32 box from 20 to 80 units above the floor. At each segment's end the floor is found again (from a jump's height or a 45 degree rise over the segment, whichever is higher), and the box is swept from floor to floor, so stairs and ramps are slopes, not walls. A blocked segment is tried 24 units higher (crates a jump gets over). No floor within 256 units below ends the path at the last point that had one (`Auto_Bhop_Avoid_Ledges`). Going back to the preferred heading after turning away takes 3 free commands in a row, so one free command doesn't pull me back into what I just avoided. The heading choice and scoring are as before.
+- `Auto_Bhop.hpp`: the box trace. The engine's ray setup only makes lines, so the box ray is built in the 2007 SDK `Ray_t` layout, which is checked once against a line the engine sets up (console: `Auto_Bhop path check -> player box`). If the layout differs, each box is traced as 10 lines (`-> lines`). The mask is `MASK_PLAYERSOLID` without `CONTENTS_MONSTER`. The stuck escape uses the same check, straight.
+- Braking is unchanged in `Copy_Command.hpp`, but it now gets the real room along the arc, so it can trigger.
+
+Test, `tests/auto_bhop_path.cpp` (new, 13 checks): a bhopper on made-up maps with the game's air physics and the strafer from `Copy_Command.hpp`, roam mode, 100 tick. Thin pole: the old check sees 600 units free, the new one 284. Also checked: crates are climbed, stairs are followed, drops stop the path, and turning into a wall is blocked. Over 8 maps per style, 60 s each:
+
+| sv_airaccelerate, map | wall hits/min old → new | avg speed old → new | braking old → new |
+|---|---|---|---|
+| 10, open | 51.6 → 11.5 | 690 → 832 | 0% → 1.5% |
+| 10, cluttered | 158.6 → 7.2 | 390 → 617 | 0% → 1.8% |
+| 10, corridors | 195.4 → 8.6 | 401 → 682 | 0% → 2.2% |
+| 100, open | 51.9 → 6.0 | 744 → 934 | 0% → 0.2% |
+| 100, cluttered | 195.8 → 8.6 | 356 → 715 | 0% → 0.2% |
+| 100, corridors | 187.9 → 2.9 | 485 → 848 | 0% → 0.2% |
+
+The simulation has no jumps, ground ticks or players, so it compares the two checks but doesn't predict the game's numbers. "Heading blocked" goes up (about 45-55%), because the arc is stricter than a straight line. That is expected, not a problem.
+
+- Built (Release / Win32, no warnings), now in `Release/Whitemagic.cpl` together with round 26. Not tested in the game. Check first: the console line `Auto_Bhop path check -> player box`, and in the `PERF` lines, speed staying near its peak with braking above 0%. If the console says `lines`, it still works, with more traces.
+
+### Twenty-sixth round: Duck_Advantage removed, Fake_Duck
+
+- **Removed** `Duck_Advantage` (the in-air duck chosen by comparing predicted speeds): its block in `Copy_Command.hpp`, the variable, and the README row.
+- **`Fake_Duck`** (new, `Fake_Duck.hpp`; menu Presets page; `0` off, `1` while `Fake_Duck_Key` is held (default, key 17 = Ctrl, replaces the game's own duck while held), `2` also always in the air):
+  - **Why not CS:GO's fake duck:** there the duck amount is a networked blend. Here other players see a crouch only through `FL_DUCKING` (`m_fFlags` `+0x2B4`, bit 2), which on the ground is set only once a duck finishes. A packet group can't both stand and look ducked.
+  - **What it uses instead:** the same lag compensation gap as `Pose_Break`. The record's origin and mins / maxs are restored, but the hitboxes come from the animation now, and the crouch sequence is part of that. A duck change between his record and his shot moves the head about 18 units. Record standing, now ducked: his shot passes over the head. Record ducked, now standing: it hits the neck / chest.
+  - **In the air:** ducking is instant and the head stays in place (`FinishDuck` pulls the feet up 18), so the state is drawn per packet group: random with `Pose_Break`'s random arm, otherwise alternating.
+  - **On the ground:** it crouch-spams as fast as the duck allows: press until `FL_DUCKING` is set, release until it clears. Moving crouched is slower, so on the ground it only runs while the key is held.
+  - **Log:** shots at me are tagged `fake duck air` / `fake duck ground`.
+- Test, `tests/fake_duck.cpp` (new, 17 checks; the decision is split into `Fake_Duck_Decide_State`, with no engine reads): which modes act where, the log tag, the state held for a whole packet group in the air, and alternating vs random. Alternating changes the duck on 100% of groups (a mismatch at a lag of 1 or 3 groups, none at 2); random changes it on 49%. On the ground, against the SDK's duck timing: duck 0.4 / unduck 0.2 s gives a 0.61 s cycle, with a mismatch on 16 / 33 / 49 / 66% of shots for a delay of 0.05 / 0.1 / 0.15 / 0.2 s; duck 0.2 / unduck 0.2 s gives a 0.40 s cycle and 25 / 50 / 75 / 100%. All seven tests pass.
+- Built into `Release/Whitemagic.cpl` (Release / Win32, no warnings). **Not tested in the game.** It rests on the same reading of the SDK as `Pose_Break`. Check first: head hits per enemy shot at me on the tagged lines against the untagged ones. Then watch, from a second client or a demo, whether the crouch-spam on the ground and the per-group duck in the air look as described.
+
+### Twenty-seventh round: fire margin, resolver bursts, no long fakelag breaks
+
+From the first sessions on the round 23-26 builds (2026-11-15 08:15 and 23:05; the 23:05 one has 363 enemy shots at me, 434 of mine, 29 kills, 31 deaths, every death a headshot).
+
+**What the "check first" notes of rounds 23-26 came to**
+
+| Check | Result |
+|---|---|
+| Unregistered shots near the old 3-12% (round 23) | No: 22% overall. 37% and 40% while the fire margin was 0, 6%, 7% and 4% while it was 1 or 2. See below |
+| Extrapolated shots by cycles ahead (round 23) | Still no head hits: 3 of 210 registered (1.4%), 54 hit anything (34 chest). 0 cycles: 0 of 4, 1: 2 of 139, 2: 0 of 38, 3: 1 of 23. Nothing separates: not how sure (50-100%), not his cycle, speed, turn, distance. They are 265 of my 495 shots |
+| Record shots at fast targets gone (round 23) | Yes. Records: 43 head hits in 162 registered (27%); he stood still in 126 of them |
+| Head hits on me with lag compensation intact, against 19.4% (`Pose_Break`, round 24) | 10 of 109 (9.2%), random 4 of 55, alternating 6 of 54. It holds |
+| Head hits per enemy over his first 40 shots against his 120+ (round 23) | Flat: BY Insomnia 12.8, 5, 2.5, 2.5, 25, 2.5, 5, 12.9% per 40 shots |
+| `Fake_Duck` tagged lines (round 26) | None in the log: it wasn't held |
+| `CHOKE SOURCE` (round 24) | Simulation time used for 93-99% of enemy updates |
+
+**Aimbot**
+
+- **Fire margin** (`Statistics.hpp`, `Statistics_Fire_Learn`). With margin 0 every shot fired on the first tick allowed went unregistered (30 of 30, both times it was measured). The learner raised the margin to 1 both times, and both times took it back to 0 a few minutes later, because at margin 1 the first-tick shots were no worse than the late ones. That is the margin working, not a reason to drop it. Now it starts at 1, never goes under 1, and never goes back to a margin that lost over half of its first-tick shots. In the 23:05 session that is 82 unregistered shots in the two margin-0 periods (214 shots) that would have been about 14.
+- **Resolver angle during a burst** (`Bruteforce.hpp` `Bruteforce_Next_Angle`, `Statistics.hpp` `Bruteforce_Pending_Misses`, `Copy_Command.hpp`). The angle for the next shot was chosen from every angle except the one just fired, because that shot's result isn't known yet. At 190 ms ping three or four shots are in flight before the first result is back, so every second shot of a burst went to the second-best angle. BY Insomnia with the fake pitch: 90 hit the head 16 of 31 times and got 31 of 63 shots; the other 32 went to angles that hit 4 times together. Now a shot in flight counts as a miss of its angle and the angle just fired stays in the choice. A clearly best angle keeps the burst (16 of 31 with three assumed misses still beats 4 of 14); with nothing known, each shot in flight pushes its angle down and the burst walks the list as before.
+- **Resolver table per pitch kind** (`Boost_Combat_Policy.hpp` `Resolver_Context`, `Bruteforce.hpp`, `Lag_Records.hpp`). The same enemy plays two anti-aims, told apart by the pitch he sends. BY Insomnia, records: fake pitch (179.91) 90: 16 of 31, the rest 4 of 32; plain pitch (88.99) 90: 3 of 15, -90: 3 of 15, 0: 2 of 12, 135: 1 of 16, 45: 0 of 8. They shared one table. Now there are 6 contexts: his choke (none / medium / long) times plain / fake pitch. The per-enemy totals are still the prior for each context.
+- **Not changed, and why**
+  - Extrapolate. At 190 ms ping his packet that my shot meets is 1-4 of his cycles ahead, his cycles vary by a tick or more, and one tick at 1000 u/s is 10 units against a head 6-8 wide. The 3 head hits are 3 of the 29 kills, so it stays on; nothing in the log says which of these shots to drop.
+  - A pitch (up / down) dimension for enemies with the fake pitch. My own two pitch states are hit the same (7.7% down, 10.2% up; whole log 8.9% and 8.6%), so the pitch moves the head too little to matter for them, and it would for me.
+  - Plain-pitch enemies (13.6% against 34.5% with the fake pitch, same player). No angle stands out and the misses go to the chest (23 chest, 9 head, 28 misses). The log can't say what his feet do in that mode.
+
+**Anti-aim**
+
+| Finding | Data (head hits per enemy shot at me) |
+|---|---|
+| Broken lag compensation only protects in short groups | By commands choked, whole log: 4-5: 27 of 798 (3.4%), 6-7: 18 of 393 (4.6%), 8-9: 20 of 182 (11.0%), 10+: 23 of 163 (14.1%). 23:05 session: 3.6%, 4.6%, 17.3%, 18.8%. The same in every speed band (700-1000 u/s: 6-7: 3.3%, 8-9: 8.6%) |
+| Why | Between two packets the server keeps me on one spot. With lag compensation broken that spot is all he needs: no record, and `Pose_Break` does nothing (it only spoils shots at records). 8+ commands is 80-210 ms on one spot, longer than a low-ping enemy needs |
+| Intact is now the better of the two at those speeds | In the air, intact, since `Pose_Break`: 8 of 95 (8.4%), flat over the group length. Broken with 8+ choked in the same session: 15 of 84 (17.9%) |
+| It is the acceleration after a spawn | 3-5 s after my spawn: 18 of 95 (18.9%); the first 3 s: 1 of 37, 6-8 s: 2 of 87. Speed 400-1000 u/s: 20 of 122; over 1000: 6 of 163 |
+| The wait after the break (round 23) cost more than it hid | It turned 6-7 command breaks into 8-9. The learning it was meant to stop doesn't show in this log (see the table above) |
+
+- **`Break_Lag_Maximum`** (new, default 7; `Boost_Combat_Policy.hpp` `Choke_Target`, `Copy_Command.hpp`, `Extended_Interface.hpp`): a break that needs more than this many commands (under about 940 u/s at 100 tick) is not tried. Those speeds get the short 4-7 command groups with lag compensation intact, as standing and walking already do. `21` is the old behavior.
+- **No wait after the break** (`Copy_Command.hpp`): the packet goes out on the first command past 64 units. `Choke_Break_Delay` is gone; `Choke_Jitter` still varies the short groups.
+- Not changed: `Pose_Break 3` (random 7.3%, alternating 11.1% with lag compensation intact, 55 and 54 shots: it keeps learning), the states (90 / -90, pitch down / up: 7-11% each, within chance), `Freestanding 0`.
+
+**Built** (Release / Win32, no warnings). Tests: `tests/boost_combat_policy.cpp` 36 checks (new: `Break_Lag_Maximum`, the pitch contexts, pending shots in the score), the other six unchanged, all pass. **Not tested in the game.** The build before this round is `Release/Whitemagic.before-round27.cpl`.
+
+Check first in the next log:
+1. `UNREGISTERED` share of `MY SHOT` lines: about 5%. No `FIRE GATE` line going to margin 0.
+2. Resolver: against an enemy with one clearly best angle, that angle's share of the record shots (it was 49% of them).
+3. Head hits on me by `last packet choked`: there should be almost no `lagcomp BROKEN` lines with 8 or more choked, and `lagcomp intact` in the air should stay near 8-9%. If intact in the air goes back towards 20%, set `Break_Lag_Maximum 21`.
+4. Head hits on me 3-5 s after a spawn (`FIRE RESET` lines), against 18.9%.
+
+### Twenty-eighth round: Pose_Break random, pitch per group
+
+From the first session on the round 27 build (2026-11-15 23:45, 12 minutes: 139 enemy shots at me with 22 head hits, 151 of mine, 7 kills, 24 deaths; BY Insomnia fired 120 of the shots at me).
+
+**What the round 27 checks came to**
+
+| Check | Result |
+|---|---|
+| `UNREGISTERED` about 5%, no margin 0 | Margin stayed at 1 (no `FIRE GATE` line), but 35 of 151 (23%) were still logged unregistered. Per two minutes: 40%, 34%, 16%, 21%, then none in the last 9 shots. At 23:49:07 the ray matching turned itself off (`SHOT EVENTS`: 20 of 31 impacts on no pending shot's ray), and the share fell after that, so part of it is bookkeeping again, not the server. They now come in runs (18 of 23 shots after an unregistered one were unregistered too; 8% before). Not explained, not changed |
+| Resolver share of the best angle | Too few record shots to say: 24 registered, 6 head hits |
+| No broken groups of 8+, intact in the air near 8-9% | No broken group over 7. Moving with lag compensation intact 6 of 52 (11.5%), broken 4 of 27 (14.8%). Neither better nor worse than before on these counts; `Break_Lag_Maximum` stays at 7 |
+| Head hits 3-5 s after a spawn | 8 of 47 (17.0%), unchanged. But these are not the acceleration any more: see below |
+
+**What the session was**
+
+- For the last 3 minutes (23:54:30 on) I stood still at the spawn (`PERF`: avg speed 1-2, in air 0%). 11 of the 24 deaths are there, with 10 shots of mine. BY Insomnia bhops at about 1000 u/s with 21 choked (a 210-220 ms cycle), which is my round trip (187-221 ms).
+- Standing still, per enemy shot at me: 12 head hits in 60 (20%). Moving: 10 in 79 (12.7%).
+- Most of my shots were extrapolated: 1 head hit in 92 registered. Records: 6 in 24.
+
+**Anti-aim**
+
+| Finding | Data (head hits per enemy shot at me, sessions 23:05 and 23:45) |
+|---|---|
+| Standing still, the alternating arm of `Pose_Break` loses | alternating 15 of 70 (21.4%), random 1 of 50 (2.0%). 23:05 alone: 3 of 26 and 1 of 23; 23:45 alone: 12 of 43 and 0 of 17 |
+| Moving, the arms are the same | lag compensation intact: 7 of 87 and 5 of 48; broken: 12 of 106 and 14 of 152 |
+| Why | Alternating changes the side on every group, so over a lag of two groups it is the same side again. Standing groups are 4-7 ticks, and two of them are about what a low-ping enemy's shot takes from record to server |
+| Mode 3 didn't find it | It sat on alternating from 23:49 to 23:56. Both arms start at the old 19.4%, and alternating's own 17% in that session (standing and moving together) still looked better than that |
+
+- **`Pose_Break`** default 3 → 1 (random). Modes 2 and 3 are still there.
+- **Pitch per packet group** (`Pose_Break.hpp` `Pose_Break_Pitch_Up`, `Copy_Command.hpp`): with `Fake_Pitch 1` and `Pose_Break` on, the real pitch (down / up) is drawn again at the start of every group, independent of the side. The pitch pose is no more part of a lag record than the body yaw is. The enemy receives the same pitch value either way. **Not measured:** until now the pitch only changed with the anti-aim state (every 0.45 s or more), and held like that, up and down were hit the same. The `pitch up` on `SHOT AT ME` / `HURT BY` lines is still the anti-aim state's, not the group's.
+- **`Angle_X` and `Angle_Y` are not changed.** The enemy receives my eye yaw and pitch with every update, so any value put there is one he sees: a different number moves the head to another place he also knows. What he doesn't receive is the feet side, the real pitch behind 180, and which of them I have now against the record he shoots. Those are what this round changes. 180 / 180 with `Fake_Pitch` is the only pitch value that hides two states behind one number.
+
+**Aimbot: nothing changed, and why**
+
+- BY Insomnia's packet cycle (210-220 ms) is as long as my round trip, so every shot at him while he bhops meets him one whole packet (150-230 units) further on. Those shots hit something 32% of the time and the head 1%: a head is 6-8 units wide, his path over 21 ticks is not known to that, and which side his head is on isn't known at all for a shot that isn't at a record.
+- Standing still against him is the worst case: he comes round a corner at 1000 u/s, his shot at my record needs no prediction, and what I see of him is 100 ms old. In 8 of the 11 standing deaths I never fired.
+
+**Built** (Release / Win32, no warnings); the seven tests pass. **Not tested in the game.** The build before this round is `Release/Whitemagic.before-round28.cpl`.
+
+Check first in the next log:
+1. `pose break random` on every `SHOT AT ME` line; head hits per shot standing still (speed under 5), against 20%.
+2. Head hits per shot moving, against 12.7% (the pitch draw).
+3. The `UNREGISTERED` share and whether a `SHOT EVENTS` line appears again.
+
+### Twenty-ninth round: stable-pitch defense and body extrapolation
+
+From the session beginning 2026-11-16 00:47:11 (one fast lag-comp-breaking opponent, local ping 198-200 ms):
+
+- Enemy fire: 35 shots at me, 20 hits, 5 headshots/deaths. The old random pose displaced many head shots into
+  chest/arms but did not stop repeated body damage. Head deaths occurred on both intact and broken lag compensation.
+- My fire: 50 extrapolated shots, 13 body hits, 35 misses, 2 unregistered, no head hits. The server accepted 26-34
+  body damage, but `Headshot_Only 1` forced every extrapolated shot at the much smaller head.
+- Prediction confidence separated outcomes in the pairable sample: under 70% hit 0/5, 70-84% hit 2/9, 85%+ hit 6/12.
+
+Changes:
+
+- `Headshot_Only` 1 -> 2 (automatic detection), `Body_Aim` 0 -> 3, `Body_Aim_Lethal` 0 -> 1. Normal servers use
+  body aim and pelvis extrapolation immediately; a true headshot-only server still switches itself after detection.
+- `Extrapolate_Minimum_Confidence` (new, default 0.75; Aggressive 0.65, Safe 0.85) replaces the fixed 0.55 gate.
+- The first draft's `Pose_Break 4` was removed before field testing. Forbidding recent states adds correlation: after
+  observing enough states a resolver knows what cannot come next. `Pose_Break 1` is again the default and uses an
+  independent 50/50 side for every group, the maximum entropy possible with the two full-desync sides.
+- Hidden anti-aim choices now use their own xorshift64* stream, seeded from the performance counter. They no longer
+  consume the same CRT `rand()` stream as observable choke-length jitter, removing that timing side channel.
+- Packet-group pitch flipping is removed and `Fake_Pitch` defaults to 0. `Angle_X 180` stays stable; enabling
+  `Fake_Pitch` can only change pitch with the slower Anti_Bruteforce state, not on every packet group.
+- `Fake_Duck` remains manual by default (mode 1). Automatic airborne duck changes were also a visible rhythm and do
+  not move the airborne head enough to justify advertising packet-group state.
+
+### Thirtieth round: DEFENSE v5 decision engine
+
+- Resolver learning now has 18 contexts: choke class x plain/fake pitch x standing/moving/air. The movement state is
+  captured with the shot, so delayed events are credited to the state that was actually aimed at.
+- Misses are classified as prediction, record timing, penetration, resolver or geometry/spread. Prediction, stale
+  record and penetration misses no longer poison the resolver-angle table.
+- `Adaptive_Point_Scale` (new, default 1) pulls head multipoints toward the centre as record uncertainty rises.
+- Target order now uses learned damage per shot and a lethal bonus before distance, while manual priority still wins.
+- Packet prediction exposes its runner-up cycle. When both likely future positions overlap the target hitbox, their
+  probability is combined as a temporal safepoint; separated positions still require the configured exact confidence.
+- Optional `Freestanding 1` now compares the primary threat's remaining weapon damage through cover to both possible
+  head positions, rather than treating every wall as equal. It remains off by default pending field data.
+- Stable pitch, independent random Pose Break and the v4 aimbot defaults remain unchanged.
+
+### Thirty-first round: stop repeating failed head extrapolation
+
+- On a headshot-only server, extrapolation is disabled per opponent for the rest of the session after 12 registered
+  head predictions produce zero effective hits. Respawns do not re-enable that failed path; the next server does.
+- Normal body-counting servers retain the existing two-second cooldown and automatic retry.
+- Automatic headshot-only detection starts fresh prediction samples, so earlier pelvis results cannot affect the
+  12-shot head evaluation.
+
+### Thirty-second round: keep firing on headshot-only
+
+From the sessions 2026-11-16 20:17, 20:36 and 20:42 (rounds 29-31 builds; BY Insomnia, ᴮ³™⁰, COCKS):
+
+| | 20:17 | 20:36 | 20:42 |
+|---|---|---|---|
+| Shots at me / head | 99 / 11 (11.1%) | 74 / 4 (5.4%) | 115 / 8 (7.0%) |
+| My shots / kills / deaths | 351 / 11 / 11 | 47 / 0 / 3 | 73 / 3 / 8 |
+| Body-aimed shots before Headshot_Only detection | 108 | 18 | 10 |
+
+- Round 31's session switch-off fired at 20:45:06 against BY Insomnia. In the next two lives he fired 10 shots and
+  I fired none (deaths 20:45:09, 20:45:18). The 20:50 source edit (retry-only recovery) already removed it.
+- The remaining 2 s cooldown is a fixed duty cycle on headshot-only: extrapolated head-aimed shots hit the head 12 of
+  ~990 times across the whole log, never near the 15% test. 12 of 74 deaths in the last five sessions came within 3 s
+  of a cooldown starting. Shots at me were not easier to hit while I fired (head 10.5% of 524) than while I did not
+  (15.3% of 202), so firing has no visible anti-aim cost.
+- Anti-aim: head rate per enemy shot improved against the round 28 session (15.8%) to 5.4-11.1%. No side, choke or
+  speed bucket stands out on these counts (choke 4 in 20:42 was 7/41, in 20:17 2/26), so anti-aim is unchanged.
+
+Changes:
+
+- `Headshot_Only` default 2 -> 1. Set 2 on a server where body damage counts.
+- No prediction cooldown while headshot-only is active; prediction fires whenever it passes
+  `Extrapolate_Minimum_Confidence`.
+
+Check first in the next log: no `EXTRAPOLATE -> ... cooldown` lines; deaths with zero shots in that life; whether
+head hits from `EXTRAPOLATED` shots stay at 1-2%.
+
+### Thirty-third round: no far led head shots
+
+From the session 2026-11-16 20:59 (round 32 build; BY Insomnia / BY Insomnia 3.0, ᴮ³™⁰): 25 kills, 19 deaths
+(previous session 3 / 8). 537 shots, all aimed at the head, no cooldown. Record shots 77: 17 head (all kills);
+led shots 460: 8 head (all kills). Shots at me 164, 20 head (12.2%).
+
+- Led head shots by distance, whole log: under 1000 units 19 of 1279 head, 1000+ 1 of 368. Record shots past 1000
+  still hit 45 of 269. 172 of this session's 460 led shots were from 800+ units with no head hit.
+- Anti-aim, in the air, last four sessions: under 660 u/s 23 of 99 enemy shots hit my head (23%), 940+ u/s 15 of 246
+  (6%). The older sessions show the same, and long breaks (8+ commands) at 300-940 u/s were not better (53 of 286),
+  so `Break_Lag_Maximum` stays. 6 of the 19 deaths came with no shot of mine in that life, mostly standing at
+  spawn (speed 2) for 4+ seconds.
+
+Changes:
+
+- `Extrapolate_Maximum_Distance` (new, default 1000): on headshot-only, no led shot at a target farther than this.
+  0 removes the limit.
+
+Check first in the next log: no `EXTRAPOLATED` shot with distance over 1000; led-shot head rate; kills vs deaths.
+
+### Thirty-fourth round: Auto_Bhop learns the map
+
+Auto_Bhop only checked one arc ahead (about 0.4 s), so it turned away from walls but couldn't get around buildings.
+In the log it ran with the heading blocked 40-70% of the time and averaged 300-700 u/s; it hasn't been switched on
+since 2026-11-15. Meanwhile the last four sessions show speed is the anti-aim: in the air under 660 u/s 23 of 99
+enemy shots hit my head, over 940 u/s 15 of 246.
+
+The map files can't be analysed offline: CS:S keeps displacement terrain and prop collision outside the BSP brush
+tree, and most of the HvH maps in `cstrike/maps` have no `.nav`. So the map is analysed in game with the same
+player-box traces the path check uses (`Auto_Bhop_Map.hpp`):
+
+- Grid of 32-unit cells, each with its floor (several floors over one spot are separate layers) and one-way links to
+  the 8 neighbours: a floor at most a jump higher (56) or a drop no deeper than 256, and a player box swept across
+  that hits nothing except walkable slopes (with the 24-unit climb retry for crates and stairs).
+- Built from where I stand outwards, nearest first, `Auto_Bhop_Map_Budget` traces per command (48; 96 while Auto_Bhop
+  is on), also while Auto_Bhop is off. Clearance (cells to the nearest wall) is recomputed twice a second.
+- Route: A* with narrow cells costing more; the heading is the farthest route point reachable in a straight line over
+  cells with room (look-ahead 0.8 s of travel, 128-1024 units). Roaming (modes 0/1, mode 2 with nobody) goes to an
+  open goal ahead within 60 degrees that can be seen in a straight line; mode 2 routes to the enemy around walls and
+  keeps the old orbit near him. The arc check of the old strafer still runs on the route's heading.
+- Braking before a route corner when my turning circle is over 1.5 times what the corner allows.
+- Saved per map in `Inso_Maps\map_N.bin` next to the cheat, recognised by my spawn floors (checked by re-tracing 24
+  links around the spawn; 90% must agree), saved at most once a minute and on disconnect. A map change on the same
+  server is detected by the tick count going back.
+
+Simulation (`tests/auto_bhop_map.cpp`, the same physics as `tests/auto_bhop_path.cpp`, the map built while flying,
+8 maps per style, 60 s each), wall hits per minute / average speed:
+
+| Style | airaccelerate 10: old | map | airaccelerate 100: old | map |
+|---|---|---|---|---|
+| Open | 11.5 / 832 | 3.0 / 889 | 6.0 / 934 | 0.1 / 953 |
+| Cluttered | 7.2 / 617 | 3.2 / 791 | 8.6 / 715 | 0.2 / 796 |
+| Corridors | 8.6 / 682 | 8.5 / 652 | 2.9 / 848 | 0.8 / 742 |
+
+Tuning tried on the same runs: look-ahead 0.5 s (capped at 640) was slower; braking at 1.0 times the corner limit
+cost more speed than the hits it saved; narrow-cell cost 3 instead of 1 was slower everywhere. Corridors stay slower:
+the route goes through the doors instead of circling inside one room.
+
+Not modelled and not tested in game: jumps and ground ticks, other players, the cost in frame time.
+
+Check first in the next log: `map N cells` growing in the PERF lines; `MAP ->` lines on the second visit to a map;
+with Auto_Bhop on, `map route` near 100%, `heading blocked` and avg speed against the old 40-70% and 300-700;
+`Copy_Command` max ms.
+
+### Thirty-fifth round: ᴮ³™⁰ went faster; prediction check
+
+Session 2026-11-16 21:45 (round 34 build), 6 minutes against ᴮ³™⁰: 0 kills, 8 deaths. My shots at him: 108, of
+them 101 led (0 head, 23 body) and 7 at records. Against him before: 23:05 0-2, 20:17 4-9, 20:59 6-7.
+
+| ᴮ³™⁰ | 20:17 | 20:59 | 21:45 |
+|---|---|---|---|
+| His speed (median, from choke and distance) | 1014 u/s | 1083 u/s | 1280 u/s |
+| His packet cycle (median) | 66 ms | 71 ms | 56 ms |
+| His shots at me / head | 61 / 9 | 46 / 7 | 60 / 10 |
+| Led shots / head | 264 / 4 | 275 / 6 | 101 / 0 |
+
+- Led head shots by his speed, whole log: 700-950 u/s 6 of 329, 950-1150 5 of 442, 1150+ 9 of 562. Speed alone
+  doesn't make them worse; 0 of 101 at the usual 1.6% happens about one time in five.
+- Led head-aimed shots hit the body 340 times and the head 20 (whole log). The log has no way to tell whether the
+  packet count or the path is wrong, so that is logged now.
+- The map analyser was on by default and built while Auto_Bhop was off: FPS 84-113 while it built (110-195 in the
+  session before); the grid also restarted twice (a disconnect and a map change).
+
+Changes:
+
+- `PREDICT CHECK` line per led shot (the first of a burst): his packets before my shot ran on the server (my
+  tickbase) as predicted and as they came, and how far his feet were from the predicted feet, along his motion,
+  sideways and up, with running totals.
+- `Auto_Bhop_Map` default 1 -> 0.
+
+Check first in the next log: `PREDICT CHECK` packet counts (right / one off) and the error split; if the count is
+mostly right and the error mostly along his motion, the lead speed is wrong; if the count is off, the cycle timing.
+
+### Thirty-fifth round, result: what the prediction check found
+
+Session 2026-11-16 21:58 (round 35 build), 17 minutes against ᴮ³™⁰: 12 kills, 32 deaths. My shots 1019: 986 led
+(9 head), 33 at records (3 head). 448 `PREDICT CHECK` lines:
+
+- Packet count before my shot ran: right 280 (63%), one more than predicted 104, one fewer 47, further off 17.
+  Shifting the lead by -40..+60 ms gets at most 285 right (+10 ms): the misses are his rhythm jittering, not a bias.
+- Even with the count right his feet were a median 47 units off, almost all sideways (median 42; along his motion
+  -11, up 0). The predicted turn helps: without it the sideways error would be 72 (estimate 0.5 v w t^2 from the
+  PREDICT line); 1.25-1.5 times the turn would give 35 instead of 38. Too small and too approximate to change.
+- 62 of 448 within 16 units. Led head shots stay at 1-2% against this target; no code change.
+
+Anti-aim, the same session, enemy shots in the air: under 660 u/s 32 of 89 head (36%), 660 u/s and up 4 of 75 (5%),
+firing or not alike. The earlier logs had longer fakelag at low speed no better (300-660 u/s, 8+ choked: 29 of 128),
+so there is nothing to change in the anti-aim; it is my speed.
+
+### Thirty-sixth round: fresh bones, no wall-slide leads, where the bullet passed
+
+From the 448 `PREDICT CHECK` lines of 2026-11-16 21:58, each matched to the PREDICT line it came from:
+
+- His feet within 12 units of the prediction, by the predicted path: sliding along a wall 0 of 74, landing 10 of 117,
+  neither 34 of 257. By confidence: 75-79% 11 of 62, 80-89% 13 of 160, 90%+ 20 of 226 (the number doesn't sort them).
+- When his feet were within 10 units, the shots (matched by order, so roughly) hit the chest or stomach 12 times and
+  the head 0 times in 37. Over the whole log record shots aimed at the head hit the chest 130 times, the head 119.
+- Both direct bone setups in the aimbot (the main target scan, and the led shot) took the game's cached bones of
+  the frame. `Lag_Records_Setup_Bones` forces a rebuild first, for exactly this reason: the torso rotation (the
+  resolver's angle) set just before, and for the led shot his latest packet's origin, are only in a fresh setup.
+
+Changes:
+
+- `Lag_Records_Force_Bones` before both setups.
+- No led shot along a path that slides on a wall.
+- `PREDICT CHECK` adds where my bullet passed his real spot: distance from the vertical line through his feet, height
+  above his feet, and the head height it was aimed at.
+
+Check first in the next log: the bullet height of `PREDICT CHECK` lines next to the result of that shot (head and
+chest hits give the real heights; if the aimed head height is below what head hits show, raise the head point);
+head hits of record shots against the 119 of 130+119 chest/head before.
+
+### Thirty-seventh round: fixes from the fourth code read
+
+No setting or default changed. Tested: all 8 suites in `tests/` build with clang-cl (x86) and pass (166 checks, 2
+new), and `Entry_Point.cpp` compiles with the project's flags.
+
+Bugs:
+
+- **`Post_Data_Update.hpp`**: the player index (networkable +72) was used for `Players_Data[...]` unchecked. The array
+  has 65 entries; an index of 65 or more wrote past it into other globals. Updates with an index outside 1-64 are
+  now passed to the game untouched.
+- **`Copy_Command.hpp`, ladder movement** (`Correct_Movement`, the 9 solutions): `Least_Deviation` started at
+  `__builtin_inff()`, which `/fp:fast` (finite math) doesn't allow (the same fix as `Anti_Bruteforce_Bullet_Distance`,
+  hidden by `-Wno-nan-infinity-disabled`), and `Solution` was uninitialized: a NaN deviation (a degenerate ladder
+  normal) never compares lower, so `Solutions[Solution]` read at a random index. Now `1e30f`, and `Solution` starts
+  at `{ 0, 0 }`.
+- **`Lag_Records.hpp`, `Lag_Records_Store`**: the slot was overwritten (hitboxes, bones) before `SetupBones` could
+  fail. On a failure the slot (the oldest record once the buffer is full) kept its old simulation time and
+  counted as valid, with the new hitboxes. The record is now built in a scratch copy and written to the slot only
+  when complete. This was harmless while the scan only uses the 3 newest records.
+
+Smaller fixes:
+
+- **`Boost_Combat_Policy.hpp`, `Simulate_Motion`**: a walker who landed never left the ground and walked on
+  through the air past a ledge. While on the ground, each untraced segment now probes 4 units below the feet and
+  falls if there is no floor (normal z under 0.7 counts as none). Trace budget 24 -> 32 for the probes. Ground
+  friction is still not modelled on purpose (a running player holds his keys). New tests in
+  `tests/resolver_prediction.cpp`: off a ledge, and on an endless floor.
+- **`Anti_Bruteforce.hpp`, the state hold time** (`Defense_Hold`): its choke estimate used `Choke_Target(..., 21)`.
+  It now uses `Maximum_Choked_Commands` and `Break_Lag_Maximum`, like the real choke, with the middle jitter (1).
+- **`Copy_Command.hpp`, `Choke_Jitter`**: drawn from `Choke_Random_U32` (`Anti_Bruteforce.hpp`), a separately seeded
+  xorshift64*, instead of `rand() % 4`. The jitter is observable (packet intervals), and the CRT `rand()` is an LCG
+  whose next outputs follow from a few seen ones. It stays separate from `Anti_Aim_Random_U32` (the hidden
+  states). `srand` is gone (nothing else used `rand()`).
+- **`Copy_Command.hpp`, `Cover_Lag`**: the visibility traces (up to 3 per enemy, twice) now only run when their
+  result is read (`Alternative 1`, no forced send, choked commands within [Minimum, Maximum)). Same behaviour,
+  fewer traces.
+- **`Statistics.hpp`, `Statistics_Log`**: flushes the file at most once a second instead of after every line (a
+  disk write on the game thread per PERF / PREDICT / shot line). `Statistics_Flush` writes out the rest on
+  disconnect (`Shutdown.hpp`) and on unload (`Entry_Point.cpp`, before `__fastfail`, which skips the CRT's own
+  flush). A game crash can lose the last second of the log. `Statistics_Print` (summaries) still flushes each line.
+- **`tests/fake_duck.cpp`**: links `user32` itself (`#pragma comment`); it didn't link without it.
+
+Docs: the summary at the top (`Headshot_Only` default, the extrapolation pause), the log file name in "New settings",
+and the README's `Extrapolate` row (it said both "off by default" and "on by default").
+
+### Thirty-eighth round: Lag_Exploit
+
+New settings `Lag_Exploit` (default `0`) and `Lag_Exploit_Minimum` (default `14`), and a "Lag exploit" switch on the
+Presets page of the menu. Only with `Alternative 1` (the default).
+
+- **`Copy_Command.hpp`**: with it on, each packet group's length is drawn at its first command, uniformly from
+  [`Lag_Exploit_Minimum`, `Maximum_Choked_Commands`] (capped at 21), with `Choke_Random_U32`. That replaces the
+  speed-derived `Choke_Target` length, and there is no send at 64 units and no `Cover_Lag` hold / send. Moving, each
+  packet jumps far past 64 units, so the server can't put me back on an old record and an enemy has to predict my
+  next spot; the random length keeps his cycle estimate (mean and deviation, like `Packet_Phase`) loose. A shot
+  still goes out at once (with `Hide_Shot`: choked one command, sent with the next), which starts a new group.
+- Why 21 is the ceiling: `Send_Move.hpp` puts at most 15 new and 7 backup commands in one packet; more choked
+  commands would be dropped and I would rubber-band.
+- **`Anti_Bruteforce.hpp`**: the state hold time assumes `Maximum_Choked_Commands`-long groups while it's on.
+- The log notes every switch: `LAG EXPLOIT -> on` / `off` (`off: needs Alternative 1` if `Alternative` is 0).
+
+Off by default because it hasn't been tried in the game. (The reason first given here, the twenty-seventh round's
+8+ commands at 12.5% against 3.8% for 4-7, compared different speeds; the thirty-ninth round has the equal-speed
+numbers, which favour long breaks.) Before keeping it on, compare the head hits per enemy shot in the log between
+`LAG EXPLOIT -> on` and `off` stretches before keeping it on.
+
+### Thirty-ninth round: no extrapolation cooldown, server-clock timing, from the 18-19 Nov logs
+
+The log since 18 Nov 16:48 (4 sessions; the build was from 16 Nov, before rounds 37-38): 405 of my shots, 877 enemy
+shots at me, 42 kills, 28 deaths (26 by headshot).
+
+| | Result |
+|---|---|
+| My record shots aimed at the head | head 44 of 251 (17.5%) |
+| My led (extrapolated) head shots | head 4 of 125 (3.2%); 16 Nov: 9 of 986 (0.9%) |
+| `PREDICT CHECK` packet count right | 13 of 62 (21%); real minus predicted +1 in 24, +2 in 12 |
+| Head hits on me, lag compensation broken / intact | 10 of 647 (1.5%) / 19 of 230 (8.3%) |
+| Head hits on me in the air at 1200+ u/s / under 400 u/s | 3 of 509 (0.6%) / 5 of 31 (16.1%) |
+
+Changes:
+
+- **Extrapolation cooldown removed** (`Statistics.hpp`, `Copy_Command.hpp`, `Event_Processor.hpp`,
+  `Write_Events.hpp`). The 2 s pause per opponent after fewer than 15% of 12 hits is gone. It was already off on
+  headshot-only servers (twelve-on / 2-s-off cycle, 12 of 74 deaths within 3 s of a pause), and on normal servers led
+  body shots hit 10 of 20. `AIM WAIT` no longer counts cooldowns. `Prediction_Recovery.hpp` and
+  `tests/prediction_recovery.cpp` are no longer used by the game (the test still builds on its own).
+- **Prediction timing on the server's clock** (`Copy_Command.hpp`, Extrapolate): the time from his update to my shot
+  is my command's tickbase (`Statistics_Server_Time`) minus his simulation time, the same clock `PREDICT CHECK` grades
+  with. Each `PREDICT` matched with its `PREDICT CHECK`: the real time was later than `Age + latency` by a median
+  +9 ms on 16 Nov and +100 ms on 18-19 Nov (+155 ms against cycles over 120 ms), so the count came out a packet short.
+  `Age + latency` stays as the fallback (tickbase marked wrong by the fire clock, or the server-clock value under
+  `Age` or over 1 s). `PREDICT` shows which was used and both values: `(server clock; server clock N, latency
+  estimate M)`.
+- **`Bruteforce_Angles` `90, 135, 0, 45, -90` -> `0, 90, 45, -90, 135`**: record head shots per angle since
+  15 Nov 23:05: 0 22.2% (36 of 162), 90 20.1%, 45 15.6%, -90 14.2%, 135 9.5% (10 of 105). `Bruteforce_Adaptive`
+  starts every enemy from nothing, where ties go in list order.
+- **`Break_Lag_Maximum` 7 -> 14**: breaks lag compensation from about 470 u/s at 100 tick instead of 940. The
+  twenty-seventh round's "8+ commands get hit more" compared different speeds. At equal speed over the whole log
+  (head hits per enemy shot): 300-600 u/s intact 20.1% (149), broken 8-13 18.4% (38), broken 14+ 8.7% (23); 600-940
+  u/s intact 14.8% (243), broken 8-13 13.4% (97). Never worse; the 14+ sample is small.
+- `DEFENSE v5.2` at the start of a session names the build and its `Break_Lag_Maximum`.
+
+Not changed, from the same data: `Backtrack` (older records hit 4 of 48, 8%, but they only fire when the newest can't
+be shot); the extrapolation confidence (75%+ was right 21-58% and doesn't sort shots, but nothing better is measured
+yet); the anti-aim side (-90 3.1%, 90 3.5%).
+
+Check first in the next log: `PREDICT CHECK` packet count right (21% before) and led head hits; head hits on me at
+300-940 u/s by lagcomp; `DEFENSE v5.2` at the top, or it is still the old build.
+
+### Fortieth round: Auto_Bhop removed, circle strafe on C
+
+**Removed:** `Auto_Bhop` (the toggle command and the menu row), `Auto_Bhop_Look_Ahead`, `Auto_Bhop_Mode`,
+`Auto_Bhop_Chase_Distance`, `Auto_Bhop_Avoid_Ledges`, `Auto_Bhop_Map`, `Auto_Bhop_Map_Budget`; the files
+`Auto_Bhop.hpp`, `Auto_Bhop_Map.hpp`, `Auto_Bhop_Path.hpp`, `tests/auto_bhop_map.cpp`, `tests/auto_bhop_path.cpp`
+(and their built `.obj` / `.exe`). Map grids it saved in `Inso_Maps\` next to the `.cpl` are no longer read; that
+folder can be deleted. The PERF line's `auto bhop ... | map N cells` part is now `circle strafe N%`.
+
+**Kept, moved to the new `Strafe.hpp`:** the strafe math (`Strafe_Get_Air_Accelerate`, `Strafe_Optimal_Angle`,
+`Strafe_Turn_Acceleration`, `Strafe_Turn_Radius`) and the player-solid trace, now `Strafe_Trace` (was
+`Auto_Bhop_Trace`; Extrapolate's `Simulate_Motion` uses it). The manual strafer in `Copy_Command.hpp` (holding
+jump: optimal-angle strafe towards where I look, re-jump on landing) is unchanged apart from losing the brake mode
+that only Auto_Bhop used.
+
+**New: `Circle_Strafe`** (default `1`) and **`Circle_Strafe_Key`** (default `67`, C), and a "Circle strafe (hold C)"
+switch on the Presets page of the menu. While the key is held (game window in front, walking move type):
+
+- jump is held for me, and the strafer aims at a point 90 degrees to one side of my velocity every command, so it
+  stays on that side at the optimal angle: the velocity turns continuously (a circle) and the speed keeps growing
+  (the radius grows with it, `Strafe_Turn_Radius`);
+- under 30 u/s it first runs straight where I look;
+- the side is chosen when the key goes down: the one with more room at waist height out to two turning radii.
+  While held it flips only when the way ahead is blocked within a quarter second of travel and the other side has
+  more room, then holds for 0.3 s.
+
+C opens the radio menu (`radio3`) in CS:S by default: `unbind c` in the console. Not tested in the game yet; the
+PERF line shows how much of the time it ran.
+
+### Forty-first round: double tap, auto peek, fake walk, edge jump
+
+New file `Movement_Features.hpp`, called from `Copy_Command.hpp`; four rows on the Presets page of the menu. All
+off by default and none tried in the game yet. Builds cleanly (ClangCL, Release|Win32).
+
+Server facts they rest on, read from hl2sdk-ep1c (game-cstrike-1): `CPlayerMove::RunCommand` sets curtime from
+`m_nTickBase` per command and increments it, with no tick_count check; there is no per-tick command limit (no
+`sv_maxusrcmdprocessticks` in this branch); `AdjustPlayerTimeBase` only moves the tickbase when a packet would end
+more than 0.06 s (6 ticks at 100 tick) off, and the commands still run; lag compensation runs inside RunCommand, so
+it measures from the command's own tickbase time.
+
+- **`Double_Tap`** (`0`; briefly `1` on 20 Nov, see below): with `Alternative 1` and `Wait_For_Impact 0`, an aimbot shot isn't sent. Commands are
+  choked until prediction shows the weapon ready again, a second shot fires, and both go out in one packet: both
+  bullets land in the same server frame, each with its own aim and resolver angle. The first is delayed by one
+  weapon cycle. It starts only when the weapon's measured cycle (its next-attack time minus the shot's server time,
+  learned per weapon) plus the fire margin fits in 21 commands. It gives up and sends when the weapon can't be
+  ready by command 20, when it was ready on two commands with no shot, after 0.35 s, or when the clip is empty.
+  The held shot's statistics entry gets the real send time, so the event-delay average and the overdue rule don't
+  see the hold as latency.
+  Only shots at a lag-compensated record start a hold: an extrapolated shot is sent at once (the server doesn't
+  move such a target back, so a delay only lets him run further from the lead; on this boost server that is most
+  shots at bhoppers), and so is a shot at a target whose per-tick speed times his longest recent choke reaches 48
+  units (a margin under the 64 that breaks lag compensation, since the hold gives him one more cycle). Log: `DOUBLE TAP -> started N, second shot fired N, given up N` every 10 s.
+  This is **not** a charged tickbase shift: that needs forged commands in `CInput::m_pCommands`, whose address
+  isn't in the memory map.
+- **`Auto_Peek`** (`0`) / **`Auto_Peek_Key`** (`6`, mouse 5): while held, the spot where it went down (or where I
+  land) is kept and shown as a ring; after each shot I walk back and brake on it. Gives up when not getting closer
+  for 0.5 s or after 3 s. Waits on ladders and in water.
+- **`Fake_Walk`** (`0`) / **`Fake_Walk_Key`** (`16`, Shift) / **`Fake_Walk_Choke`** (`14`): on the ground while
+  held, packet groups are exactly that long; I move early in the group and brake once the commands left can just
+  stop me, so the sent command has a speed near 0. Braking assumes `sv_accelerate 5`, `sv_friction 4`,
+  `sv_stopspeed 75` (their replicated copies aren't mapped); `FAKE WALK -> ... mean speed of the sent command` in
+  the log shows whether that fits. Standing feet only move in 90 degree jumps, so it may cost desync: shots at me
+  are tagged `fake walk`. `Micro_Move` and `Cover_Lag` are off while it runs.
+- **`Edge_Jump`** (`0`; 1 while **`Edge_Jump_Key`** `5`, mouse 4, is held; 2 always): if prediction shows this
+  command walks me off a ledge without a jump, jump is pressed on it (the server checks jump before the move).
+
+**From the 20 Nov 15:31-15:50 log (boost server):** 712 shots with a result, 651 of them extrapolated. Extrapolated
+shots hit the head 12 times (1.8%) and the body 161 times (no damage that counts: headshot-only, detected at
+15:50:32); record shots hit the head 7 of 51 (14%). 587 of the last 700 shots went at one player, #2 (BY Insomnia),
+circle strafing at 1200-1300 u/s. The packet count was right in 78% of the 308 prediction checks, and with it right
+the bullet went where it was aimed vertically, but his feet were a median 39 units off.
+
+The cause was `Turn_Rate_Limit`: it capped the lead's turn at `asin(30 / speed)`, 132 deg/s at 1300 u/s, and 57% of
+all lead turns sat exactly on that cap. Those predictions ended 16 units short of his turn and 14 behind along it;
+turns under the cap were off by 4.5 and +0.7. The 30 u/s cap of `AirAccelerate` is on the speed along the wish
+direction, not on what a command adds: pointing the wish slightly backwards keeps the speed with a push of up to
+`min(sv_airaccelerate * 250 * interval, 60)`. The limit is now that push's turn, from the server's
+`sv_airaccelerate` (`Strafe_Get_Air_Accelerate`): 264 deg/s at 1300 u/s from `sv_airaccelerate` 24 up, 110 deg/s at
+the default 10. A new log line `AIR ACCELERATE -> ...` shows the value used. `tests/resolver_prediction.cpp` checks
+the new limits and that the limiting push keeps the speed (all 5 test programs pass).
+
+**From the 20 Nov 15:31-16:09 logs and the whole history against BY Insomnia (#2):**
+
+- *Resolver memory by name.* Record head shots at him by resolver angle, whole log: 90 hit 26 of 86 (30.2%), 45 13
+  of 77, 0 5 of 43 (11.6%), 135 8 of 67, -90 5 of 48. `Bruteforce_Adaptive` found that each map and lost it at the
+  next connect (`Write_Events` wiped the counters), so each map began at angle 0. The counters now belong to the
+  player's name (`Bruteforce_Bind_Name`, every command for each enemy in the target list): kept when a slot changes
+  hands or the map changes, written to `Whitemagic_Resolver.bin` next to the `.cpl` on disconnect and quit, read back
+  at start if made with the same `Bruteforce_Angles`. A returning player starts at his best angle. Log:
+  `RESOLVER MEMORY -> #N name: N head-aimed shots remembered (N head hits), starting at angle A`. A slot taken over
+  by someone new no longer inherits the previous player's counters.
+- *`Break_Lag_Maximum` 14 -> 7.* His head hits per shot at me, whole log: broken groups of 4-7 commands 31 of 600
+  (5.2%), 8+ 17 of 82 (20.7%), intact 55 of 409 (13.4%); at 500-900 u/s broken 7+ 15 of 73 (20.5%) against intact
+  13 of 98 (13.3%). Below about 940 u/s the groups are short and lag compensation stays intact again. My desync side
+  made no difference (-90: 8.8%, 90: 7.6%): he predicts where I am, not my angle.
+- *`sv_airaccelerate` that can't be read.* The 16:08 log printed `sv_airaccelerate 10`, which made the new turn
+  limit lower than the old one (115 deg/s at 1250 u/s); the measured turns on this server say 10 is wrong.
+  `Strafe_Get_Air_Accelerate` now says whether it read the ConVar (`Strafe_Air_Accelerate_Read`); when it couldn't,
+  the lead uses the highest limit any server allows (a push of 60). The `AIR ACCELERATE` line says which.
+- *`Double_Tap` back to `0`.* It was on by default for one build: no `DOUBLE TAP` lines, since he is shot by
+  extrapolation, which never holds, and a hold lengthens my packet group (the 8+ state above).
+
+**Fixes from the fifth code read:**
+
+- `Anti_Bruteforce_Interval` over about 1.7 s redrew the anti-aim state on every packet group. The "clock went
+  backwards" guard was `Next_Time - Real_Time > 2 s`, and a hold of interval × 0.8-1.2 puts `Next_Time` past that at
+  once. The guard is now "Real_Time is before the last draw" (`Anti_Bruteforce_Last_Draw_Time`). The default 0.5
+  was not affected.
+- The target sort (`Copy_Command.hpp`) treated values closer than 0.01 as equal and then compared distance. That
+  isn't a consistent ordering (A ~ B and B ~ C while A > C), which `std::sort` requires: undefined behaviour, and
+  MSVC's unguarded insertion step can read before the start of the list. Values are now compared in whole steps
+  of 0.01, then by distance.
+
+### Forty-second round: edge jump freeze
+
+- `Edge_Jump 2` typed in the console froze the game at once (the 18:15 and 18:16 sessions on 2026-11-20). Windows
+  showed only the usual `__fastfail` exit entry from `DllMain` (+0x1dae5), with no access violation and no
+  `Steam_*.mdmp`. The log stopped about 13 s before the exit, so the game hung and was then closed.
+- The cause is not proven. Edge jump only reads its setting in `Edge_Jump_Decide`, so the likeliest case is that it
+  fired on almost every command: the ground test after the prediction (`m_hGroundEntity`) saying "in the air"
+  while standing.
+- Ground is now `FL_ONGROUND` (`m_fFlags` bit 0) before and after the prediction. It needs at least 10 u/s and never
+  fires on two commands in a row. Three blocked repeats switch it off until `Edge_Jump` is set again, with an
+  `EDGE JUMP` line in the log.
+- Mode changes and the first five jumps are logged and flushed at once, so a freeze still leaves the last line on disk.
+- Tested 18:33: `EDGE JUMP -> mode 2` and no freeze.
+
+### Forty-second round: against noctorix (sessions 2026-11-20 18:26 and 18:40)
+
+- **Log:** 196 shots of mine, 12 head hits.
+  - 144 were extrapolated (he chokes a random 0-21 commands, which breaks lag compensation), with 3 head hits (2.1%).
+  - The packet count was right in 33 of 89 checks, while the model claimed 75-100%. The real count was mostly 1-3
+    higher, spread too widely to fix with an offset. Feet error median 51 units.
+  - Record shots: 9 head hits in 52.
+  - His shots: 273, of which 29 hit me. Intact lag compensation at 450-940 u/s took 12 hits in 47 (25.5%); broken
+    at 940+ u/s, 16 in 188 (8.5%).
+- **Pitch arms** (`Update_Animation.hpp`): his pitch held at 61.20 for minutes. Head-aimed hits landed on the head
+  1 time and on the chest or stomach 17 times. At his 88.99 the split was 33 head to 43 chest, and over the whole
+  log at pitch near 0 it was 20 to 5.
+  - The client gets the pitch mod 360, the server clamps the command's value after subtracting 360 once, so -298.8
+    shows as 61.2 but is -90 on the server.
+  - Per network value, 3 chest/stomach hits with under a quarter on the head move to the next candidate (as received,
+    -90, +90). Logged as `PITCH ARM`; shot lines show `(pitch arm: aimed as ...)`.
+- **Break_Lag_Maximum 0** (new default): learns between 7 and 14 from enemy hits on me at 450-940 u/s (Thompson
+  sampling over 10 s blocks).
+  - Each arm starts at 15% over 10 shots. An arm with fewer than 12 booked shots gets a third of the blocks.
+  - Old numbers fade past 120 shots. Logged as `BREAK LAG` every 10 booked shots.
+  - 1-21 still fixes the value.
+
+### Forty-second round, part 2 (session 18:53, and the user's request)
+
+- **Removed** double tap, auto peek, fake walk and edge jump: `Movement_Features.hpp` and every call to it, their 8
+  settings and 5 menu rows, the auto peek ring and the fake walk tag in the log. None of them helped on the boost
+  server.
+- **Headshots on me** (noctorix, all three sessions, from the HURT BY lines): 20 in 459 shots.
+  - Lag compensation intact while moving under 940 u/s: 11 in 60 (18%).
+  - Broken at 940+ u/s: 4 in 290 (1.4%). Intact at 940+: 0 in 42. Standing: 3 in 37.
+  - At 300-450 u/s, 14 can't break either: 3 in 16 there.
+  - So the learner now chooses between 7 and **21** (21 breaks from about 310 u/s and equals 14 above 470), and it
+    books shots from 300 u/s. `tests/pose_break.cpp` simulates 24% against 8%: 86% of the last 30 minutes on the
+    better arm.
+- **Pitch arms** remember 4 network values per player. In the 18:53 log the arm for his fake 91.98 (0 head and
+  3 body hits at 90, so it moved to -90) was lost after three shots: each shot of his sends his real pitch, the
+  value changed, and the old code started over.
+
+### Forty-third round: Extrapolate_Mode 2, leading by distribution
+
+- **What the whole log says about the old lead** (1,035 PREDICT CHECKs):
+  - His rhythm was a normal curve around the mean of his groups of 3+ ticks. Against noctorix's random choke the
+    packet count was right 33 of 89 times and the real count was higher in 53: the 1-2 tick packets in between
+    were left out.
+  - With the count right (639), his feet were a median 41 units off: up 2, along 16, sideways 28. As robust sigmas:
+    along about 11% and sideways about 20% of the distance covered, up 3 units.
+  - The turn model has no bias (slope 0.04 of sideways error on predicted turn offset; with no turn the error is
+    52), so what is left is his strafing.
+- **Mode 2** (`Boost_Combat_Policy.hpp`: `Cycle_Distribution`, `Last_Arrival`, `Mixture_Hit`, `Mixture_Best_Aim`;
+  `Simulate_Motion` can now return the path tick by tick):
+  - His last 32 group lengths, every length (`Cycle_History`, `Post_Data_Update.hpp`), give the chance of each tick
+    his last packet before my shot can come on (a renewal sum; the first group is conditioned on not having reached
+    me yet).
+  - Each tick's head point on one simulated path gets the measured error ellipsoid, projected across my line of
+    fire. The aim is the point with the best summed chance.
+  - It fires at `Extrapolate_Minimum_Hit` (0.04) or more, and waits up to 6 ticks when a moment at least 3 points
+    and 30% better is coming.
+  - Mode 1 is the old guess. Mode 2 falls back to it until 8 groups are seen.
+- **Test** (`tests/distribution_prediction.cpp`, a synthetic duel with the same error shape: random 1-22 tick choke,
+  870 u/s, 25-35 ticks to the server): old guess fired at every moment, 5.0% head per shot; mode 2 at 0.05, 5.7%
+  (it expected 6.1%), firing at 79% of moments.
+  - Only about 15% better there. The path spread is the ceiling (about 40 units sideways over a 200-unit lead
+    against a 4.5-unit head), not the timing.
+  - In the game the old guess did worse than in the test (2.1%), because its count was biased. That part is gone,
+    so the real gain should be larger, but only the next log can say how much.
+- `PREDICT -> ... distribution ...` lines give the groups seen, the share of 1-2 tick packets, the chance of no new
+  packet, the likeliest count and last tick, and the aim chance. PREDICT CHECK grades the feet under the point
+  aimed at.
+- **Break-lag learner back to 7 / 14** (from 7 / 21). The 19:26-19:38 sessions lagged and rubber-banded.
+  - A 21-command group is 22 commands in one packet, all `Send_Move` can carry (15 new + 7 backup).
+  - The server holds me still for 0.21 s between packets, and one late or lost packet loses every command.
+  - 14 (15 commands) ran from the 39th to the 41st round without complaints. Booking is back to 450-940 u/s.
+  - The slow packet frames in that log (SLOW MOVE, about 2.5 per 10 s) are the game's own packet reading and were
+    as frequent before (19 Nov 19:51: 6.4). The aimbot averaged 0.1 ms per command with mode 2.
+
+### Forty-fourth round (2026-11-21): game-thread stalls, packet reading split
+
+- **What the 21 Nov 13:08 log says.** Every SLOW MOVE is the packet step (59.66 ms tick: 58.59 packets, 0.99
+  prediction); with the window in front it took 10-19 ms every 1-3 s. My hooks inside it (`Post_Data_Update`,
+  `Post_Network_Data_Received`, `Event_Processor`, `Update_Animation`, `Precache`) do a few dozen operations per
+  entity, so they can't take that long. SPIKE frames of 60-116 ms had only 1-8 ms of Move, and in the 20 Nov 19:40
+  session the window was in front 0-9% of ticks: those worst frames were mostly the game alt-tabbed.
+- **Commentator sounds on their own thread** (`Event_Processor.hpp`, `Commentator_Play`). `PlaySoundW` on the
+  336 KB / 635 KB WAVs ran inside the game's packet reading at every kill and death, and can block the caller for
+  tens of ms (opening the audio device, stopping a sound still playing). The event now only stores the sound and
+  wakes the thread. Same sounds, same cut-off of a sound still playing.
+- **Log written by its own thread** (`Statistics.hpp`, log writer). The game thread copies the line into a 1 MB
+  buffer; the writer swaps buffers, writes and flushes once a second. The once-a-second `fflush` (40,000-line file
+  on the Desktop) and the first `_wfopen` no longer happen in a tick; the flush used to run after the Move timer
+  stopped, so no PERF section showed it. Disconnect still writes out at once (`Statistics_Flush`); process exit
+  uses `Statistics_Flush_At_Exit` (no locks: the writer thread is already dead there). More than 1 MB behind
+  drops lines and writes `[log] N lines dropped`. `Statistics_Log`'s line buffer is 1024 characters (PERF PARTS is
+  now over 500).
+- **Packet reading split** (timing only). While Move reads packets, the hooks inside count snapshots
+  (`Post_Network_Data_Received`), entity updates (`Post_Data_Update`) and game events (`Event_Processor`, now a
+  wrapper around `Event_Processor_Handle`), and add up the time in my own code.
+  - SLOW MOVE: `packets 58.59 (N snapshots, N entity updates, N game events; my hooks X, the game Y)`.
+  - PERF PARTS: `packet reads: N snapshots in N reads, at most N in one, N reads with 2+, my hooks inside avg/max`
+    and `own threads: log write max, commentator sound max` (what the game thread used to wait for).
+  - Reading it: 2+ snapshots in a slow read means they came bunched (network or server); 1 snapshot with small
+    "my hooks" means the game's own work (server plugin sounds and messages) or Windows; large "my hooks" is the cheat.
+- **Frames by window state.** SPIKE ends in `game window in front: yes/no`; PERF gives `worst frame X ms (in front
+  Y ms; frames over 50 ms: N in front, N in the background)`. Only the in-front numbers are about the cheat.
+- **Send path checked, unchanged.** Fake lag decides each command on its own and `Send_Move` caps a packet at 15
+  new + 7 backup, so a stall can't overfill a packet. It can stretch the gap to the server: 14 choked plus a 58 ms
+  stall is about 200 ms without a packet. That's the likeliest link from these stalls to rubber-banding; the next
+  log shows whether the stalls are gone.
+#### Second part: why the head rate is 2-6%, and what was changed for it
+
+- **What the whole log says** (6,326 of my shots, 5,000+ enemy shots at me):
+  - Records (lag compensation intact): 12.4% head of registered shots. Extrapolated (he broke it): 1.6%, and 65%
+    of all my shots were extrapolated. Misses blamed on the resolver: 94; on prediction: 2,287.
+  - ᴮ³™⁰ (1,763 of my shots): 96% extrapolated, 1.0% head there, 15 resolver misses. His packet groups are 60 ms
+    (median), and my shot runs on the server 181 ms after his update at the soonest (median 228): always 3-4 of
+    his 64+ unit jumps later. With the packet count right, the bullet still passes a median 21 units from him
+    (14% within 4 units), the same as with it one off: his strafing between packets sets the ceiling, not the
+    timing. No resolver changes this at 200 ms; only a lower ping or catching him slow does.
+  - The other way round he shot at me with my lag compensation broken only 20% of the time (I broke his on 96%):
+    my packets were 3-7 commands at 450-940 u/s, where that can't break it, and he hit the head 31.9% at 450-700
+    u/s intact (91 shots), 0 of 61 at 940+ broken. Whole log, everyone: 940+ u/s 2.9% head per enemy shot,
+    450-700 20.6%, under 300 about 15%. Speed is the defence.
+- **Break lag per opponent** (`Pose_Break.hpp`): each enemy gets his own 7 / 14 arms on top of the pool (prior: the
+  pool's rate over 10 shots), and the arm is drawn for the enemy who shot at me in the last 3 s (redrawn at once
+  when that changes). `BREAK LAG -> against #N ...` lines. The ᴮ³™⁰ sessions (15-16 Nov) ran with the cap at 7, so
+  breaking at 450-940 u/s was never tried against him.
+- **`Break_Lag_Maximum` default really 0.** The comment and the README said 0 since the forty-second round, but
+  `Create_Interface` still had `"7"`: without a config line the learner never ran.
+- **`Extrapolate_Sync`** (new, default 1; `Boost_Combat_Policy::Group_Outlasts`, `Sync_Hold`, `Sync_Wait_Limit`):
+  between his packets the server keeps him where the last one left him. If his groups outlast my delay from
+  receiving an update to my shot running (Elapsed - Age, ~19-22 ticks), a shot fired the moment his next update
+  arrives finds him still there: no prediction. So a guess is held for that update while that is 50%+ likely and
+  twice the chance of now, at most his mean group + 5 ticks (0.35 s). Shots that ran within 1.0-1.5 of his cycles
+  after his update hit 2.8%, later ones 0.8% (whole log). In `tests/distribution_prediction.cpp` (the model's own
+  world, which overstated the game's extrapolated hit rate about 4x): 18-24 tick groups 10.6 -> 28.3 heads per 100
+  moments, held 41% of moments for 96 ms; 5-7 tick groups (ᴮ³™⁰) unchanged, never held. Who it helps, from the log:
+  noctorix (cycle median 146 ms, 27% of predictions at 180+ ms), BY Insomnia (31%), reed (41%); not ᴮ³™⁰.
+  PREDICT lines end in `sync: N% still at his next update[, held N ms for it]`.
+- **Safe-point coverage by pitch** (`Boost_Combat_Policy::Coverage_Weight`, `Lag_Records.hpp`): head-aimed record
+  shots looking down (60+) hit the head 15% at 1/5, 2/5 and 3/5 coverage and 3.4% (2 of 59) at 4/5; level heads 29%
+  at 3/5 and 42% at 4/5. The coverage term now counts fully for a level head and not at all looking down.
+- **Not changed, and why:**
+  - Body hits on head aims looking down (38% of registered record shots) don't depend on the coverage or the yaw
+    guess, so the client's head for a player looking down sits lower than the server's. The log can't measure by how
+    much; a listen server with bots (`sv_cheats 1`, the server's hitboxes next to mine) can.
+  - "record timing" is a label for any miss on a stale or older record, not a cause. Newest stale records are the
+    best shots (19.9% head); records one update back hit 6-9% and are only used when the newest has no point, still
+    above extrapolation (1.6%).
+  - The fire timing: with `Alternative 1` a shot sends at once (`Hide_Shot`: on the next command), so my own fake lag
+    doesn't delay it.
+- Tests: `boost_combat_policy` 60 checks (sync and coverage added), `pose_break` 388 (per-opponent learner: 81% and
+  86% of the last hour on each enemy's better arm, opposite arms), `distribution_prediction` 16 (sync duel). All seven
+  test programs pass rebuilt from source.
+- Changed: `Statistics.hpp`, `Event_Processor.hpp`, `Move.hpp`, `Post_Data_Update.hpp`,
+  `Post_Network_Data_Received.hpp`, `Entry_Point.cpp`, `Pose_Break.hpp`, `Boost_Combat_Policy.hpp`, `Lag_Records.hpp`,
+  `Copy_Command.hpp`, `Extended_Interface.hpp`, `Write_Events.hpp`, three tests, `README.md`, `README.ru.md`.
+  Copies from before this round are in `_backup_before_round_44/`.
+
+## Tried and removed
+
+| Change | Why it was removed |
+|---|---|
+| Adaptive fake lag (`Adaptive_Choked_Commands`) | Caused rubber-banding; the original fake-lag code is back |
+| `Maximum_Choked_Commands` default 13 | Put back to 21 at your request |
+| `Autowall_Head` (through walls: body only) | Reverted at your request |
+
+## Notes
+
+- Inject in the main menu, before joining a server. Injecting while connected breaks the packet numbering, and you can't move.
+- The `Segregation.cpl` crash entries in Windows with code `0xc0000409` come from the original exit code (`__fastfail` in `DllMain`), not from a crash.
+- Crashes while joining that Windows reports in `datacache.dll` (`+0xb423`) happen during the game's shutdown. The real crash comes before that, and the engine catches it and writes `Steam_<date>.mdmp` in the game folder, so check that dump first. Since `Player_Chams` was added, the cause was the chams code (see "Crash fix" below). Older dumps of this kind show other causes from earlier builds.
+
+## 2026-11-22: changes following the complete log audit
+
+- Newest-record head points that fail the current game trace now leave the record firing path immediately and restore the original aim point for existing fallback checks. Strict safe-point mode still forbids the head fallback.
+- Map/server reset now clears record-validation counters and automatic shutdown, alongside cached records. The existing 80% validation threshold remains in place.
+- Prediction timing rejects invalid, negative, backwards, or one-second-plus horizons. A usable latency estimate remains the fallback for an unusable server-clock estimate.
+- Both prediction modes include disagreement between usable clock estimates in timing uncertainty. This is a conservative heuristic that needs live calibration; it can change firing frequency.
+- Validation: new timing regressions pass under optimized fast-math settings; existing resolver/prediction (39 checks), distribution (16 checks), and motion-window tests pass. Release Win32 builds. No live performance improvement is established yet.
+
+## 2026-11-22: adaptive high-ping prediction and anti-aim entropy
+
+- Completed `PREDICT CHECK` feedback now trains a bounded per-opponent lead calibration from along-motion error. It ignores low-speed and sideways-dominated samples, requires six stable samples, caps the correction at 2.5 ticks, and resets with player/session data. The log now prints its applied correction, sample count, and residual error.
+- Both the single-cycle and distribution prediction paths apply the learned lead correction. Historical counterfactual replay showed only a small reduction in along-motion error, so this is deliberately conservative and must earn a larger correction from live feedback.
+- Backtracking scans the newest two valid records. In the full main log, registered outcomes were 386 hits/403 misses on the newest record, 45/62 one record back, and 4/10 two records back; the sparse third record was materially weaker.
+- Hidden anti-aim state and packet-jitter draws use Windows system random output. Independent xorshift states remain only as compatibility fallbacks.
+- Added optimized regression coverage for calibration, including delayed activation, unstable-feedback rejection, curved-path rejection, reset behavior, and invalid inputs. Prediction timing, resolver/prediction (39 checks), distribution prediction (16 checks), motion-window, and pose-break/break-lag learning (388 checks) pass. Release Win32 builds.
+
+## 2026-11-22: Kaise offline replay and fast-air defense
+
+- Added `tests/kaise_offline_simulation.py`. It reproduces the 47 outgoing shots, 65 incoming shots, and 23 completed prediction checks in the Kaise window, with confidence intervals, movement-context defense rates, calibration replay, and explicit counterfactual limits.
+- The replay found that lead calibration changes Kaise's mean absolute along-motion error only from 41.83 to 41.68 units. It ends inactive because his feedback is inconsistent. This is not counted as a meaningful improvement.
+- The replay found a missing anti-aim context: at high airborne speed, lagcomp-broken packets were hit 10/27 (37.0%), versus 2/8 (25.0%) while intact. The existing learner only operated at 450-940 u/s, where caps 7 and 14 differ; above 940 both broke lag compensation.
+- Added a separate 940+ u/s per-opponent contextual bandit between choke cap 4 and cap 14. It has separate pooled and opponent feedback, exploration, decay, delayed event attribution, and resets on server changes. The ordinary 450-940 learner is unchanged.
+- A policy simulation using the rounded Kaise rates (25% short versus 37% broken) selected cap 4 for 80.0% of the final 30 simulated minutes. This projects roughly 27.4% fast-air incoming hits after learning versus 37.0% if always broken, but it is a model based on only 35 historical shots.
+- Choke jitter can no longer exceed a learned fast intact cap. Pose/break-lag tests pass 390 checks and resolver/prediction passes 40 checks. Release Win32 builds.
+- Kaise's 16 contacts were 14 chest and two arm, with no head hits. Pitch-arm memory now clusters network pitch values within 0.36 degrees instead of requiring exact float equality, so the `-90` candidate selected after three chest hits survives normal angle quantization. Circular wraparound is covered by regression tests.
+- Added `tests/kaise_fast_air_monte_carlo.py` with a predeclared five-point acceptance criterion. Six independent 2,000-run batches passed with 8.53-8.79 percentage-point mean reductions in the modeled 940+ u/s incoming hit rate. The wide per-run interval and limited Kaise sample are recorded in the evaluation report.
+- Extended the Monte Carlo report with baseline/adaptive and relative-rate measurements. Six fresh 3,000-run batches passed a predeclared 15% relative target at 22.29%-23.88%, without retuning production policy constants.
+
+## 2026-11-22: forty-fifth round, build check, rubber-banding, log size
+
+- **Build check** (new `Build_Check.hpp`). Before anything is patched, `engine.dll`, `client.dll`, `MaterialSystem.dll` and `vaudio_speex.dll` are compared with the v34 build the addresses were made for: PE link timestamp, image size, and the load address for the two modules whose addresses are absolute (0x20000000, 0x24000000). On a mismatch the console and a message box say which module differs and nothing is patched. The module stays loaded but idle, because returning 0 would unload it and `DLL_PROCESS_DETACH` ends the process. Checked against the installed game with a small test that maps the four DLLs without running them: it passes.
+- **Loader** (`Entry_Point.cpp`, outside the game). The process list is read from its first entry (`Process32FirstW`; the old loop began with `Process32NextW` and skipped one). Of the `hl2.exe` processes (every Source game is one), only one with `cstrike\bin\client.dll` next to it is taken. Every failure shows a message instead of returning silently: game not running, another Source game, no access (game running as administrator), or the game didn't load the module (the remote `LoadLibraryW` returned 0).
+- **Rubber-banding.**
+  - `Maximum_Choked_Commands` defaults to 14 (was 21). Up to 14 choked, every command of a group goes out as one of the packet's 15 "new" commands. From 15 on, `Send_Move.hpp` puts the rest in the 7 backup slots and fakes dropped packets so the server runs them; from 22 on, they are lost. The README already said 21-command groups rubber-banded. With the cap at 21, `Choke_Target`'s 0-3 jitter on top of a 12-14 command break still made groups of 15-17 at 470-550 u/s. Set it back to 21 to get the longer groups.
+  - `COMMANDS LOST` log line (`Send_Move.hpp`) when a packet can't carry every choked command (at most one per second).
+  - Prediction errors are now measured (`Post_Network_Data_Received.hpp`). The prediction copy the cheat already runs on every snapshot compares the server's values with the client's prediction for the acknowledged command. Fields that differ by more than their tolerance are what makes the client snap back. `PREDICTION ERROR` lines (at most one per second) give the fields and my state (speed, ground or air, last choke). A `PREDICTION` line every 10 s gives totals per field. Logging only. The 22.11 log can't show what causes the rubber-banding, because none of this was recorded. After one session these lines show whether it follows the choke length, speed, landing, ducking or something else.
+- **Log size.**
+  - At a session start, a `Whitemagic_Log.txt` over 8 MB becomes `Whitemagic_Log.1.txt` (replacing the previous one) and a new log starts.
+  - `SPIKE` and `SLOW MOVE` lines are written only while the game is in front. Alt-tabbed, the game is throttled to 100 ms frames, and those made 651 of the 689 SPIKE lines and 3887 of the 4799 SLOW MOVE lines up to 22.11. Background frames are still counted in the `PERF` line.
+- **`Copy_Command.hpp` split, first part.** The send-or-choke decision (choke cap, `Lag_Exploit`, `Hide_Shot`, `Cover_Lag`, the send at 64 units; about 260 lines) is now `Fakelag_Decide` in `Fakelag.hpp`. It was moved by script, unchanged except for one indent level, and a diff against the old lines checks this. `Local_Networked_Origin` became a global; it was a static local, so it has the same lifetime. The target scan followed in part two (below).
+- `.vs/` (458 MB Visual Studio cache, regenerated on the next open) deleted.
+- Changed: `Entry_Point.cpp`, `Statistics.hpp`, `Move.hpp`, `Post_Network_Data_Received.hpp`, `Send_Move.hpp`, `Extended_Interface.hpp`, `Copy_Command.hpp`, `README.md`. New: `Build_Check.hpp`, `Fakelag.hpp`. The previous build is `Release/Whitemagic.before-round45.cpl`, and `Copy_Command.hpp` from before the split is in `_backup_before_round_45/`. The other edits are small and listed above.
+
+### Forty-fifth round, part 2: target scan split, renamed to COMPITATOR WARE
+
+- **`Copy_Command.hpp` split, second part.** The whole "weapon can fire" block (target scan, hitscan, autowall, records, extrapolation, the shot; about 1,580 lines) is now `Aimbot_Scan_And_Fire` in `Aimbot.hpp`. `Copy_Command.hpp` went from 2,724 lines to 880. All 14 of the block's `goto` labels are inside it. It was moved by script, twelve indents less, and a diff checks it against the old lines. Two more checks on the move:
+  - Compiling with no parameters listed every name the block needs from `Copy_Command`; all 19 are now passed in.
+  - Every local `Copy_Command` declares before the block was checked against what the block uses. None is left unpassed while a global of the same name exists, so no name silently changed meaning. No by-value parameter is assigned inside the block.
+  - `Send_Packet`, `Force_Send_Packet` and `In_Attack` are passed by reference. `Target_Structure` and `Sorted_Target_List` (a static local before) moved to file scope.
+- **Renamed to COMPITATOR WARE.**
+  - The project is `Compitator_Ware.vcxproj` (with `.filters` and `.user`), `RootNamespace` and `TargetName` `Compitator_Ware`, and the build `Release/Compitator_Ware.cpl`. Intermediate files go to `Compitator_Ware/Release/`; the old `Segregation/` folder was deleted.
+  - The console title, menu title, watermark and the disconnect reason (`Shutdown.hpp`) read `COMPITATOR WARE` (all were `Inso Private`). The message boxes and README too. The menu title starts 10 px in (was 18) to fit the longer name in the 160 px side bar.
+  - The log is `Compitator_Ware_Log.txt` (`.1.txt` when rotated) and the resolver memory is `Compitator_Ware_Resolver.bin`. The existing `Whitemagic_Log.txt` and `Whitemagic_Resolver.bin` in `Release/` were renamed, so the history and the per-player angles carry over.
+  - No `Whitemagic`, `Inso` or `Segregation` text is left in the built module. The links to the original Segregation repository stay in the README as credit. Older `Release/Whitemagic.*.cpl` backups keep their names. Earlier entries in this file keep the names they had then.
+- Changed: `Copy_Command.hpp`, `Menu.hpp`, `Shutdown.hpp`, `Entry_Point.cpp`, `Build_Check.hpp`, `Bruteforce.hpp`, `Statistics.hpp`, `README.md`, `README.ru.md`, `.gitignore`, the project files. New: `Aimbot.hpp`. `Copy_Command.hpp` from before part 2 is `_backup_before_round_45/Copy_Command.part1.hpp`.
+
+
+## 2026-11-24 snapshot and feedback consistency
+
+- Stored lag records retain network pitch, the pitch arm and pitch used to build the bones, choke, movement context, and update distance.
+- Backtrack coverage weights use the selected record's state. Shot feedback carries that same state into resolver and pitch learning.
+- Pending shots apply the finalized feedback relevance rule. Prediction, record timing, penetration, and full-coverage misses no longer temporarily penalize a yaw while awaiting feedback.
+- Pending counts for a resolver context include shots from that context. Global counts continue to include relevant shots across contexts.
+- Kill memory takes the credited shot's angle when available, so later shots in flight cannot replace the successful yaw.
+- A rewind of the target simulation clock clears the stored record history.
+- Validation covers compilation, the existing policy checks, and replay parser tests. Engine-dependent snapshot and event behavior still requires an in-game session.
+
+## 2026-11-24 high-ping shot delivery
+
+The fire prediction guard now associates the last shot with its weapon. Switching
+weapons releases the previous weapon's guard. The confirmation timeout is a round
+trip estimate plus two ticks, clamped to 50-500 ms, with a 500 ms fallback for invalid
+timing. At a reported 215 ms outgoing latency and 100 tick this gives 450 ms.
+
+Optional prediction waiting and Hide_Shot now default to zero. The Combat menu
+exposes both settings. Saved configuration can override these defaults.
+Backtrack multipoint scaling uses the stored update distance, choke and velocity
+similarity of the chosen record.
+
+Delivery tests passed 20,000 simulated timing scenarios plus switching, timeout,
+cooldown advancement, clock rewind and invalid input checks under fast floating
+point settings. These checks establish timing behavior. Head-hit improvement and
+live menu behavior require an in-game session.
+
+## 2026-11-24 resolver angle-list consistency
+
+Changing Bruteforce_Angles now advances a revision retained by stored hitboxes and
+pending shots. Backtracking skips hitboxes built with a different list and skips
+unavailable candidates while retaining the stop at a lag-compensation break.
+Delayed feedback from a previous list is excluded from yaw learning, pending yaw
+penalties, angle rollback, and kill memory. Shot outcomes remain recorded.
+
+Policy tests passed 80 checks. Combat accuracy gains require a session from the
+new build.
+
+## 2026-11-24 NIGHT1717 reconnect and pitch feedback
+
+The 20:03 session recorded 15 head contacts in 129 NIGHT1717 shots before
+20:10, and 3 in 185 shots from 20:10 onward in the inspected snapshot.
+The latter group included 118 prediction-labeled misses. These time buckets
+describe observed outcomes and do not establish reconnect timestamps.
+
+The client now subscribes to player_connect. On an opponent connection it clears
+that slot's resolver and pitch history, motion state, lag records, prediction
+checks, wait state, and weapon aim results. Pending shots for that slot are
+discarded while the remaining queue preserves FIFO order. The corresponding
+remembered resolver counters also reset, so that a same-name reconnect starts
+fresh. Explicit targeting priority is retained.
+
+Pitch learning excludes extrapolated and penetrated body contacts while retaining
+confirmed head contacts. This prevents ambiguous spatial errors from switching
+the pitch arm.
+
+Release Win32 built successfully. Policy tests passed 85 checks, and delivery
+tests passed their queue regressions and 20,000 timing scenarios. Runtime event
+delivery and head-hit improvement remain unverified.
+
+## 2026-11-24 accuracy-first implementation
+
+A per-command timing snapshot now supplies record validity, prediction execution
+time, confirmation timeout, and shot metadata. Confirmation waits use incoming
+plus outgoing latency and two server ticks. Invalid timing blocks attack creation.
+
+The default body policy prioritizes the head. Explicit Body_Aim 1 remains a manual
+override. Automatic body-after-miss and damage-average selection give way to head
+priority. Body fallback requires a failed head scan, known health, and lethal
+armor-adjusted damage. Body_Aim_Lethal remains the fallback control.
+
+Four consecutive relevant failures age context evidence once per failure streak.
+Confirmed head hits reset the streak. Memorized yaw is scoped to its pitch,
+movement and choke context. Historical records retain their own evidence context.
+
+Record geometry continues to use the existing snapshot cache. Eye-dependent
+coverage and visibility are recomputed. A fixed per-target, per-command cache
+reuses identical point traces. Multipoint and obstruction scans honor the configured
+time budget, with one primary obstruction check retained. Compensated record rays
+are revalidated before attack creation.
+
+The Aiming page exposes minimum wall damage, coverage, backtracking, confidence,
+and lethal fallback. The Anti-aim page exposes movement-condition yaw range and
+desync limits, with -1 inheriting global values. Startup logs report effective
+policy. Shot logs include the timing snapshot and command-delivery delay. The HUD
+shows record age, context, clock source and current shot state.
+
+Validation follows the requested build-only policy. Live menu behavior, clock
+agreement, and gameplay improvement remain unverified.
+
+## 2026-11-24 circle strafe and frame-cost reduction
+
+Hold-C circle strafe now forecasts both curved paths with swept player hulls,
+vertical motion, floor contacts, and standing/crouched height. The packed ray
+layout was checked against installed engine.dll 0x2007C580. Wish speed follows
+the local player's m_flMaxspeed. Releasing the key, respawning, or changing maps
+resets the held-side state. Deep water and ladders do not activate it.
+
+Arc forecasts use at most 16 segments per side. Stable movement reuses a side
+decision for up to 30 ms, with earlier refresh after position, heading, speed
+or hull-height changes. Direction changes require meaningful additional clearance
+and a 150 ms side hold. The forecasts use the project's existing motion gravity
+and jump constants. Live collision behavior remains unverified.
+
+HUD and menu text widths share a bounded 32-entry content/font/surface cache.
+The newest FPS-drop window averaged 3.00 ms in packet processing and 1.70 ms in
+prediction at 86 FPS, with aim scan averaging 0.08 ms. Native game processing
+remains the largest measured cost. FPS benefit is unmeasured.
+
+Release Win32 built successfully. The main .cpl was locked, so the deliverable
+is Release/Compitator_Ware_latest.cpl, copied and hash-verified against
+Release/Circle_Strafe/Compitator_Ware.cpl. Validation followed build-only policy.
+
+## 2026-11-24 v5.9 prediction geometry and lookahead
+
+Extrapolation now uses the verified v34 swept-player-hull trace with the duck
+state from the accepted target update. The trace adapter removes the motion
+simulator's two-unit line-trace lift before tracing the hull. Floor contacts now
+refer to the player's feet and obstacle checks include player width and height.
+
+Distribution lookahead follows the configured optional wait budget. With zero
+wait, future-horizon simulation and six alternative-time evaluations are skipped.
+For positive wait budgets, obstruction timing distinguishes collisions before
+shot execution from collisions only encountered in the optional future horizon.
+
+The Aiming page distinguishes packet-phase confidence (mode 1) from modeled head
+chance (mode 2), exposing the threshold actually used by the default distribution
+mode. Existing thresholds retain their configured values.
+
+The main Release binary was locked. The build target is
+Release/Compitator_Ware_latest.cpl. Validation is build-only by request. Physical
+prediction accuracy and frame-time benefit require subsequent gameplay results.
+
+
+## 2026-11-24 v6.0 resolver and defensive patterns
+
+The resolver classifies accepted network yaw samples as steady, alternating,
+sweeping, or irregular. Separate transient outcome banks condition the existing
+context prior after six relevant outcomes. A four-outcome prior limits sparse
+state evidence. Four consecutive relevant failures age that state's evidence
+once per failure streak; confirmed head hits reset the streak. State banks fade
+above 32 observations and reset on slot/name changes and resolver-table resets.
+Records, pending shots, and memorized yaw retain their observed state so delayed
+feedback is attributed to the state actually targeted.
+
+Prediction_Poses defaults to 1. Distribution head prediction uses compatible
+cached head and body hitboxes, at most six arrival times and eight resolver
+angles. It proposes centers from the three best weighted angles, checks the
+existing scan budget between proposed rays, and skips the legacy center search
+when this model succeeds. Head intersections use a margin of up to one unit and
+must precede body intersections. The score retains travel-dependent motion
+uncertainty and leaves omitted timing mass unassigned. The compensated bullet
+ray is scored again before an attack is created. Missing, incompatible, or
+self-disabled snapshot geometry falls back to the existing predictor. These
+scores are model outputs, not measured hit probabilities.
+
+Yaw_Pattern 9 draws all eight offsets without replacement and avoids repeating
+an offset at the shuffle boundary. Yaw_Pattern 10, the new default, selects among
+random quarters, mirrored random, shuffled eight-way, and continuous random.
+Selection uses pooled incoming-shot evidence until eight personal observations
+exist for the opponent and movement condition. One quarter of choices explore
+independently; evidence fades above 64 observations. Each deduplicated incoming
+shot captures its estimated historical pattern context and contributes its
+shot/head outcome together. Missing context is excluded. Shot/use interrupts end
+the packet group while retaining the shuffle bag and cycle phase. Existing
+saved configurations can override the new defaults.
+
+The existing send policy and optional shot holds are unchanged. The Settings
+page exposes pose prediction, and the Anti-aim page accepts yaw modes 0 through
+10. AA PATTERN logs identify the applied family and adaptive arm. POSE PREDICT
+logs include timing hypotheses, selected tick, observed yaw state, and the
+compensated ray's modeled score. Startup reports DEFENSE v6.0.
+
+Validation is Release Win32 compilation and linking only, as requested. No
+simulator, gameplay, or regression suites were run for this update. Accuracy,
+survival, and frame-time improvement remain unmeasured.
+
+
+## 2026-11-25 v6.1 firing recovery and default rollback
+
+Reviewed the complete current v6.0 log, starting at 00:09:29, and the last three
+sessions in Compitator_Ware_Log.20261125-000929.txt. The current session contains
+six shot results, one head hit/kill, six incoming damage events, and two headshot
+deaths. Ten wait summaries carry rejection mask 11: accumulated record, point,
+and no-extrapolation rejections. The long standing-target stall does not carry
+the pose confidence bit. Older sessions contain the same point-rejection masks;
+these sessions do not establish a controlled accuracy or anti-aim comparison.
+
+The record scan previously searched only the current resolver candidate. When
+that pose had no usable head point, no shot could advance the resolver. A failed
+preferred pose now permits two rotating alternative candidates, each limited to
+the height point and center, within the existing scan budget. The two-record
+window, revision checks, head-first intersections, safe-point policy, world
+penetration rules, and compensated-ray validation remain enforced. Alternatives
+are also considered after the preferred pose fails its engine check. No-choke
+hints retain their explicit override behavior.
+
+A newest-record alternative is temporarily applied and its bones rebuilt for
+the engine's parity check. The rendered resolver pose is restored on every
+exit. Accepted shots record the selected snapshot angle/index and advance from
+that candidate, so feedback cannot be assigned to the original rejected pose.
+RESOLVER PROBE logs identify successful alternate-pose recovery. The probe cursor
+resets with the target's record history.
+
+Untrained yaw-state transitions no longer discard a confirmed memorized angle.
+Six relevant outcomes in the new state are required for that state change to
+invalidate memory; the existing context-change rule still applies.
+
+Yaw_Pattern defaults to 6 again. Mode 10 remains selectable. Prediction_Poses
+now defaults to 0, retaining the prior distribution predictor. Its experimental
+pose model remains selectable. The log does not identify that model as the
+primary cause of the long point-selection stall. No shot holds were added.
+
+AIM DETAIL distinguishes geometric options, world-blocked checks, low wall
+damage, full-coverage rejections, engine-check rejections, incompatible records,
+and budget stops for the last scan. AIM WAIT continues to aggregate rejection
+bits across its reporting interval. These counts do not claim that an enemy
+behind cover should be shootable.
+
+Validation follows the requested build-only policy. The previous latest output
+could not be overwritten at link time, so the versioned build target is
+Release/Compitator_Ware_v6_1.cpl. Live firing, hit rate, and anti-aim effectiveness
+remain unverified.
+
+Release Win32 build succeeded. Compitator_Ware.cpl was updated and hash-verified against Compitator_Ware_v6_1.cpl. Compitator_Ware_latest.cpl is still locked by another process and remains the previous build. Use the versioned v6.1 file or the updated main file after restarting the game.
+
+
+## 2026-11-25 v6.2 anti-aim group consistency and side feedback
+
+The v6.1 session beginning 00:22:28, sampled through 00:26:34, recorded 79 shot
+results, nine head hits, eight kills, 38 incoming shot bundles, 17 incoming damage
+events, and five headshot deaths. The preceding v6.0 session had six outgoing
+results and one head hit/kill. Durations and encounters differ; this is evidence
+that firing resumed, not a controlled estimate of resolver accuracy. Existing
+incoming state labels report some current-event state and cannot establish that
+a headshot was caused by a zero-choke firing packet.
+
+The final signed desync target, magnitude, pitch, and yaw reference are held
+through the anti-aim packet group's send command. Previously a timed or hit-driven
+base-state switch could change the inherited sign halfway through the three-step
+turn sequence even though the magnitude and yaw reference remained held. After
+shot/use interrupts, the local anti-aim phase starts at zero rather than using
+an unrelated position in the engine's choke count.
+
+Requested magnitudes from 45 degrees upward now use the existing first two turn
+guides. The lower range then guides to 90 + requested magnitude + one modeled
+yaw step before settling. The existing near-90-degree path is unchanged. The
+old lower range converged directly, which could spend a short group crossing
+zero after a side switch in the existing animation model. Explicit magnitudes
+below 45 retain their prior path and are excluded from side learning. Server
+animation equivalence of the extended guide remains unverified.
+
+Final send decisions record a bounded 256-entry defense history with movement
+condition, speed, intended final side, choke count, distance, firing marker,
+yaw-family arm, and choke/pose-policy arms. Side labels require at least three
+uninterrupted anti-aim commands. Event attribution uses the existing estimated
+feedback time over [time - 150 ms, time + 30 ms]. Unknown history, stale gaps,
+partial sequences, and firing/view-preserving entries retain unknown mass.
+The timestamps and final-side targets are estimates, not server acknowledgements.
+
+Shot and outcome learning now occur together on the snapshot captured at the
+first incoming event. Choke and pose-policy feedback no longer split denominator
+and hit updates across separate event-time lookups. Death marks an existing
+pending bundle and does not create another shot after its hurt was already
+flushed. Per-packet bundling still cannot prove that every burst or delayed
+impact corresponds to a unique enemy bullet.
+
+Anti_Aim_Side_Learn defaults to 1 and is exposed on the Anti-aim page. It applies
+after random Pose_Break mirroring in mode 1, with walking movement and no active
+freestanding side. Other explicit pose modes retain their choices. The model
+conditions on opponent and movement state, falls back to pooled evidence, and
+requires at least three weighted observations of each side before adapting.
+Head/fatal outcomes carry risk 1; other damage carries up to .35, and body damage
+on a headshot-only server is excluded. Priors shrink sparse evidence. A side's
+selection probability remains within 25-75%; no deterministic post-hit flip is
+introduced. Evidence halves above 64 personal or 128 pooled observations per
+movement condition. Opponent reconnect and map boundaries reset the relevant
+new model state. The history also resets on local spawn.
+
+AA SIDE reports the held target, completed choked-command count, model readiness,
+and probability. DEFENSE FEEDBACK reports matched packet state and attributed
+negative/positive/unknown mass. These supplement the older event-state labels.
+
+Resolver and aimbot implementation hashes match the pre-change snapshot for
+Aimbot.hpp, Lag_Records.hpp, Bruteforce.hpp, Post_Data_Update.hpp, Priority.hpp,
+Update_Animation.hpp, Combat_Delivery.hpp, and Prediction_Poses.hpp. No aiming,
+shot-delay, or packet-length policy changes were introduced. New work uses fixed
+arrays and adds no world traces. Validation remains build-only by request;
+combat improvement and frame-time benefit require subsequent gameplay evidence.
+
+Release Win32 v6.2 built successfully. Compitator_Ware_latest.cpl was updated and hash-verified against Compitator_Ware_v6_2.cpl. The main Compitator_Ware.cpl remains locked by another process and was not replaced. SHA256 CF288BF861F5AF9F1439C3D0F6AC03F8E143FDCA05F358DA441D505D5B606906.

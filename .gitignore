@@ -1,0 +1,22 @@
+﻿# Build output and logs. Release/*.cpl is kept so every built version stays available.
+Release/*
+!Release/*.cpl
+Debug/
+Compitator_Ware/Release/
+Compitator_Ware/Debug/
+
+# Intermediate files
+*.obj
+*.exe
+*.lib
+*.pdb
+*.ilk
+*.exp
+__pycache__/
+
+# Logs (contain other players' names)
+*_Log*.txt
+
+# Visual Studio
+.vs/
+*.user
