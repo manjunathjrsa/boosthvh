@@ -1,5 +1,16 @@
 # Changes compared to the original code
 
+## V7.6.3 - pose-score rejections visible in the log
+
+v7.6.2 session (25 Nov 20:46-20:47, 4 rounds of about 10 s against Insomnia) fired no shot. AIM WAIT masks: every
+one had 1024 (he was past Extrapolate_Maximum_Distance 1000 while breaking lag compensation), and when his records
+were valid, 12 of about 17 head points were behind a wall. The same gates applied in v7.6.1 (29 of 36 AIM WAITs
+range-blocked in the 20:23 session). No POSE PREDICT line: no predicted shot reached the pose model's aim. But its
+score gate shared bit 16 with the old confidence gate, so it could not be ruled out.
+
+- The pose-model score gates now set mask bit 4096 ("pose score"), and AIM WAIT logs the best rejected pose score.
+  No behaviour change.
+
 ## V7.6.2 - yaw-aware extrapolated head point
 
 Built on v7.6.1, which is kept as `Release/Compitator_Ware_v7_6_1.cpl` (also `_BEST.cpl`), in `_v7_6_1_best/`

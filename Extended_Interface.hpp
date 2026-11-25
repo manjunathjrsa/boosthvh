@@ -575,7 +575,7 @@ void Implement_Extended_Interface()
 
 	Create_Interface(Pointer_Name(Interface_Hit_Marker_Time), (char*)"1.5", nullptr);
 
-	Statistics_Log("COMPITATOR v7.6.2 -> yaw-aware extrapolated head (pose prediction %d) | v6.2 Space autostrafe | recency-weighted packet distribution | break-lag jitter %d | on-demand arc prediction | batched rounded UI | V/P state checks | Insomnia C circle steering | shifts opt-in | compiled %s %s", Interface_Prediction_Poses.Integer, Interface_Break_Lag_Jitter.Integer, __DATE__, __TIME__);
+	Statistics_Log("COMPITATOR v7.6.3 -> pose-score rejections logged (mask 4096) | yaw-aware extrapolated head (pose prediction %d) | v6.2 Space autostrafe | recency-weighted packet distribution | break-lag jitter %d | on-demand arc prediction | batched rounded UI | V/P state checks | Insomnia C circle steering | shifts opt-in | compiled %s %s", Interface_Prediction_Poses.Integer, Interface_Break_Lag_Jitter.Integer, __DATE__, __TIME__);
     Statistics_Log("V7 DEFAULTS -> shift mode %d maximum %d (local validation plus idle trials required; server effects unconfirmed) | spread minimum %.2f (private RNG verification required) | grounded stop %d scope %d peek key %d | jitter adaptation %d | session %u",
         Interface_V7_Shift_Mode.Integer, Interface_V7_Shift_Maximum.Integer, Interface_V7_Spread_Minimum.Floating_Point,
         Interface_V7_Auto_Stop.Integer, Interface_V7_Auto_Scope.Integer, Interface_V7_Auto_Peek_Key.Integer,
