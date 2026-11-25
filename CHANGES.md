@@ -1,5 +1,21 @@
 # Changes compared to the original code
 
+## V7.6.8 - no predicted shots while the server clock runs ahead (built on v7.6.7, head only)
+
+v7.6.7 session 25 Nov 23:09-23:17: 9 kills, 7 deaths, almost all against NIGHT1717 breaking lag compensation.
+- Defence worked. At 940+ u/s in the air, my packets broke lag compensation 76% of the time against him (40% at 21:56).
+  His head rate on me fell from 5.4% to 2.1% (6 of 285).
+- The wall filter worked. All 19 wall shots were under 2000 units and under 100 predicted damage.
+- Predicted shots on him: 5 head of 292 (1.7%). Positions were a median 32-41 units off, mostly sideways.
+
+Fix: predicted shots are held while the server clock (my command's tickbase) is 40+ ms ahead of the latency estimate
+(his update's age plus outgoing latency). All logs, predicted head shots by that gap: +40 ms or more 2 of 467 (0.4%,
+body 8.8%), under +40 ms 46 of 1,809 (2.5%), server clock 40+ ms behind 3 of 89. On 25 Nov the gap was 40+ ms on 20%
+of predicted shots. `Extrapolate_Clock_Gap 0` restores v7.6.7.
+
+Checked and not changed: time since his update arrived (no effect), motion model, turn rate and landing (all about 2%),
+and the "too few packets" count (an artefact of grading only the most likely count).
+
 ## V7.6.7 - skip hopeless wall shots, break lag compensation more at high speed (built on v7.6.6, head only)
 
 v7.6.6 session 25 Nov 22:40-23:00: 20 kills, 28 deaths. The top miss reason was penetration: 39 of 154 shots, with

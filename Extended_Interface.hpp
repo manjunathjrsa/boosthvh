@@ -195,6 +195,7 @@ Interface_Structure Interface_Extrapolate_Minimum_Confidence;
 Interface_Structure Interface_Extrapolate_Mode;
 Interface_Structure Interface_Prediction_Poses;
 Interface_Structure Interface_Extrapolate_Record_Head;
+Interface_Structure Interface_Extrapolate_Clock_Gap;
 
 Interface_Structure Interface_Extrapolate_Minimum_Hit;
 
@@ -506,6 +507,9 @@ void Implement_Extended_Interface()
 	// at Aim_Height on his newest record) carried to the predicted feet; 0 = the live model's head center (v7.6.1).
 	// Close-position led shots hit the head 0 of 174 times with the live point; record shots on the same players ~10%.
 	Create_Interface(Pointer_Name(Interface_Extrapolate_Record_Head), (char*)"1", nullptr);
+	// v7.6.8: no led shot while the server clock is this many ms ahead of the latency estimate (0 = off, v7.6.7).
+	// Led head shots at +40 ms or more: 2 of 467 in all logs, under that 46 of 1,809.
+	Create_Interface(Pointer_Name(Interface_Extrapolate_Clock_Gap), (char*)"40", nullptr);
 
 	Create_Interface(Pointer_Name(Interface_Extrapolate_Minimum_Hit), (char*)"0.04", nullptr);
 
@@ -579,7 +583,7 @@ void Implement_Extended_Interface()
 
 	Create_Interface(Pointer_Name(Interface_Hit_Marker_Time), (char*)"1.5", nullptr);
 
-	Statistics_Log("COMPITATOR v7.6.7 -> no wall shots past 2000 units or at 100+ predicted damage | 940+ u/s break-lag starts from logged rates | led head shots use the record head point | v6.2 Space autostrafe | recency-weighted packet distribution | break-lag jitter %d | on-demand arc prediction | batched rounded UI | V/P state checks | Insomnia C circle steering | shifts opt-in | compiled %s %s", Interface_Break_Lag_Jitter.Integer, __DATE__, __TIME__);
+	Statistics_Log("COMPITATOR v7.6.8 -> no led shots while the server clock is 40+ ms ahead | no wall shots past 2000 units or at 100+ predicted damage | 940+ u/s break-lag starts from logged rates | led head shots use the record head point | v6.2 Space autostrafe | recency-weighted packet distribution | break-lag jitter %d | on-demand arc prediction | batched rounded UI | V/P state checks | Insomnia C circle steering | shifts opt-in | compiled %s %s", Interface_Break_Lag_Jitter.Integer, __DATE__, __TIME__);
     Statistics_Log("V7 DEFAULTS -> shift mode %d maximum %d (local validation plus idle trials required; server effects unconfirmed) | spread minimum %.2f (private RNG verification required) | grounded stop %d scope %d peek key %d | jitter adaptation %d | session %u",
         Interface_V7_Shift_Mode.Integer, Interface_V7_Shift_Maximum.Integer, Interface_V7_Spread_Minimum.Floating_Point,
         Interface_V7_Auto_Stop.Integer, Interface_V7_Auto_Scope.Integer, Interface_V7_Auto_Peek_Key.Integer,

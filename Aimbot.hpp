@@ -1142,6 +1142,18 @@ void Aimbot_Scan_And_Fire(Command_Structure* Command, void* Local_Player, void* 
 
 			float Elapsed = Timing.Elapsed;
 
+			// v7.6.8 (Extrapolate_Clock_Gap, ms): no led shot while the server clock runs this far ahead of the latency
+			// estimate. All logs to 25 Nov 23:17, led head shots by (server clock - latency estimate): +40 ms or more 2 of
+			// 467 (0.4%, body 8.8%), under +40 ms 46 of 1,809 (2.5%), the server clock behind by 40+ ms 3 of 89. With
+			// the gap the positions came out a median 63 units off against 41.
+
+			if (Server_Clock == 1 && Interface_Extrapolate_Clock_Gap.Floating_Point > 0.f
+				&& (Elapsed_Server - Elapsed_Latency) * 1000.f >= Interface_Extrapolate_Clock_Gap.Floating_Point)
+			{
+				Rejected |= 128;
+				continue;
+			}
+
 			float Sigma_Cycle = Boost_Combat_Policy::Packet_Sigma_Cycle(Cycle_Deviation, Interval);
 
 	float Speed = __builtin_hypotf(Candidate_Data->Update_Velocity[0], Candidate_Data->Update_Velocity[1]);
