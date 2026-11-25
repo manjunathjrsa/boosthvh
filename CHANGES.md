@@ -1,5 +1,22 @@
 # Changes compared to the original code
 
+## V7.6.2 - yaw-aware extrapolated head point
+
+Built on v7.6.1, which is kept as `Release/Compitator_Ware_v7_6_1.cpl` (also `_BEST.cpl`), in `_v7_6_1_best/`
+and as git tag `v7.6.1-best`.
+
+- `Prediction_Poses` now defaults to 1 (menu: "Pose-aware prediction"). For a target breaking lag compensation, the
+  aim point is scored over every resolver yaw's head (newest record's matrices, Bruteforce weights) and the arrival-time
+  hypotheses, instead of the single head of the live model's current yaw.
+- Evidence (all logs up to 25 Nov 20:28): extrapolated shots hit the head 2% and the body 20% (about 6,600 shots), against
+  15% head for record shots. With the bullet passing within 5 units of his real feet line, so the position was right,
+  they hit 2.2% head and 37.5% chest. The single-yaw point ends up on the chest when his server yaw is another one.
+- Also checked and rejected: the Mixture hit estimate does not separate good shots from bad ones (5% estimate: 1.5% real,
+  50% estimate: 2.6% real), so raising Extrapolate_Minimum_Hit would not help; tick delta and the safe-point count have
+  little effect over the full logs (11-16% and 12-17% head).
+- `Prediction_Poses 0` restores the v7.6.1 behaviour. Not yet played. Check `POSE PREDICT` lines and the head/body
+  split of EXTRAPOLATED shots in the next log.
+
 ## V7.6.1 - v6.2 autostrafe, packet-count fix, break-lag jitter
 
 Built on v7.6. The unfinished v7.7 pitch-slot work was reverted; its files are in `_v7_7_wip_backup/`.
