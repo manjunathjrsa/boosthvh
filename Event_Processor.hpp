@@ -447,11 +447,11 @@ void Event_Processor_Handle(void* Event)
 					{
 						Headshot_Only_Body_Kills += 1;
 
-						if (Headshot_Only_Body_Kills == Headshot_Only_Body_Kills_Needed)
+						if (Headshot_Only_Body_Kills == Headshot_Only_Body_Kills_Needed || Headshot_Only_Body_Kills == Headshot_Only_Forced_Body_Kills_Needed)
 						{
-							wprintf(L"[ + ] Headshot_Only -> body damage counts on this server (%d body kills)\n", Headshot_Only_Body_Kills);
+							wprintf(L"[ + ] Headshot_Only -> body damage counts on this server (%d body kills), head-only %ls\n", Headshot_Only_Body_Kills, Headshot_Only_Active() == 1 ? L"still on" : L"off: body aim allowed");
 
-							Statistics_Log("BODY COUNTS -> %d kills without a headshot (last: #%d by #%d with %s) | Headshot_Only %d: forced head policy stays authoritative; automatic policy may enable body aim", Headshot_Only_Body_Kills, Victim_Number, Inflictor_Number, Weapon, Interface_Headshot_Only.Integer);
+							Statistics_Log("BODY COUNTS -> %d kills without a headshot (last: #%d by #%d with %s) | Headshot_Only %d | head-only now %s (forced mode gives way at %d, automatic at %d)", Headshot_Only_Body_Kills, Victim_Number, Inflictor_Number, Weapon, Interface_Headshot_Only.Integer, Headshot_Only_Active() == 1 ? "on" : "off: body aim and lethal body fallback allowed", Headshot_Only_Forced_Body_Kills_Needed, Headshot_Only_Body_Kills_Needed);
 						}
 					}
 				}

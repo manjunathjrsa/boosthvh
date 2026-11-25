@@ -113,11 +113,16 @@ __int32 Headshot_Only_Body_Kills;
 
 constexpr __int32 Headshot_Only_Body_Kills_Needed = 2;
 
+// v7.6.4: Headshot_Only 1 gives way too, after 3 body kills (one more than automatic mode, against a false flip on the
+// head-only server). 25 Nov: 19:16-19:40 had 8 of my 22 kills and 2 of my deaths by body shots, 20:55-21:07 4 of 12
+// kills and 2 deaths, while forced head-only kept body aim and the lethal body fallback off. Reset on connect.
+constexpr __int32 Headshot_Only_Forced_Body_Kills_Needed = 3;
+
 __int8 Headshot_Only_Active()
 {
 	if (Interface_Headshot_Only.Integer == 1)
 	{
-		return 1;
+		return Headshot_Only_Body_Kills >= Headshot_Only_Forced_Body_Kills_Needed ? 0 : 1;
 	}
 	if (Headshot_Only_Body_Kills >= Headshot_Only_Body_Kills_Needed)
 	{
@@ -570,7 +575,7 @@ void Implement_Extended_Interface()
 
 	Create_Interface(Pointer_Name(Interface_Hit_Marker_Time), (char*)"1.5", nullptr);
 
-	Statistics_Log("COMPITATOR v7.6.1 -> v6.2 Space autostrafe | recency-weighted packet distribution | break-lag jitter %d | on-demand arc prediction | batched rounded UI | V/P state checks | Insomnia C circle steering | shifts opt-in | compiled %s %s", Interface_Break_Lag_Jitter.Integer, __DATE__, __TIME__);
+	Statistics_Log("COMPITATOR v7.6.4 -> body aim after 3 body kills even with Headshot_Only 1 | v6.2 Space autostrafe | recency-weighted packet distribution | break-lag jitter %d | on-demand arc prediction | batched rounded UI | V/P state checks | Insomnia C circle steering | shifts opt-in | compiled %s %s", Interface_Break_Lag_Jitter.Integer, __DATE__, __TIME__);
     Statistics_Log("V7 DEFAULTS -> shift mode %d maximum %d (local validation plus idle trials required; server effects unconfirmed) | spread minimum %.2f (private RNG verification required) | grounded stop %d scope %d peek key %d | jitter adaptation %d | session %u",
         Interface_V7_Shift_Mode.Integer, Interface_V7_Shift_Maximum.Integer, Interface_V7_Spread_Minimum.Floating_Point,
         Interface_V7_Auto_Stop.Integer, Interface_V7_Auto_Scope.Integer, Interface_V7_Auto_Peek_Key.Integer,

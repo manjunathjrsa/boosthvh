@@ -1,5 +1,20 @@
 # Changes compared to the original code
 
+## V7.6.4 - body aim once body kills are seen (built on v7.6.1)
+
+Source is v7.6.1 (tag `v7.6.1-best`) plus only this change. Prediction_Poses stays 0.
+
+- `Headshot_Only 1` now gives way after **3** gun kills without a headshot on the server (automatic mode `2` still
+  needs 2). After that, the lethal body fallback works (body shot when the head can't be hit and the body damage is at
+  least his health), and so does the body-aim key. Defence learning also counts body damage. The count resets on
+  connect. The BODY COUNTS log line and the panel ("headshot only" / "body counts") show when it switched.
+- Evidence (25 Nov): 19:16-19:40 had 8 of my 22 kills and 2 of my deaths by body shots, 20:55-21:07 had 4 of 12 kills
+  and 2 of 10 deaths. Forced head-only kept every body shot off. The 18:41 tiktok session had none, so the count must
+  come from the server itself.
+- The 1000-unit cap on predicted shots (`Extrapolate_Maximum_Distance`) now applies whenever the predicted point is his
+  head, not only in head-only mode, so switching head-only off doesn't start far predicted head shots.
+- Not yet played. `Release/Compitator_Ware_v7_6_1_BEST.cpl` is the fallback.
+
 ## Reverted to V7.6.1 (25 Nov)
 
 v7.6.2 and v7.6.3 played badly (user report). The source and `Release/Compitator_Ware.cpl` are v7.6.1 again (tag
