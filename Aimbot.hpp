@@ -439,9 +439,7 @@ void Aimbot_Scan_And_Fire(Command_Structure* Command, void* Local_Player, void* 
 
                     __int8 Lethal = 0;
                     float Lethal_Damage = 0.f;
-                    // v7.6.5 (Lethal_Body.hpp): on a head-only server the health the server will really have, with survived
-                    // body damage given back; elsewhere the player_hurt health as before
-                    __int32 Target_Health = Lethal_Body_Health(*(__int32*)((unsigned __int32)Target->Self + 80));
+                    __int32 Target_Health = Aim_Player_Data->Health <= 0 ? 100 : Aim_Player_Data->Health;
 
 					// Lag records (Backtrack, Safe_Point): head points on his usable records, tested against
 					// the boxes of every resolver angle. Found: that point and that record's tick. Not found:
@@ -733,17 +731,11 @@ void Aimbot_Scan_And_Fire(Command_Structure* Command, void* Local_Player, void* 
 									}
 								}
 
-								// Headshot_Only: no body fallback, the target is skipped (Skip_Target is still 1). v7.6.5: except a
-								// lethal one (Lethal_Body.hpp), scanned only when the weapon can do his health to the stomach at all
+								// Headshot_Only: no body fallback, the target is skipped (Skip_Target is still 1)
 
 								if (Headshot_Only_Active() == 1)
 								{
-									float Body_Distance = __builtin_sqrtf(__builtin_powf(Target_Origin[0] - Eye_Position[0], 2.f) + __builtin_powf(Target_Origin[1] - Eye_Position[1], 2.f) + __builtin_powf(Target_Origin[2] - Eye_Position[2], 2.f));
-
-									if (Lethal_Body_Allowed() == 0 || Lethal_Body_Raw_Damage(Weapon, Body_Distance, 1.25f) < (float)Target_Health)
-									{
-										goto Hitscan_Done_Label;
-									}
+									goto Hitscan_Done_Label;
 								}
 
 								static __int32 Scan_Groups[4] = { 3, 2, 6, 7 };
@@ -787,9 +779,7 @@ void Aimbot_Scan_And_Fire(Command_Structure* Command, void* Local_Player, void* 
 								}
 
 								if (Best_Damage > 0.f && (Aim_Body == 1 ||
-                                    (Interface_Body_Aim_Lethal.Integer == 1 && (Headshot_Only_Active() == 1
-                                        ? Best_Damage >= (float)Target_Health
-                                        : Aim_Player_Data->Health > 0 && Best_Damage >= Aim_Player_Data->Health))))
+                                    (Interface_Body_Aim_Lethal.Integer == 1 && Aim_Player_Data->Health > 0 && Best_Damage >= Aim_Player_Data->Health)))
 								{
 									Byte_Manager::Copy_Bytes(1, Target_Origin, sizeof(Target_Origin), Best_Point);
 
@@ -1071,14 +1061,6 @@ void Aimbot_Scan_And_Fire(Command_Structure* Command, void* Local_Player, void* 
 				continue;
 			}
 
-			// v7.6.5: on a head-only server, lead his body when one chest hit kills him (Lethal_Body.hpp; chest is the
-			// lowest armored body multiplier, the aim point is his stomach). All logs to 25 Nov: led shots hit the body
-			// 20% and the head 2% of about 6,600 times, and the server now keeps body damage that kills.
-			float Lead_Distance = __builtin_sqrtf(__builtin_powf(Candidate_Data->Update_Origin[0] - Local_Origin[0], 2.f) + __builtin_powf(Candidate_Data->Update_Origin[1] - Local_Origin[1], 2.f) + __builtin_powf(Candidate_Data->Update_Origin[2] - Local_Origin[2], 2.f));
-
-			__int8 Lead_Lethal_Body = Headshot_Only_Active() == 1 && Lethal_Body_Allowed() == 1
-				&& Autowall_Apply_Armor(Lethal_Body_Raw_Damage(Weapon, Lead_Distance, 1.f), 2, Weapon, Candidate.Self) >= (float)Lethal_Body_Health(Candidate_Number);
-
 			// Headshot-only: no led head shots from far away (Extrapolate_Maximum_Distance)
 			if (Headshot_Only_Active() == 1 && Interface_Extrapolate_Maximum_Distance.Floating_Point > 0.f)
 			{
@@ -1158,7 +1140,7 @@ void Aimbot_Scan_And_Fire(Command_Structure* Command, void* Local_Player, void* 
 
 	float Lead_Calibration_Ticks = Candidate_Data->Prediction_Lead_Calibration.Applied_Ticks();
 
-	__int8 Lead_Head = (Prefer_Body(Candidate_Number) || Lead_Lethal_Body == 1) ? 0 : 1;
+	__int8 Lead_Head = Prefer_Body(Candidate_Number) ? 0 : 1;
 
 			// Extrapolate_Mode 2 (forty-third round): the distribution, once 8 of his packet groups are known.
 			// Mode 1, and mode 2 before that: the single guess below.

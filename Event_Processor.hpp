@@ -318,8 +318,6 @@ void Event_Processor_Handle(void* Event)
                         ++V7_Model_Epoch[Victim_Number];
 						Victim_Data->Health = 100;
 
-						Lethal_Body_Reset_Player(Victim_Number);
-
 						Victim_Data->Body_Damage_Life = 0;
 
 						Victim_Data->Armor_Known = 0;
@@ -386,8 +384,6 @@ void Event_Processor_Handle(void* Event)
 
 						__int32 Hurt_Group = Get_Integer_Type(537579136)(Event, (char*)"hitgroup", nullptr);
 
-						Lethal_Body_On_Hurt(Victim_Number, Hurt_Group, Get_Integer_Type(537579136)(Event, (char*)"dmg_health", nullptr), Victim_Data->Health);
-
 						if (Hurt_Group >= 2 && Hurt_Group <= 7)
 						{
 							Victim_Data->Body_Damage_Life += Get_Integer_Type(537579136)(Event, (char*)"dmg_health", nullptr);
@@ -429,11 +425,6 @@ void Event_Processor_Handle(void* Event)
 			}
 
 			__int32 Inflictor_Number = Identifier_To_Number_Type(537020000)((void*)540435380, Get_Integer_Type(537579136)(Event, (char*)"attacker", nullptr));
-
-			if (Name[7] == 'd')
-			{
-				Lethal_Body_On_Death(Victim_Number);
-			}
 
 			// Body kills (Headshot_Only_Active): any player killed by another with a gun and no headshot. That only
 			// happens where body damage counts, so Headshot_Only 1 / a detection stops blocking body aim on this server.

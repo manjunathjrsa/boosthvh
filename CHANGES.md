@@ -1,5 +1,12 @@
 # Changes compared to the original code
 
+## Reverted to V7.6.1 - head only (25 Nov, user decision)
+
+The user wants head-only aim, never the body. Source and `Release/Compitator_Ware.cpl` are v7.6.1 again (tag
+`v7.6.1-best`). `Headshot_Only 1` keeps body aim, the body key and the lethal body fallback off. v7.6.5 stays as tag
+`v7.6.5` and `Compitator_Ware_v7_6_5.cpl` for reference only. Its analysis also showed the body-damage rule differs
+between sessions (19:16, 22:04 and 22:12 kept body damage; 20:23 and 21:56 restored it).
+
 ## V7.6.5 - lethal body shots on the head-only server (built on v7.6.1)
 
 The server rule changed on 25 Nov. Up to the 18:49 session every 100+ damage body hit on me was survived (body damage

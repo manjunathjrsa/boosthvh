@@ -84,7 +84,7 @@ void Menu_Render(int page, const int* items, int count, int selected, int x, int
     ui.Glass(x,y,right,bottom,14);
     ui.Round(x+8,y+8,x+Menu_Side-1,bottom-8,10,{13,17,27,220});
     ui.Label(L"COMPITATOR",x+20,y+20,Midnight::Text,3);
-    ui.Label(L"V7.6.5  /  MIDNIGHT",x+20,y+47,Midnight::Muted,1);
+    ui.Label(L"V7.6.1  /  MIDNIGHT",x+20,y+47,Midnight::Muted,1);
     for (int i=0;i<8;++i)
     {
         const int top=y+88+i*Menu_Nav_Height;

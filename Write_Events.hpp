@@ -50,10 +50,6 @@ void __thiscall Redirected_Write_Events(void* Unknown_Parameter_1, void* Unknown
 
 	Headshot_Only_Body_Kills = 0;
 
-	// Lethal_Body.hpp: health estimates and the lethal-body checks belong to one server too
-
-	Lethal_Body_Reset_All();
-
 	// Path_Log.hpp: player slots belong to one server
 
 	Path_Log_Reset_All();
