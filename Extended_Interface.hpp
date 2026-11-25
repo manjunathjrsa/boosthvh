@@ -496,12 +496,7 @@ void Implement_Extended_Interface()
 	// guess with Extrapolate_Minimum_Confidence. Mode 2 needs 8 of his packet groups seen, the old one runs before that.
 
 	Create_Interface(Pointer_Name(Interface_Extrapolate_Mode), (char*)"2", nullptr);
-	// v7.6.2: on by default. All logs to 25 Nov 20:28: extrapolated head shots 2% head / 20% body (6,600 shots); with
-	// the bullet within 5 units of his real feet line it was 2.2% head / 37.5% chest, so the single live-yaw head
-	// point lands on the chest when his server yaw differs. Prediction_Poses scores the head of every resolver yaw
-	// (newest record's matrices, Bruteforce weights) over the arrival-time hypotheses, as the record scan's safe
-	// points do (record shots 15% head). 0 restores v7.6.1 (single live head point, Mixture_Best_Aim).
-    Create_Interface(Pointer_Name(Interface_Prediction_Poses), (char*)"1", nullptr);
+    Create_Interface(Pointer_Name(Interface_Prediction_Poses), (char*)"0", nullptr);
 
 	Create_Interface(Pointer_Name(Interface_Extrapolate_Minimum_Hit), (char*)"0.04", nullptr);
 
@@ -575,7 +570,7 @@ void Implement_Extended_Interface()
 
 	Create_Interface(Pointer_Name(Interface_Hit_Marker_Time), (char*)"1.5", nullptr);
 
-	Statistics_Log("COMPITATOR v7.6.3 -> pose-score rejections logged (mask 4096) | yaw-aware extrapolated head (pose prediction %d) | v6.2 Space autostrafe | recency-weighted packet distribution | break-lag jitter %d | on-demand arc prediction | batched rounded UI | V/P state checks | Insomnia C circle steering | shifts opt-in | compiled %s %s", Interface_Prediction_Poses.Integer, Interface_Break_Lag_Jitter.Integer, __DATE__, __TIME__);
+	Statistics_Log("COMPITATOR v7.6.1 -> v6.2 Space autostrafe | recency-weighted packet distribution | break-lag jitter %d | on-demand arc prediction | batched rounded UI | V/P state checks | Insomnia C circle steering | shifts opt-in | compiled %s %s", Interface_Break_Lag_Jitter.Integer, __DATE__, __TIME__);
     Statistics_Log("V7 DEFAULTS -> shift mode %d maximum %d (local validation plus idle trials required; server effects unconfirmed) | spread minimum %.2f (private RNG verification required) | grounded stop %d scope %d peek key %d | jitter adaptation %d | session %u",
         Interface_V7_Shift_Mode.Integer, Interface_V7_Shift_Maximum.Integer, Interface_V7_Spread_Minimum.Floating_Point,
         Interface_V7_Auto_Stop.Integer, Interface_V7_Auto_Scope.Integer, Interface_V7_Auto_Peek_Key.Integer,

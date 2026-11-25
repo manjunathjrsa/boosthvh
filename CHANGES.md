@@ -1,5 +1,10 @@
 # Changes compared to the original code
 
+## Reverted to V7.6.1 (25 Nov)
+
+v7.6.2 and v7.6.3 played badly (user report). The source and `Release/Compitator_Ware.cpl` are v7.6.1 again (tag
+`v7.6.1-best`, sha256 ee96d26d...). The v7.6.2/v7.6.3 DLLs and the notes below are kept for reference only.
+
 ## V7.6.3 - pose-score rejections visible in the log
 
 v7.6.2 session (25 Nov 20:46-20:47, 4 rounds of about 10 s against Insomnia) fired no shot. AIM WAIT masks: every

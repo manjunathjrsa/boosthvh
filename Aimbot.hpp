@@ -1040,10 +1040,6 @@ void Aimbot_Scan_And_Fire(Command_Structure* Command, void* Local_Player, void* 
 	// update): with this off nothing else could shoot him, 2 shots in 30 s. It grades itself
 	// No per-opponent cooldown since the thirty-ninth round (see Statistics_Extrapolate_Result).
 
-	// v7.6.3: the best pose-model score turned down since the last AIM WAIT line (-1: none), so a session without shots
-	// shows whether Prediction_Poses' gate (mask 4096) or something else held fire
-	static float Aim_Wait_Pose_Best = -1.f;
-
 	if (In_Attack == 0 && Interface_Extrapolate.Integer == 1)
 	{
 		for (Target_Structure& Candidate : Sorted_Target_List)
@@ -1478,15 +1474,7 @@ void Aimbot_Scan_And_Fire(Command_Structure* Command, void* Local_Player, void* 
 
 				if (Mixture_Chance < std::clamp(Interface_Extrapolate_Minimum_Hit.Floating_Point, 0.f, 1.f))
 				{
-					if (Pose_Model_Active)
-					{
-						Rejected |= 4096;
-						Aim_Wait_Pose_Best = max(Aim_Wait_Pose_Best, Mixture_Chance);
-					}
-					else
-					{
-						Rejected |= 16;
-					}
+					Rejected |= 16;
 					continue;
 				}
 
@@ -1623,8 +1611,7 @@ void Aimbot_Scan_And_Fire(Command_Structure* Command, void* Local_Player, void* 
             if (Pose_Model_Active && Compensated_Pose_Score
                 < std::clamp(Interface_Extrapolate_Minimum_Hit.Floating_Point, 0.f, 1.f))
             {
-                Rejected |= 4096;
-                Aim_Wait_Pose_Best = max(Aim_Wait_Pose_Best, Compensated_Pose_Score);
+                Rejected |= 4;
                 continue;
             }
 
@@ -1695,8 +1682,7 @@ void Aimbot_Scan_And_Fire(Command_Structure* Command, void* Local_Player, void* 
 
 	if (In_Attack == 0 && Sorted_Target_List.empty() == 0)
 	{
-        Combat_Block_Reason = (Rejected & 1) ? "record validity" : (Rejected & 4096) ? "pose score"
-            : (Rejected & 16) ? "prediction confidence"
+        Combat_Block_Reason = (Rejected & 1) ? "record validity" : (Rejected & 16) ? "prediction confidence"
             : (Rejected & 1024) ? "prediction distance" : (Rejected & 128) ? "prediction timing"
             : (Rejected & 2048) ? "packet rhythm" : (Rejected & 32) ? "optional wait" : "geometry";
 		Aim_Wait_Mask |= Rejected;
@@ -1721,8 +1707,7 @@ int Valid = 0, Breaking = 0;
 			Valid += Candidate.Valid != 0;
 	Breaking += Players_Data[Number].Will_Break != 0;
 		}
-Statistics_Log("AIM WAIT -> weapon ready | candidates %d | valid records %d | predicted breaks %d | extrapolate %d | record checks disabled %d | rejection mask %u over %u scans (1 record, 2 point, 4 ray, 8 no extrapolation, 16 confidence, 32 optional wait, 64 obstruction, 128 timing, 256 motion, 512 bones, 1024 range, 2048 rhythm, 4096 pose score) | best rejected pose score %.1f%% | no accepted aim point", (int)Sorted_Target_List.size(), Valid, Breaking, Interface_Extrapolate.Integer, Lag_Records_Auto_Off, Rejected_Since, Scans_Since, Aim_Wait_Pose_Best * 100.f);
-		Aim_Wait_Pose_Best = -1.f;
+Statistics_Log("AIM WAIT -> weapon ready | candidates %d | valid records %d | predicted breaks %d | extrapolate %d | record checks disabled %d | rejection mask %u over %u scans (1 record, 2 point, 4 ray, 8 no extrapolation, 16 confidence, 32 optional wait, 64 obstruction, 128 timing, 256 motion, 512 bones, 1024 range, 2048 rhythm) | no accepted aim point", (int)Sorted_Target_List.size(), Valid, Breaking, Interface_Extrapolate.Integer, Lag_Records_Auto_Off, Rejected_Since, Scans_Since);
         Statistics_Log("AIM DETAIL -> last scan | poses searched %d | valid record visits %d | incompatible visits %d | geometric points %d | blocked world checks %d | low wall damage %d | full-coverage rejects %d | budget stops %d | engine check rejects %d | live point rejects %d",
             Record_Diagnostics.Pose_Searches, Record_Diagnostics.Valid_Records, Record_Diagnostics.Incompatible_Records,
             Record_Diagnostics.Geometry_Options, Record_Diagnostics.World_Blocked, Record_Diagnostics.Low_Damage,
