@@ -1,5 +1,24 @@
 # Changes compared to the original code
 
+## V7.6.9 - shoot frozen (AirStuck) enemies (built on v7.6.8, head only)
+
+v7.6.8 session 25 Nov 23:28-23:32: 2 kills, 7 deaths. "BY Insomnia 3.0" (#3, renamed from "BY Insomnia") fired 57
+shots at me and killed me 6 times. I fired 0 at him. Every scan while he shot me: "valid records 0, predicted breaks 0,
+poses searched 0" (masks 9/11: record invalid, no extrapolation).
+
+Cause: Insomnia's AirStuck (`_references/insomnia-css-v34/CreateMove.cpp`) sends `tick_count = INT_MAX` on every
+command but its shots. The server won't run commands that far ahead, so he hangs where he is and can still fire. His
+simulation time stops. The update hook ignores updates whose simulation time didn't change, and a target is valid only
+if his simulation time is inside the 200 ms window, so he was never a target. On the server he is a still target,
+with no newer lag-compensation record.
+
+- `Shoot_Frozen` (seconds, default 0.4): a living enemy who is sent to me and whose simulation time hasn't changed for
+  that long is a valid target and is shot where I see him (head only, the normal hitscan path). A moving or standing
+  player's simulation time advances every tick, and the longest normal choke is about 0.21 s, so normal targets are
+  unaffected. The log shows `FROZEN` when a player is detected and `FROZEN SHOT` for each shot at one.
+  `Shoot_Frozen 0` restores v7.6.8.
+- Not yet played.
+
 ## V7.6.8 - no predicted shots while the server clock runs ahead (built on v7.6.7, head only)
 
 v7.6.7 session 25 Nov 23:09-23:17: 9 kills, 7 deaths, almost all against NIGHT1717 breaking lag compensation.

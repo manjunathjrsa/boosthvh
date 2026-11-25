@@ -596,6 +596,51 @@ void __thiscall Redirected_Copy_Command(void* Unknown_Parameter, Command_Structu
 									Target.Valid *= Usable;
 								}
 
+								// v7.6.9 (Shoot_Frozen): a player whose simulation time hasn't moved for Shoot_Frozen seconds while
+								// alive and sent to me isn't being simulated by the server. Insomnia's AirStuck sends tick_count
+								// INT_MAX on every command but its shots (_references/insomnia-css-v34/CreateMove.cpp), the server
+								// won't run commands that far ahead, and he hangs where he is while still firing. His simulation
+								// time stays old, so the 200 ms window and the update checks rejected him on every scan.
+								// 25 Nov 23:28-23:32: "BY Insomnia 3.0" fired 57 shots at me, I fired 0 at him, every scan
+								// "valid records 0". The server has no newer record of him either, so he is shot where he is.
+
+								{
+									static float Frozen_Simulation_Time[65];
+
+									static float Frozen_Since[65];
+
+									static __int8 Frozen_Logged[65];
+
+									float Frozen_Now = Global_Variables->Real_Time;
+
+									float Current_Simulation_Time = *(float*)((unsigned __int32)Entity + 104);
+
+									if (Current_Simulation_Time != Frozen_Simulation_Time[Entity_Number] || Frozen_Now < Frozen_Since[Entity_Number])
+									{
+										Frozen_Simulation_Time[Entity_Number] = Current_Simulation_Time;
+
+										Frozen_Since[Entity_Number] = Frozen_Now;
+
+										Frozen_Logged[Entity_Number] = 0;
+									}
+
+									float Frozen_For = Frozen_Now - Frozen_Since[Entity_Number];
+
+									if (Interface_Shoot_Frozen.Floating_Point > 0.f && Frozen_For >= Interface_Shoot_Frozen.Floating_Point)
+									{
+										Target.Valid = 1;
+
+										Target.Frozen = 1;
+
+										if (Frozen_Logged[Entity_Number] == 0)
+										{
+											Frozen_Logged[Entity_Number] = 1;
+
+											Statistics_Log("FROZEN     -> #%d | simulation time unchanged for %.2f s while alive and sent to me (AirStuck-style): shooting him where I see him", Entity_Number, Frozen_For);
+										}
+									}
+								}
+
 								// Resolver memory (Bruteforce.hpp): this slot's counters are this player's, by name
 
 								Bruteforce_Bind_Name(Entity_Number);

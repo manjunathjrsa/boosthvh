@@ -22,6 +22,11 @@ struct Target_Structure
 	// Target_On_Simulation 3: no fresh update this tick, shooting at his last record (see below)
 
 	__int8 Stale;
+
+	// v7.6.9 (Shoot_Frozen): his simulation time hasn't moved for Shoot_Frozen seconds, so the server isn't running his
+	// commands (AirStuck) and keeps him where I see him (Copy_Command.hpp)
+
+	__int8 Frozen;
 };
 
 std::vector<Target_Structure> Sorted_Target_List;
@@ -944,6 +949,11 @@ void Aimbot_Scan_And_Fire(Command_Structure* Command, void* Local_Player, void* 
 											Statistics_Shot_Structure* Recorded_Shot = Statistics_Record_Shot(Statistics_Target_Number, Aim_Body, Autowall_Last_Penetrated, Autowall_Last_Damage, Statistics_Has_Angle, Statistics_Angle, Statistics_Memorized, Global_Variables->Time, Latency, Interpolation_Time, Global_Variables->Tick_Number - Shot_Tick, __builtin_sqrtf(Target->Distance), Lethal, Lethal_Damage, Target_Health);
 
 							Recorded_Shot->Stale = Target->Stale;
+
+							if (Target->Frozen == 1)
+							{
+								Statistics_Log("FROZEN SHOT -> #%d serial %d | %s at his frozen position | distance %.0f", Statistics_Target_Number, Recorded_Shot->Serial, Record_Found == 1 ? "record point" : "live model point", __builtin_sqrtf(Target->Distance));
+							}
 
 							Statistics_Set_Shot_Ray(Recorded_Shot, Eye_Position, Direction);
 
