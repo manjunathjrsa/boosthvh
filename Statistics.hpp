@@ -138,6 +138,10 @@ struct Statistics_Shot_Structure
 
 	__int8 Stale;
 
+	// v7.6.10: fired at an enemy whose simulation time stood still (Shoot_Frozen)
+
+	__int8 Frozen;
+
 	// Extrapolate: fired at where he should be when the shot arrives (he broke lag compensation), Lead seconds ahead
 
 	__int8 Extrapolated;
@@ -1234,7 +1238,7 @@ void Statistics_Finalize_Shot()
 	Boost_Combat_Policy::Miss_Reason Miss_Reason = Boost_Combat_Policy::Classify_Miss(Statistics_Shot.Extrapolated,
 		Statistics_Shot.Stale, Statistics_Shot.Record_Age, Statistics_Shot.Wall, Statistics_Shot.Record_Path,
 		Statistics_Shot.Safe_Covered, Statistics_Shot.Safe_Total,
-		Statistics_Shot.Target_Update_Distance / (float)max(Statistics_Shot.Target_Choked_Ticks + 1, 1));
+		Statistics_Shot.Target_Update_Distance / (float)max(Statistics_Shot.Target_Choked_Ticks + 1, 1), Statistics_Shot.Frozen);
 
 	// Bruteforce_Adaptive learns from every head-aim shot the server registered
 
@@ -1769,7 +1773,7 @@ void Bruteforce_Pending_Counts(__int32 Player_Number, __int32 Context, float* Pe
 
 		auto Reason = Boost_Combat_Policy::Classify_Miss(Shot->Extrapolated, Shot->Stale,
 			Shot->Record_Age, Shot->Wall, Shot->Record_Path, Shot->Safe_Covered, Shot->Safe_Total,
-			Shot->Target_Update_Distance / (float)max(Shot->Target_Choked_Ticks + 1, 1));
+			Shot->Target_Update_Distance / (float)max(Shot->Target_Choked_Ticks + 1, 1), Shot->Frozen);
 		if (!Boost_Combat_Policy::Resolver_Feedback_Relevant(Shot->Body != 0, false, Reason,
 			Shot->Record_Path != 0, Shot->Safe_Covered, Shot->Safe_Total))
 		{

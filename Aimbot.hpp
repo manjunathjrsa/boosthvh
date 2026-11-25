@@ -950,6 +950,8 @@ void Aimbot_Scan_And_Fire(Command_Structure* Command, void* Local_Player, void* 
 
 							Recorded_Shot->Stale = Target->Stale;
 
+							Recorded_Shot->Frozen = Target->Frozen;
+
 							if (Target->Frozen == 1)
 							{
 								Statistics_Log("FROZEN SHOT -> #%d serial %d | %s at his frozen position | distance %.0f", Statistics_Target_Number, Recorded_Shot->Serial, Record_Found == 1 ? "record point" : "live model point", __builtin_sqrtf(Target->Distance));

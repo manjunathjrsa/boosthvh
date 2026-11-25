@@ -80,6 +80,8 @@ int main()
 	Check(Boost_Combat_Policy::Classify_Miss(0, 0, 0, 1, 1, 5, 5) == Boost_Combat_Policy::Miss_Penetration, "wall miss classified penetration");
 	Check(Boost_Combat_Policy::Classify_Miss(0, 1, 0, 0, 0, 0, 0) == Boost_Combat_Policy::Miss_Record_Timing, "stale record, movement unknown: timing");
 	Check(Boost_Combat_Policy::Classify_Miss(0, 1, 0, 0, 0, 0, 0, 2.f) == Boost_Combat_Policy::Miss_Record_Timing, "stale record of a mover: timing");
+	Check(Boost_Combat_Policy::Classify_Miss(0, 0, 0, 0, 0, 0, 0, -1.f, 1) == Boost_Combat_Policy::Miss_Record_Timing, "frozen-target miss: timing, not resolver");
+	Check(Boost_Combat_Policy::Classify_Miss(0, 0, 0, 0, 1, 2, 5, 0.f, 0) == Boost_Combat_Policy::Miss_Resolver, "non-frozen partial safe point stays resolver");
 	Check(Boost_Combat_Policy::Classify_Miss(0, 1, 0, 0, 0, 0, 0, 0.1f) == Boost_Combat_Policy::Miss_Unknown, "stale record of a standing target: resolver-relevant");
 	Check(Boost_Combat_Policy::Classify_Miss(0, 1, 0, 0, 1, 2, 5, 0.f) == Boost_Combat_Policy::Miss_Resolver, "stale standing target with partial safe point: resolver");
 	Check(Boost_Combat_Policy::Classify_Miss(0, 1, 2, 0, 1, 2, 5, 0.f) == Boost_Combat_Policy::Miss_Record_Timing, "older record stays timing");

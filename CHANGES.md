@@ -1,5 +1,21 @@
 # Changes compared to the original code
 
+## V7.6.10 - frozen-shot misses no longer step the resolver (built on v7.6.9, head only)
+
+v7.6.9 session 25 Nov 23:39-23:47: 15 kills, 15 deaths (v7.6.8: 2 / 7). I fired 117 shots at "BY Insomnia 3.0" (9 head,
+8 kills), where v7.6.8 fired 0. All 15 deaths were his headshots.
+
+- Correction to v7.6.9: the frozen players were mostly choking extremely long, not AirStuck. For #3, updates after gaps
+  of 0.45-2.65 s advanced his simulation time by the whole gap and moved him 35-448 units. During the choke the server
+  keeps him where he was, so the shot is valid, but he often teleports before it arrives.
+- Frozen shots: 127 shots, 6 head (4.7%), 21 body, 79% nothing ("geometry/spread"). Normal shots in the same session:
+  10 head of 46 (21.7%). The frozen misses were booked as resolver evidence and rotated the bruteforce angle for this
+  player's normal shots too.
+- Fix: a frozen-shot miss is classified as record timing and doesn't step the resolver. Frozen head hits still teach
+  it. tests/boost_combat_policy.cpp: 90 checks. The FROZEN log line now says "long choke or AirStuck".
+- Defence against him: my head was hit 7.4% of the time with my lag compensation broken, 18.8% intact, 0 of 15 at
+  940+ u/s. This session I was mostly under 940 u/s.
+
 ## V7.6.9 - shoot frozen (AirStuck) enemies (built on v7.6.8, head only)
 
 v7.6.8 session 25 Nov 23:28-23:32: 2 kills, 7 deaths. "BY Insomnia 3.0" (#3, renamed from "BY Insomnia") fired 57

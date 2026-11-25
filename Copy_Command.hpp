@@ -636,7 +636,7 @@ void __thiscall Redirected_Copy_Command(void* Unknown_Parameter, Command_Structu
 										{
 											Frozen_Logged[Entity_Number] = 1;
 
-											Statistics_Log("FROZEN     -> #%d | simulation time unchanged for %.2f s while alive and sent to me (AirStuck-style): shooting him where I see him", Entity_Number, Frozen_For);
+											Statistics_Log("FROZEN     -> #%d | simulation time unchanged for %.2f s while alive and sent to me (long choke or AirStuck): the server keeps him there until his next packet", Entity_Number, Frozen_For);
 										}
 									}
 								}

@@ -87,9 +87,12 @@ namespace Boost_Combat_Policy
 	// tick (25 u/s) he stays within about 5 units over a 21-command choke, inside the head box, so a miss there is not
 	// a timing miss and the resolver must learn from it. 23 Nov 21:33: stale records hit the head 8 of 42, fresh ones
 	// 6 of 26; every stale miss was booked as timing and kept from the resolver, while stale hits were learned.
-	inline Miss_Reason Classify_Miss(__int8 Extrapolated, __int8 Stale, __int32 Record_Age, __int8 Wall, __int8 Record_Path, __int32 Safe_Covered, __int32 Safe_Total, float Stale_Units_Per_Tick = -1.f)
+	// Frozen (v7.6.10): the shot went at an enemy whose simulation time had stood still (Shoot_Frozen). 25 Nov 23:39: such
+	// shots hit nothing 79% of the time (his choked packet moved him first), so a miss says nothing about his yaw.
+	inline Miss_Reason Classify_Miss(__int8 Extrapolated, __int8 Stale, __int32 Record_Age, __int8 Wall, __int8 Record_Path, __int32 Safe_Covered, __int32 Safe_Total, float Stale_Units_Per_Tick = -1.f, __int8 Frozen = 0)
 	{
 		if (Extrapolated == 1) return Miss_Prediction;
+		if (Frozen == 1) return Miss_Record_Timing;
 		__int8 Stale_Moving = Stale == 1 && (Stale_Units_Per_Tick < 0.f || Stale_Units_Per_Tick > 0.25f);
 		if (Stale_Moving == 1 || Record_Age > 0) return Miss_Record_Timing;
 		if (Wall == 1) return Miss_Penetration;
