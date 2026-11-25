@@ -232,6 +232,11 @@ void Aimbot_Scan_And_Fire(Command_Structure* Command, void* Local_Player, void* 
 								{
 									return 0;
 								}
+
+								if (Autowall_Wall_Shot_Trusted(Autowall_Damage_Value, __builtin_sqrtf(Target->Distance)) == 0)
+								{
+									return 0;
+								}
 							}
 
 							if (Interface_Aim_Intersection.Integer == 0)
@@ -592,6 +597,11 @@ void Aimbot_Scan_And_Fire(Command_Structure* Command, void* Local_Player, void* 
 							if (Scan_Penetrated == 1)
 							{
 								if (Scan_Damage < Autowall_Required_Damage(Target->Self))
+								{
+									return 0.f;
+								}
+
+								if (Autowall_Wall_Shot_Trusted(Scan_Damage, __builtin_sqrtf(Target->Distance)) == 0)
 								{
 									return 0.f;
 								}

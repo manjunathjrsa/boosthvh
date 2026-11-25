@@ -180,6 +180,7 @@ Interface_Structure Interface_Resolve_Pitch;
 Interface_Structure Interface_Autowall;
 
 Interface_Structure Interface_Autowall_Minimum_Damage;
+Interface_Structure Interface_Autowall_Strict;
 
 Interface_Structure Interface_Hitscan;
 
@@ -481,6 +482,9 @@ void Implement_Extended_Interface()
 
 	Create_Interface(Pointer_Name(Interface_Autowall_Minimum_Damage), (char*)"30", nullptr);
 
+	// v7.6.7: 1 skips the wall shots that almost never work (Autowall_Wall_Shot_Trusted); 0 = v7.6.6
+	Create_Interface(Pointer_Name(Interface_Autowall_Strict), (char*)"1", nullptr);
+
 	Create_Interface(Pointer_Name(Interface_Hitscan), (char*)"1", nullptr);
 
 	Create_Interface(Pointer_Name(Interface_Hitscan_Time_Limit), (char*)"2", nullptr);
@@ -575,7 +579,7 @@ void Implement_Extended_Interface()
 
 	Create_Interface(Pointer_Name(Interface_Hit_Marker_Time), (char*)"1.5", nullptr);
 
-	Statistics_Log("COMPITATOR v7.6.6 -> led head shots use the record head point | v6.2 Space autostrafe | recency-weighted packet distribution | break-lag jitter %d | on-demand arc prediction | batched rounded UI | V/P state checks | Insomnia C circle steering | shifts opt-in | compiled %s %s", Interface_Break_Lag_Jitter.Integer, __DATE__, __TIME__);
+	Statistics_Log("COMPITATOR v7.6.7 -> no wall shots past 2000 units or at 100+ predicted damage | 940+ u/s break-lag starts from logged rates | led head shots use the record head point | v6.2 Space autostrafe | recency-weighted packet distribution | break-lag jitter %d | on-demand arc prediction | batched rounded UI | V/P state checks | Insomnia C circle steering | shifts opt-in | compiled %s %s", Interface_Break_Lag_Jitter.Integer, __DATE__, __TIME__);
     Statistics_Log("V7 DEFAULTS -> shift mode %d maximum %d (local validation plus idle trials required; server effects unconfirmed) | spread minimum %.2f (private RNG verification required) | grounded stop %d scope %d peek key %d | jitter adaptation %d | session %u",
         Interface_V7_Shift_Mode.Integer, Interface_V7_Shift_Maximum.Integer, Interface_V7_Spread_Minimum.Floating_Point,
         Interface_V7_Auto_Stop.Integer, Interface_V7_Auto_Scope.Integer, Interface_V7_Auto_Peek_Key.Integer,

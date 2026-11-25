@@ -1,5 +1,21 @@
 # Changes compared to the original code
 
+## V7.6.7 - skip hopeless wall shots, break lag compensation more at high speed (built on v7.6.6, head only)
+
+v7.6.6 session 25 Nov 22:40-23:00: 20 kills, 28 deaths. The top miss reason was penetration: 39 of 154 shots, with
+AK-47 / G3SG1 wall shots at about 3000 units at 0 head in 48 and 79% stopped by the wall. The v7.6.6 head point
+was used on all 20 predicted shots (3-6 units higher than the old point, the same sideways). Too few to judge.
+
+- `Autowall_Wall_Shot_Trusted` (`Autowall_Strict 1`): no wall shot from 2000 units or more, and none with a predicted
+  100+ damage after armor. All logs, 616 wall shots: 2000+ units 0 head of 31 (58% stopped); 100+ predicted, where
+  the model has the wall barely slowing the bullet, 3 of 101; the rest 83 of 501 (16.5%, open shots 12.4%). Applied in
+  the record scan, the main trace and the hitscan. `Autowall_Strict 0` restores v7.6.6.
+- Break_Lag_Fast (940+ u/s) starts from the logged rates instead of 20% for both choices, and no longer forces trials
+  of the cap-4 choice. Enemy head hits on me in the air at 950-1250 u/s: lag compensation broken 3.5% of 1,109,
+  intact (cap-4 groups) 9.3% of 581. All speeds: broken 3.5% of 4,105, intact 13.3% of 3,991. Each prior counts as
+  40 shots, so it still moves per enemy. A new enemy now gets cap 4 about 14% of the time instead of about half.
+- Builds clean, 7 test suites pass, not yet played.
+
 ## V7.6.6 - predicted head shots use the backtrack head point (built on v7.6.1, head only)
 
 - All logs to 25 Nov 22:17: predicted (extrapolated) head shots hit the head about 2% of the time. Of the 174 where his

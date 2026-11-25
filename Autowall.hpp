@@ -508,6 +508,22 @@ float Autowall_Required_Damage(void* Target)
 	return min(requested, (float)Health);
 }
 
+// v7.6.7 (Autowall_Strict): wall shots the logs say almost never work. All logs to 25 Nov 23:00, 616 wall shots: from
+// 2000 units or more 0 head hits of 31 (58% stopped by the wall); a predicted 100+ damage after armor through a wall,
+// where the model has the wall barely slowing the bullet (grate rule or an edge), 3 head hits of 101; the rest 83 of
+// 501 (16.5%, open shots 12.4%). 25 Nov 22:40: AK-47 / G3SG1 wall shots at about 3000 units, 0 of 48, 79% stopped.
+// Damage is the after-armor head damage logged as "predicted X dmg", Distance eye to target.
+
+__int8 Autowall_Wall_Shot_Trusted(float Damage, float Distance)
+{
+	if (Interface_Autowall_Strict.Integer == 0)
+	{
+		return 1;
+	}
+
+	return Distance < 2000.f && Damage < 100.f;
+}
+
 float Autowall_Last_Damage;
 
 __int8 Autowall_Last_Penetrated;

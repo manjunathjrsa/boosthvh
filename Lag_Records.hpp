@@ -1137,6 +1137,12 @@ template <typename Valid_Type, typename Budget_Type> __int8 Lag_Records_Scan_Hea
 			continue;
 		}
 
+		if (Penetrated == 1 && Autowall_Wall_Shot_Trusted(Damage, Length) == 0)
+		{
+            if (Diagnostics) ++Diagnostics->Low_Damage;
+			continue;
+		}
+
 		Byte_Manager::Copy_Bytes(1, Result->Point, sizeof(Result->Point), Option->Point);
 
 		Result->Simulation_Time = Option->Record->Simulation_Time;
