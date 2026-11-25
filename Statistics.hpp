@@ -959,6 +959,20 @@ __int32 Pitch_Arm_Current(Player_Data_Structure* Player_Data);
 
 float Pitch_Arm_Candidate(float Network_Pitch, __int32 Arm);
 
+void Statistics_Format_State(char* Text, __int32 Size, __int8 State, float Speed, __int8 On_Ground, __int32 Choked, float Moved, const char* Source)
+{
+	char Pose_Text[40] = "";
+
+	if (Pose_Break_Active() == 1)
+	{
+		snprintf(Pose_Text, sizeof(Pose_Text), ", pose break %s", Pose_Break_Arm_Name(Pose_Break_Arm_At(Statistics_Anti_Aim_Lag())));
+	}
+
+	snprintf(Text, Size, "me: %s, speed %.0f, %s, last packet choked %d and moved %.0f units (lagcomp %s), aa pitch %.0f yaw %.0f%s%s%s%s", Statistics_Move_State_Name(State), Speed, On_Ground == 1 ? "on ground" : "in air", Choked, Moved, Moved > 64.f ? "BROKEN" : "intact", Interface_Angle_X.Floating_Point, Interface_Angle_Y.Floating_Point, Anti_Aim_Freestand_Side == 0 ? "" : Anti_Aim_Freestand_Side == 1 ? ", freestanding left" : ", freestanding right", Pose_Text, Fake_Duck_Tag_At(Statistics_Anti_Aim_Lag()), Source);
+}
+
+// My state now (PREDICTION ERROR lines)
+
 void Statistics_Format_My_State(char* Text, __int32 Size)
 {
 	void* Local_Player = *(void**)607867332;
@@ -967,14 +981,59 @@ void Statistics_Format_My_State(char* Text, __int32 Size)
 
 	__int8 On_Ground = *(void**)((unsigned __int32)Local_Player + 456) != INVALID_HANDLE_VALUE;
 
-	char Pose_Text[40] = "";
+	Statistics_Format_State(Text, Size, Statistics_My_Move_State(), __builtin_hypotf(Velocity[0], Velocity[1]), On_Ground, Statistics_Last_Send_Choked, Statistics_Last_Send_Distance, "");
+}
 
-	if (Pose_Break_Active() == 1)
+// v7.6.11: enemy events about me (SHOT AT ME, HURT BY, and the death count in the anti-aim table) take my state from
+// the packet I had sent when he fired (Defense_Packet_History at Statistics_Anti_Aim_Lag), the one the defence
+// learners already book them on. They used to read my state when the event arrived, and the shot that kills me
+// arrives with my death: a dead player has no ground entity and almost no speed. All logs to 26 Nov 00:06: 255 of the
+// 256 head hits logged "in air under 300 u/s" were fatal, and 179 of them came right after a line on the ground. That
+// bucket's 38% head rate was my deaths; corrected, standing is 14.6% (logged 7.6%) and only 940+ u/s in the air is
+// low (3.2%). Copy_Command records packets only while I'm alive, so the history never holds a dead state.
+
+__int8 Statistics_Packet_Move_State(const Defense_Context* Packet)
+{
+	if (Packet == nullptr || Packet->On_Ground < 0)
 	{
-		snprintf(Pose_Text, sizeof(Pose_Text), ", pose break %s", Pose_Break_Arm_Name(Pose_Break_Arm_At(Statistics_Anti_Aim_Lag())));
+		return Statistics_My_Move_State();
 	}
 
-	snprintf(Text, Size, "me: %s, speed %.0f, %s, last packet choked %d and moved %.0f units (lagcomp %s), aa pitch %.0f yaw %.0f%s%s%s", Statistics_Move_State_Name(Statistics_My_Move_State()), __builtin_hypotf(Velocity[0], Velocity[1]), On_Ground == 1 ? "on ground" : "in air", Statistics_Last_Send_Choked, Statistics_Last_Send_Distance, Statistics_Last_Send_Distance > 64.f ? "BROKEN" : "intact", Interface_Angle_X.Floating_Point, Interface_Angle_Y.Floating_Point, Anti_Aim_Freestand_Side == 0 ? "" : Anti_Aim_Freestand_Side == 1 ? ", freestanding left" : ", freestanding right", Pose_Text, Fake_Duck_Tag_At(Statistics_Anti_Aim_Lag()));
+	__int8 Pitch_Up = 0;
+
+	if (Interface_Angle_X.Floating_Point == 180.f)
+	{
+		Pitch_Up = Anti_Aim_Pitches() == 2 && Statistics_Anti_Aim_Fired_State() % 2 == 1;
+	}
+
+	return (Packet->On_Ground == 0 ? 2 : Packet->Speed >= 5.f) + 3 * Pitch_Up;
+}
+
+void Statistics_Format_Packet_State(char* Text, __int32 Size, const Defense_Context* Packet)
+{
+	if (Packet == nullptr || Packet->On_Ground < 0)
+	{
+		void* Local_Player = *(void**)607867332;
+
+		__int8 Dead = Local_Player != nullptr && *(__int8*)((unsigned __int32)Local_Player + 135) != 0;
+
+		char Live[256];
+
+		Statistics_Format_My_State(Live, sizeof(Live));
+
+		snprintf(Text, Size, "%s, %s", Live, Dead == 1 ? "state when logged, after my death (no packet from when he fired)" : "state when logged (no packet from when he fired)");
+
+		return;
+	}
+
+	Statistics_Format_State(Text, Size, Statistics_Packet_Move_State(Packet), Packet->Speed, (__int8)Packet->On_Ground, Packet->Choked, Packet->Send_Distance, ", state of the packet he shot at");
+}
+
+// The packet I had sent when he fired, for an event arriving now
+
+__int8 Statistics_Packet_When_Fired(Defense_Context* Packet)
+{
+	return Defense_Packet_History.Find(Statistics_Anti_Aim_Lag(), *Packet, .25f) ? 1 : 0;
 }
 
 float Statistics_Anti_Aim_Angle()
@@ -2199,13 +2258,13 @@ float Statistics_My_Speed()
 	return __builtin_hypotf(Velocity[0], Velocity[1]);
 }
 
-void Statistics_On_Shot_At_Me(__int32 Enemy, __int8 Hurt, float Distance)
+void Statistics_On_Shot_At_Me(__int32 Enemy, __int8 Hurt, float Distance, const Defense_Context* Packet)
 {
 	Statistics_Freestand_Shots[Anti_Aim_Freestand_Side != 0] += 1.f;
 
 	Statistics_Freestand_Evaluate();
 
-	Statistics_Find_Anti_Aim(Statistics_Anti_Aim_Has_Angle(), Statistics_Anti_Aim_Angle(), Statistics_My_Move_State())->Enemy_Shots += 1;
+	Statistics_Find_Anti_Aim(Statistics_Anti_Aim_Has_Angle(), Statistics_Anti_Aim_Angle(), Statistics_Packet_Move_State(Packet))->Enemy_Shots += 1;
 
 	char Name[132];
 
@@ -2226,9 +2285,9 @@ void Statistics_On_Shot_At_Me(__int32 Enemy, __int8 Hurt, float Distance)
 		snprintf(Result_Text, sizeof(Result_Text), "missed by %.0f units", Distance);
 	}
 
-	char State_Text[256];
+	char State_Text[320];
 
-	Statistics_Format_My_State(State_Text, sizeof(State_Text));
+	Statistics_Format_Packet_State(State_Text, sizeof(State_Text), Packet);
 
 	Statistics_Log("SHOT AT ME -> %s (#%d) | %s | my anti-aim angle when he fired %s | %s", Name, Enemy, Result_Text, Angle_Text, State_Text);
 }
@@ -2239,7 +2298,11 @@ void Statistics_On_Hurt_By(__int32 Enemy, __int32 Hitgroup, __int32 Damage)
 
 	Statistics_Last_Hurt_Has_Angle = Statistics_Anti_Aim_Has_Angle();
 
-	Statistics_Last_Hurt_State = Statistics_My_Move_State();
+	Defense_Context Packet;
+
+	__int8 Packet_Known = Statistics_Packet_When_Fired(&Packet);
+
+	Statistics_Last_Hurt_State = Statistics_Packet_Move_State(Packet_Known == 1 ? &Packet : nullptr);
 
 	Statistics_Last_Hurt_Angle = Statistics_Anti_Aim_Angle();
 
@@ -2263,9 +2326,9 @@ void Statistics_On_Hurt_By(__int32 Enemy, __int32 Hitgroup, __int32 Damage)
 
 	Statistics_Format_Angle(Angle_Text, sizeof(Angle_Text), Statistics_Last_Hurt_Has_Angle, Statistics_Last_Hurt_Angle);
 
-	char State_Text[256];
+	char State_Text[320];
 
-	Statistics_Format_My_State(State_Text, sizeof(State_Text));
+	Statistics_Format_Packet_State(State_Text, sizeof(State_Text), Packet_Known == 1 ? &Packet : nullptr);
 
 	Statistics_Log("HURT BY    -> %s (#%d) | my anti-aim angle when he fired %s | %s, %d dmg | %s", Name, Enemy, Angle_Text, Statistics_Hitgroup_Name(Hitgroup), Damage, State_Text);
 }

@@ -1074,6 +1074,7 @@ void __thiscall Redirected_Copy_Command(void* Unknown_Parameter, Command_Structu
             Context.Pattern_Arm = Anti_Aim_Applied ? Anti_Aim_Pattern_State.Adaptive_Arm : -1;
             Context.Choked = Choked_Commands;
             Context.Send_Distance = Statistics_Last_Send_Distance;
+            Context.On_Ground = *(void**)((unsigned __int32)Local_Player + 456) != INVALID_HANDLE_VALUE;
             Context.Pose_Arm = Pose_Break_Active() ? Pose_Break_Arm : -1;
             if (Anti_Aim_Applied && Interface_Desync.Integer == 1 && Move_Type == 2
                 && !V7_Group_Manual && !V7_Group_Invert

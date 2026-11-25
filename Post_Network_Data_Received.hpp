@@ -186,7 +186,7 @@ void Prediction_Error_Snapshot_Done(__int32 Commands_Acknowledged)
 
 			Statistics_Format_My_State(My_State, sizeof(My_State));
 
-			Statistics_Log("PREDICTION ERROR -> %s | command %d | me: %s", Prediction_Error_Names, Commands_Acknowledged, My_State);
+			Statistics_Log("PREDICTION ERROR -> %s | command %d | %s", Prediction_Error_Names, Commands_Acknowledged, My_State);
 		}
 
 		Prediction_Error_Names_Size = 0;

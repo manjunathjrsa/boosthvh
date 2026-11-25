@@ -1,5 +1,30 @@
 # Changes compared to the original code
 
+## V7.6.11 - enemy shots logged with the state of the packet he shot at (built on v7.6.10, logging only)
+
+v7.6.9 session 25 Nov 23:47-00:06: 45 kills, 22 deaths (all headshots). Being slow in the air looked like the weak
+spot. All logs, enemy head hits per shot at me: 39.8% in the air under 30 u/s, 28.7% at 30-300, 5.2% at 300+.
+
+- That bucket was my deaths. SHOT AT ME and HURT BY read my speed, ground state and last choke when the event arrived,
+  and the shot that kills me arrives with my death. A dead player has no ground entity and almost no speed, so the
+  line said "air, speed 1, in air". All logs: 255 of the 256 head hits logged in the air under 300 u/s were fatal, and
+  179 of them came right after a line on the ground (I was standing or walking).
+- Corrected (each fatal shot takes the state of the line before its hit; misses logged after my death are dropped),
+  all logs, head hits per shot at me: standing 14.6% (logged 7.6%), moving on the ground 16.8%, ground 250+ u/s 11.9%,
+  air under 300 12.7% (logged 38.3%), air 300-940 14.3%, air 940+ 3.2% (unchanged). 129 deaths have no earlier line
+  (his first logged shot killed me, 93% head). v7.6.x sessions only: standing 20.9% of 86, air 940+ 2.4% of 1,248.
+  Only fast air protects me; standing is not the safe state the log showed.
+- The defence learners were not affected. They book each shot on the packet I had sent when he fired
+  (`Defense_Packet_History`). Only the log text and the anti-aim table at the end of a session used the late state.
+  Nothing in the anti-aim changes.
+- Fix: the SHOT AT ME / HURT BY state (standing/moving/air, speed, ground, choke, moved and lagcomp) and the anti-aim
+  table come from that packet, which now also records whether I was on the ground. The line ends with ", state of the
+  packet he shot at", or ", state when logged (no packet from when he fired)" without one (", after my death" when I
+  was already dead). PREDICTION ERROR lines no longer say "me: me:".
+- `tests/fatal_state_audit.py LOG [--version v7.6]` applies the correction to logs before this version.
+- Builds clean, 10 suites pass (7 as before plus defense_history, fake_duck and pose_break, which include the changed
+  header). Not yet played.
+
 ## V7.6.10 - frozen-shot misses no longer step the resolver (built on v7.6.9, head only)
 
 v7.6.9 session 25 Nov 23:39-23:47: 15 kills, 15 deaths (v7.6.8: 2 / 7). I fired 117 shots at "BY Insomnia 3.0" (9 head,

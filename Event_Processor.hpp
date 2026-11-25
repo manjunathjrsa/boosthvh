@@ -220,7 +220,7 @@ void Flush_Shots_At_Me()
                 Shot->Side_Feedback.Weight[0][1] + Shot->Side_Feedback.Weight[1][1] + Shot->Side_Feedback.Weight[2][1] + Shot->Side_Feedback.Weight[3][1],
                 1.f - Shot->Side_Feedback.Known, Shot->Head, Shot->Fatal, Shot->Damage);
 
-			Statistics_On_Shot_At_Me(Enemy, Shot->Hurt, Shot->Distance);
+			Statistics_On_Shot_At_Me(Enemy, Shot->Hurt, Shot->Distance, Shot->Packet_Known ? &Shot->Packet_Context : nullptr);
 
 			Anti_Aim_Threat = Enemy;
 

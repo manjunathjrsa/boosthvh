@@ -16,6 +16,7 @@ struct Defense_Context
     bool Anti_Aim = false;
     bool Firing = false;
     int Pose_Arm = -1;
+    int On_Ground = -1; // 1 on ground, 0 in air, -1 not recorded (logged with the enemy shot, Statistics.hpp)
 };
 
 struct Defense_History
