@@ -1,5 +1,21 @@
 # Changes compared to the original code
 
+## V7.6.6 - predicted head shots use the backtrack head point (built on v7.6.1, head only)
+
+- All logs to 25 Nov 22:17: predicted (extrapolated) head shots hit the head about 2% of the time. Of the 174 where his
+  real feet ended within 10 units of the prediction, 0 hit the head and 75 hit the body. Bullets passing 0-2 units from
+  his feet axis at 52-60 units high hit the chest or nothing. Backtrack shots on the same lag-breaking players hit the
+  head about 10% (NIGHT1717, 25 Nov 21:56: record 4 of 38, predicted 5 of 246).
+- The two aim at different head points. Backtrack: the resolver's head box on his record, high centre at Aim_Height
+  0.9. Predicted: the live model's head centre. Now predicted shots take the backtrack point from his newest record
+  (`Lag_Records_Newest_Head_Offset`), shifted to the predicted feet. If the record isn't his last update or doesn't
+  fit, they keep the old point.
+- Firing rules, timing and the hit-chance gate are unchanged from v7.6.1 (unlike v7.6.2). Head only: nothing aims at
+  the body.
+- `Extrapolate_Record_Head 0` in the console restores v7.6.1 exactly. The `PREDICT MOTION` line now logs which head
+  point was used, its height, the old point's height and how far it moved sideways.
+- Builds clean, 7 test suites pass, not yet played.
+
 ## Reverted to V7.6.1 - head only (25 Nov, user decision)
 
 The user wants head-only aim, never the body. Source and `Release/Compitator_Ware.cpl` are v7.6.1 again (tag

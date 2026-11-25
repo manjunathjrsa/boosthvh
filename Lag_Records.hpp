@@ -584,6 +584,114 @@ __int32 Lag_Records_Resolver_Index(void* Entity, __int32 Number, __int8* Overrid
 	return -1;
 }
 
+// v7.6.6: the head point a record shot aims at first (Lag_Records_Scan_Head point 0: the resolver's head box, its high
+// center at Aim_Height) on his newest record, as an offset from that record's origin. Led shots carry it to his
+// predicted feet instead of the live model's head center. All logs to 25 Nov: led head shots whose prediction put his
+// feet within 10 units of the real ones hit the head 0 of 174 times (75 body hits), while record shots on the same
+// lag-breaking players hit it about 10% (NIGHT1717 25 Nov: 4 of 38). Returns 0 when the newest record isn't his last
+// update or doesn't fit this model.
+
+__int8 Lag_Records_Newest_Head_Offset(void* Entity, __int32 Number, float* Offset, __int32* Candidate_Used)
+{
+	if (Number <= 0 || Number >= 65 || Lag_Records_Count[Number] == 0 || Lag_Records_Auto_Off == 1)
+	{
+		return 0;
+	}
+
+	Lag_Record_Structure* Record = &Lag_Records[Number][Lag_Records_Newest[Number]];
+
+	if (Record->Simulation_Time != Players_Data[Number].Update_Simulation_Time || Record->Hitbox_Count <= 0)
+	{
+		return 0;
+	}
+
+	__int8 Override;
+
+	__int32 Resolver = Lag_Records_Resolver_Index(Entity, Number, &Override);
+
+	if (Resolver < 0)
+	{
+		Resolver = 0;
+	}
+
+	if (Resolver >= Record->Candidate_Count || !Boost_Combat_Policy::Record_Layout_Compatible(Record->Angles_Revision, Bruteforce_Angles_Revision, Resolver, Record->Candidate_Count))
+	{
+		return 0;
+	}
+
+	Studio_Model_View Model;
+
+	if (!Model.Read(Entity) || Record->Model_Header != Model.Header || Record->Model_Set != Model.Set_Index)
+	{
+		return 0;
+	}
+
+	__int32 Head = -1;
+
+	for (__int32 Hitbox_Number = 0; Hitbox_Number != Record->Hitbox_Count; Hitbox_Number += 1)
+	{
+		if (Record->Group[Hitbox_Number] == 1)
+		{
+			Head = Hitbox_Number;
+
+			break;
+		}
+	}
+
+	if (Head == -1)
+	{
+		return 0;
+	}
+
+	float (*Matrix)[4] = Record->Matrix[Resolver][Head];
+
+	float* Minimum = Record->Minimum[Head];
+
+	float* Maximum = Record->Maximum[Head];
+
+	auto To_World = [&](const float* Local, float* World) -> void
+	{
+		for (__int32 Axis = 0; Axis != 3; Axis += 1)
+		{
+			World[Axis] = Matrix[Axis][0] * Local[0] + Matrix[Axis][1] * Local[1] + Matrix[Axis][2] * Local[2] + Matrix[Axis][3];
+		}
+	};
+
+	float Z_Minimum = 1e30f;
+
+	float Z_Maximum = -1e30f;
+
+	for (__int32 Corner = 0; Corner != 8; Corner += 1)
+	{
+		float Local[3] = { (Corner & 1) == 0 ? Minimum[0] : Maximum[0], (Corner & 2) == 0 ? Minimum[1] : Maximum[1], (Corner & 4) == 0 ? Minimum[2] : Maximum[2] };
+
+		float World[3];
+
+		To_World(Local, World);
+
+		Z_Minimum = min(Z_Minimum, World[2]);
+
+		Z_Maximum = max(Z_Maximum, World[2]);
+	}
+
+	float Center[3] = { (Minimum[0] + Maximum[0]) / 2.f, (Minimum[1] + Maximum[1]) / 2.f, (Minimum[2] + Maximum[2]) / 2.f };
+
+	float World[3];
+
+	To_World(Center, World);
+
+	World[2] = Z_Minimum + (Z_Maximum - Z_Minimum) * std::clamp(Interface_Aim_Height.Floating_Point, 0.f, 1.f);
+
+	for (__int32 Axis = 0; Axis != 3; Axis += 1)
+	{
+		Offset[Axis] = World[Axis] - Record->Origin[Axis];
+	}
+
+	*Candidate_Used = Resolver;
+
+	return 1;
+}
+
 struct Lag_Records_Aim_Structure
 {
 	float Point[3];

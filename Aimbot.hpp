@@ -1234,6 +1234,29 @@ void Aimbot_Scan_And_Fire(Command_Structure* Command, void* Local_Player, void* 
 
 			float* Render_Origin = (float*)((unsigned __int32)Candidate.Self + 668);
 
+			// v7.6.6 (Extrapolate_Record_Head): the head point record shots use, not the live model's head center
+
+			float Live_Head_Offset[3] = { Aim_Point[0] - Render_Origin[0], Aim_Point[1] - Render_Origin[1], Aim_Point[2] - Render_Origin[2] };
+
+			__int8 Head_From_Record = 0;
+
+			__int32 Head_Record_Candidate = -1;
+
+			if (Lead_Head == 1 && Records_Enabled == 1 && Interface_Extrapolate_Record_Head.Integer == 1)
+			{
+				float Record_Head_Offset[3];
+
+				if (Lag_Records_Newest_Head_Offset(Candidate.Self, Candidate_Number, Record_Head_Offset, &Head_Record_Candidate) == 1)
+				{
+					for (__int32 Axis = 0; Axis != 3; Axis += 1)
+					{
+						Aim_Point[Axis] = Render_Origin[Axis] + Record_Head_Offset[Axis];
+					}
+
+					Head_From_Record = 1;
+				}
+			}
+
 			// His velocity when the update was made (heading half a cycle on, half a cycle of gravity), turning
 			// along his arc when his last two turns agree, within what air acceleration allows
 
@@ -1644,11 +1667,14 @@ void Aimbot_Scan_And_Fire(Command_Structure* Command, void* Local_Player, void* 
 
 			// What the prediction assumed, next to the MY SHOT line, so the next log can tell timing
 			// errors from path errors
-			Statistics_Log("PREDICT MOTION -> #%d | path %s | raw speed %.0f, start speed %.0f | turn %.0f deg/s | fit samples %d, ready %d, radius %.1f, radial error %.2f, phase error %.1f deg",
+			Statistics_Log("PREDICT MOTION -> #%d | path %s | raw speed %.0f, start speed %.0f | turn %.0f deg/s | fit samples %d, ready %d, radius %.1f, radial error %.2f, phase error %.1f deg | head point %s (resolver candidate %d) height %.1f, live center %.1f, moved %.1f across",
 				Candidate_Number, Arc_Used ? "recent arc" : "velocity", Speed,
 				__builtin_hypotf(Start_Velocity[0], Start_Velocity[1]), Turn * 57.29578f,
 				Arc.Count, Arc.Ready, Arc.Ready ? Arc.Radius : 0.f,
-				Arc.Ready ? Arc.Radial_Error : 0.f, Arc.Ready ? Arc.Phase_Error * 57.29578f : 0.f);
+				Arc.Ready ? Arc.Radial_Error : 0.f, Arc.Ready ? Arc.Phase_Error * 57.29578f : 0.f,
+				Head_From_Record == 1 ? "record" : "live", Head_Record_Candidate,
+				Aim_Point[2] - Render_Origin[2], Live_Head_Offset[2],
+				__builtin_hypotf(Aim_Point[0] - Render_Origin[0] - Live_Head_Offset[0], Aim_Point[1] - Render_Origin[1] - Live_Head_Offset[1]));
 
 			if (Distribution == 1)
 			{
