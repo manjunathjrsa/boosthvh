@@ -79,7 +79,9 @@ def collect(lines, versions):
                     break
         logged = state.groups()
         corrected = logged
-        if fatal and "state of the packet he shot at" not in line:
+        if "state when logged" in line:
+            corrected = None  # v7.6.11+: no packet from when he fired, the live state may be post-death
+        elif fatal and "state of the packet he shot at" not in line:
             corrected = None
             for j in range(hurt - 1, max(0, hurt - 300), -1):
                 if lines[j].startswith("="):

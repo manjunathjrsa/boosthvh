@@ -1,5 +1,31 @@
 # Changes compared to the original code
 
+## V7.6.12 - review fixes: frozen shots, led head point, 0-ack prediction compare (built on v7.6.11)
+
+From an outside review of the recent changes. Each point was checked against the code before changing it.
+
+- Frozen shots kept rotating the resolver. v7.6.10 classified a frozen-shot miss as record timing, so it stopped
+  counting as evidence, but the bruteforce step taken when the shot is fired (`Aimbot.hpp`, Bruteforce_Next_Angle /
+  tolerance) is only given back for shots without feedback, never for a registered miss. A burst at a frozen player
+  still moved the angle his normal shots use. Frozen shots now skip that step and don't use up tolerance. A frozen head
+  hit still sets the angle (credited angle, `Event_Processor.hpp`).
+- The led head point could be outside his head. `Lag_Records_Newest_Head_Offset` (v7.6.6) raises the head box's
+  center to Aim_Height (0.9) of the box's world height. On a head tilted about 50-80 degrees (pitched down), that point
+  is above the box. Record shots trace their points (`Lag_Records_First_Group`) and fall back to the center, but led
+  shots don't trace. `Boost_Combat_Policy::Head_Point_Height_Inside` keeps the height inside the box along the
+  vertical line through its center (0.5 units in). Upright, 45-degree and flat boxes are unchanged (tests: 6 new
+  checks).
+- Snapshots that acknowledge no commands were compared anyway. The original index formula maps 0 acks to slot 90, one
+  past the 90 predicted frames: the entity's previous network data. That compared two server snapshots, logged as
+  "PREDICTION ERROR -> ... | command 0" (1,417 of 13,785 lines in all logs: weapon switches, spawns, deaths), and its
+  within-tolerance copy wrote the older snapshot's value back over small changes. The engine itself only compares when
+  acks > 0; so does the hook now. The "X of Y snapshots" count is now of acknowledging snapshots.
+- The anti-aim table at the end of a session no longer counts shots, hurts or deaths whose packet is unknown (their
+  live state can be the post-death one). The log lines already said so; `tests/fatal_state_audit.py` now treats
+  "state when logged" as unknown.
+- `Release/Compitator_Ware_latest.cpl` was still v7.6; it now matches the main file.
+- Builds clean, 10 suites pass (boost_combat_policy 96 checks). Not yet played.
+
 ## V7.6.11 - enemy shots logged with the state of the packet he shot at (built on v7.6.10, logging only)
 
 v7.6.9 session 25 Nov 23:47-00:06: 45 kills, 22 deaths (all headshots). Being slow in the air looked like the weak

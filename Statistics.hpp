@@ -391,6 +391,10 @@ __int8 Statistics_Last_Hurt_Has_Angle;
 
 __int8 Statistics_Last_Hurt_State;
 
+// v7.6.12: the hurt's state came from the packet he shot at (otherwise the table doesn't count it)
+
+__int8 Statistics_Last_Hurt_Known;
+
 float Statistics_Last_Hurt_Angle;
 
 FILE* Statistics_File;
@@ -2264,7 +2268,13 @@ void Statistics_On_Shot_At_Me(__int32 Enemy, __int8 Hurt, float Distance, const 
 
 	Statistics_Freestand_Evaluate();
 
-	Statistics_Find_Anti_Aim(Statistics_Anti_Aim_Has_Angle(), Statistics_Anti_Aim_Angle(), Statistics_Packet_Move_State(Packet))->Enemy_Shots += 1;
+	// v7.6.12: a shot without the packet he shot at isn't put in the state table: the live state can be my post-death
+	// one (its log line says so)
+
+	if (Packet != nullptr && Packet->On_Ground >= 0)
+	{
+		Statistics_Find_Anti_Aim(Statistics_Anti_Aim_Has_Angle(), Statistics_Anti_Aim_Angle(), Statistics_Packet_Move_State(Packet))->Enemy_Shots += 1;
+	}
 
 	char Name[132];
 
@@ -2306,11 +2316,16 @@ void Statistics_On_Hurt_By(__int32 Enemy, __int32 Hitgroup, __int32 Damage)
 
 	Statistics_Last_Hurt_Angle = Statistics_Anti_Aim_Angle();
 
-	Statistics_Anti_Aim_Structure* Entry = Statistics_Find_Anti_Aim(Statistics_Last_Hurt_Has_Angle, Statistics_Last_Hurt_Angle, Statistics_Last_Hurt_State);
+	Statistics_Last_Hurt_Known = Packet_Known;
 
-	Entry->Hurts += 1;
+	if (Packet_Known == 1)
+	{
+		Statistics_Anti_Aim_Structure* Entry = Statistics_Find_Anti_Aim(Statistics_Last_Hurt_Has_Angle, Statistics_Last_Hurt_Angle, Statistics_Last_Hurt_State);
 
-	Entry->Head_Hurts += Hitgroup == 1;
+		Entry->Hurts += 1;
+
+		Entry->Head_Hurts += Hitgroup == 1;
+	}
 
 	if (Hitgroup == 1)
 	{
@@ -2337,7 +2352,10 @@ void Statistics_On_Killed_By(__int32 Enemy, __int8 Headshot)
 {
 	Statistics_Local_Death_Real_Time = (*(Global_Variables_Structure**)607726732)->Real_Time;
 
-	Statistics_Find_Anti_Aim(Statistics_Last_Hurt_Has_Angle, Statistics_Last_Hurt_Angle, Statistics_Last_Hurt_State)->Deaths += 1;
+	if (Statistics_Last_Hurt_Known == 1)
+	{
+		Statistics_Find_Anti_Aim(Statistics_Last_Hurt_Has_Angle, Statistics_Last_Hurt_Angle, Statistics_Last_Hurt_State)->Deaths += 1;
+	}
 
 	char Name[132];
 

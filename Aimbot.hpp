@@ -1010,7 +1010,15 @@ void Aimbot_Scan_And_Fire(Command_Structure* Command, void* Local_Player, void* 
 
 								Bruteforce_Shot_Index[Player_Data_Number] = Player_Data->Shots_Fired;
 
-								if (Player_Data->Memory_Tolerance == 0)
+								// v7.6.12: a frozen shot (Shoot_Frozen) neither steps the angle nor uses up tolerance. v7.6.10 kept
+								// its miss out of the resolver's evidence, but this step on firing still rotated the angle his
+								// normal shots use (a registered miss never gives it back). A frozen head hit still teaches it
+								// (Event_Processor.hpp, credited angle).
+
+								if (Target->Frozen == 1)
+								{
+								}
+								else if (Player_Data->Memory_Tolerance == 0)
 								{
 									if (Player_Data->Tolerance == 0)
 									{

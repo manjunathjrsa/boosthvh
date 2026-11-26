@@ -682,6 +682,10 @@ __int8 Lag_Records_Newest_Head_Offset(void* Entity, __int32 Number, float* Offse
 
 	World[2] = Z_Minimum + (Z_Maximum - Z_Minimum) * std::clamp(Interface_Aim_Height.Floating_Point, 0.f, 1.f);
 
+	// v7.6.12: inside the box even when his head is tilted (Boost_Combat_Policy::Head_Point_Height_Inside)
+
+	World[2] = Boost_Combat_Policy::Head_Point_Height_Inside(Matrix, Minimum, Maximum, World[2]);
+
 	for (__int32 Axis = 0; Axis != 3; Axis += 1)
 	{
 		Offset[Axis] = World[Axis] - Record->Origin[Axis];

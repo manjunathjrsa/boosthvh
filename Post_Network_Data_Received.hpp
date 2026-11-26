@@ -261,7 +261,12 @@ void __thiscall Redirected_Post_Network_Data_Received(void* Unknown_Parameter, _
 
 	Commands_Acknowledged = max(0, Commands_Acknowledged);
 
-	void* Prediction_Frame = *(void**)((unsigned __int32)Local_Player + 700 + (90 - ((Commands_Acknowledged - 1) % 90 + 1) * 90 % -~90) * 4);
+	// v7.6.12: only a snapshot that acknowledges commands has a predicted frame to compare (frame acks - 1), as in the
+	// engine's own PostNetworkDataReceived. With 0 acks the index came out as 90, one past the 90 frames: the entity's
+	// previous network data. That compared two server snapshots (1,417 logged "prediction errors", 10%: weapon switches,
+	// spawns, deaths) and copied the older snapshot's value back over small changes.
+
+	void* Prediction_Frame = Commands_Acknowledged > 0 ? *(void**)((unsigned __int32)Local_Player + 700 + ((Commands_Acknowledged - 1) % 90) * 4) : nullptr;
 
 	if (Prediction_Frame != nullptr)
 	{
@@ -281,7 +286,7 @@ void __thiscall Redirected_Post_Network_Data_Received(void* Unknown_Parameter, _
 		}
 	}
 
-    if (!Prediction_Frame && V7_Shift.Checking_Prediction) V7_Shift.Fail("acknowledged shift has no prediction frame");
+    if (!Prediction_Frame && Commands_Acknowledged > 0 && V7_Shift.Checking_Prediction) V7_Shift.Fail("acknowledged shift has no prediction frame");
     V7_Shift.Checking_Prediction = false;
     V7_Shift.Observe_Prediction(Raw_Tickbase, (*(Global_Variables_Structure**)607726732)->Real_Time);
 

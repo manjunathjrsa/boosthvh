@@ -1348,4 +1348,45 @@ namespace Boost_Combat_Policy
 
 		return (std::max)(Best_Hit, 0.f);
 	}
+
+	// v7.6.12: the led head point (Lag_Records_Newest_Head_Offset) is the head box's center raised to Aim_Height of the
+	// box's world height. On a tilted box (his head pitched down) the point straight above the center at that height
+	// can be outside the box, and unlike record shots (Lag_Records_First_Group) led shots don't trace it. The height is
+	// kept within the box along the vertical line through the center, Margin units inside its surface.
+	// Matrix: the hitbox bone's 3x4 bone-to-world transform (orthonormal rotation). Returns the world Z to aim at.
+	inline float Head_Point_Height_Inside(const float (*Matrix)[4], const float* Minimum, const float* Maximum, float Target_Z, float Margin = .5f)
+	{
+		float Center[3];
+
+		for (int Axis = 0; Axis != 3; Axis += 1)
+		{
+			Center[Axis] = (Minimum[Axis] + Maximum[Axis]) * .5f;
+		}
+
+		const float Center_Z = Matrix[2][0] * Center[0] + Matrix[2][1] * Center[1] + Matrix[2][2] * Center[2] + Matrix[2][3];
+
+		// World +Z in the box's frame is the third row of the rotation; from the center the line leaves the box at the
+		// first face it reaches
+
+		float Reach = 1e30f;
+
+		for (int Axis = 0; Axis != 3; Axis += 1)
+		{
+			const float Along = std::fabs(Matrix[2][Axis]);
+
+			if (Along > 1e-6f)
+			{
+				Reach = (std::min)(Reach, (Maximum[Axis] - Minimum[Axis]) * .5f / Along);
+			}
+		}
+
+		if (!(Reach < 1e29f) || !std::isfinite(Target_Z))
+		{
+			return Center_Z;
+		}
+
+		const float Limit = (std::max)(Reach - Margin, 0.f);
+
+		return std::clamp(Target_Z, Center_Z - Limit, Center_Z + Limit);
+	}
 }
