@@ -1,5 +1,216 @@
 # Changes compared to the original code
 
+## V7.6.23 - pitch-conditioned resolver and staged command windows (26 November 2026)
+
+- Reviewed the v7.6.22 session from 22:55:46 through 23:07:36. Its 56 completed
+  outcomes contain 6 head contacts, 20 body contacts, 23 misses and 7 unconfirmed
+  outcomes. Thirteen deaths include eight body deaths. The 27 sampled fire waits
+  were native weapon cooldown plus margin. Common local shot intervals were
+  230 ms and 150-160 ms, and submitted-shot command delay was zero in the sample.
+  Snapshot and audit are `logs/runtime/V7_6_22_REVIEW_2026_11_26.txt` and
+  `logs/build/V7_6_23_LATEST_SESSION.json`. Logged miss reasons are estimates.
+- The resolver default expands from five to eight yaw hypotheses, appending
+  -45, -135 and 180 degrees. Existing file layout reserves 32 columns, so a
+  compatible prefix retains the old five indices and saved history. A backup
+  is in `logs/runtime/RESOLVER_BEFORE_V7_6_23.bin`.
+- Recent yaw results now have separate rows for applied up, neutral and down
+  pitch, alongside the existing broader priors. The reviewed opponent's failed
+  six-shot up-pitch trial motivated this separation. Pending penalties, delayed
+  live-angle promotion and result-driven rotation require a matching pitch band.
+  Historical records use their own applied pitch when weighting yaw hypotheses.
+  `RESOLVER POSE` records which row receives each relevant registered outcome.
+- Adaptive defense's default minimum magnitude changes from 65 to 45 degrees.
+  Three profiles explore continuous interior ranges, with a tick-dependent
+  ceiling, while another retains the maximum endpoint. This addresses the
+  model's high-magnitude bands converging to the same 90-degree endpoint.
+  Profiles still use submitted feedback and bounded yaw patterns. These are
+  model-driven choices, with no measured live survival improvement yet.
+- `V7_Shift_Mode` now defaults to 3 Auto / trial and the maximum to 21 extras.
+  Idle trials progress through 2, 4, 8, 14 and 21 extras with three clean
+  authoritative tickbase observations per stage. Combat requests account for
+  existing choke and the serializer's 22-command capacity. A second attack is
+  attempted only when the observed native weapon cycle plus margin fits.
+  Longer cycles use one shot and trailing AA commands. Charging yields to
+  movement/combat, and failed serialization, timeout or prediction disagreement
+  restores ordinary commands for the connection. The controller has been
+  extracted into a directly testable header.
+- Valve's published [server command processing](https://github.com/ValveSoftware/source-sdk-2013/blob/master/src/game/server/player.cpp)
+  includes dropped-command recovery from backups and command validation.
+  This informed the trial design. The published implementation is Source 2013;
+  v34 server acceptance and weapon effects must be established by runtime logs.
+  This release does not change server health or remove native weapon cooldown.
+- `FIRE CADENCE` logs the local cycle estimate, readiness slack and shift ordinal.
+  `ENEMY FIRE CADENCE` logs weapon and event arrival spacing, marking batches.
+  Event arrival spacing is not a server fire-rate measurement. Existing top-centre
+  telemetry, head-only policy and the cooperative record budget remain active.
+- Validation passes with 68 compile-time assertions, thirteen Win32 C++
+  regression executables using /O2 and /fp:fast, five Python tests and a Release
+  Win32 build with zero warnings/errors. Checks cover pitch separation, cache
+  compatibility, stage progression through 21 extras, weapon-cycle bounds and
+  rollback. The animation suite checks 12,000 modeled packet groups. Gameplay
+  gains and accepted server burst processing remain unmeasured for this binary.
+
+## V7.6.22 - top telemetry and submitted animation diagnostics (26 November 2026)
+
+- Telemetry is centred at the top with a 480-pixel minimum panel width, bounded
+  by the screen. Long rows wrap at words, with splitting for long uninterrupted
+  text. Layout refreshes on resolution changes. The watermark moves below the
+  panel when the two would overlap. A new row shows the latest submitted AA
+  profile and desired/modeled desync. Existing telemetry fields are retained.
+- Reviewed the played v7.6.21 session beginning 22:41:53 through 22:47:59. It
+  contains 40 completed outcomes, with 7 head contacts, 17 body contacts,
+  12 misses and 4 unknowns, and 7 logged deaths. The played binary was compiled
+  at 22:40:39, preceding the final v7.6.21 warm-up patch. Snapshot and audit are
+  `logs/runtime/V7_6_21_REVIEW_2026_11_26.txt` and
+  `logs/build/V7_6_22_LATEST_SESSION.json`.
+- AA ANIMATION previously compared a choked command's private eye yaw with a
+  desired offset relative to the sent eye yaw. This yielded apparent errors
+  near 180 degrees during normal guide commands. The line now reads the last
+  serialized/submitted packet context, with explicit known/unknown state and
+  the matching family, arm, desired/modelled yaw, choke and guided state.
+- Tickbase-only prediction differences no longer discard the command-angle
+  tracker. Its convergence uses one interval per command, while movement
+  corrections and delivery discontinuities still invalidate its estimate.
+  The final v7.6.21 three-command warm-up is included.
+- The reviewed slow Move rows were dominated by native packet processing
+  in 49 of 72 samples, prediction in 13, and animation in 10. Record bone
+  failures were zero, and record-maintenance averages peaked at 0.44 ms.
+  Remaining native processing hitches require further runtime diagnosis.
+- Validation passed with 68 compile-time assertions, eleven Win32 C++ regression
+  executables using /O2 and /fp:fast, five Python tests and Release Win32
+  compilation/linking with zero warnings/errors. HUD checks cover five screen
+  widths and preserve complete content through word and long-word wrapping.
+  In-game visual placement and gameplay gains await the new binary being loaded.
+
+## V7.6.21 - adaptive defense and animation-guided yaw (26 November 2026)
+
+- `Yaw_Pattern 11` is the new default. Four profiles combine random quarters,
+  shuffled eight-way, mirrored and random yaw with distinct magnitude bands
+  inside the configured yaw/desync limits. The existing opponent/condition
+  learner grades complete submitted packet groups and retains exploration.
+  Profile outcomes have their own learner, separate from mode 10's yaw-only
+  outcomes. The four bands are experimental policy choices for live evaluation.
+- `Animation_Desync 1` is enabled by default. A moving-player model is seeded
+  from the native local feet yaw and follows each final command, including
+  firing commands. For choked commands it evaluates the existing guide and
+  candidate angles through the remaining planned group and its send command.
+  Command gaps, map/spawn transitions, serialization failures and acknowledged
+  movement/tickbase corrections invalidate or reseed the model. Standing and
+  non-walking movement use the existing guide. A reseeded model tracks three
+  commands with the existing guides before it can control yaw. The model assumes the existing
+  v34 policy's 720 degrees/s feet rate and 90-degree maximum gap.
+- The convergence and model-work changes follow Valve's published
+  [feet-yaw implementation](https://github.com/ValveSoftware/source-sdk-2013/blob/master/src/game/shared/base_playeranimstate.cpp)
+  and [bone-mask definitions](https://github.com/ValveSoftware/source-sdk-2013/blob/master/src/public/studio.h).
+  CS:GO's 2015 animation update changed skeletons, animation networking and
+  capsule hitboxes, documented in [Valve's release notes](https://blog.counter-strike.net/2015/09/12496/).
+  Implementation here uses the project's build-gated v34 animation entry points.
+- Combat bone requests now use `BONE_USED_BY_HITBOX` (0x100). Record maintenance
+  has a separate cooperative budget, `Record_Budget_Ms 1.5` by default, and
+  rotates the first target with a priority-first pass every fourth command.
+  Each record completes atomically. One native record build can exceed the
+  budget. Deferred updates reduce record-history density under load. The
+  existing live-model fallback and record validity checks handle availability.
+- `AA ANIMATION`, `AA GUIDE COST`, `DEFENSE PROFILE` and `ANIMATION WORK` log
+  selected profiles, estimated feet yaw, planned/actual choke context, incoming
+  head/fatal outcomes, guidance cost, bone failures and deferred record work.
+  Packet timestamps and animation values remain client estimates.
+- Validation passed with 68 compile-time assertions, ten Win32 C++ regression
+  executables using /O2 and /fp:fast, five Python tests and a Release Win32 build
+  with zero warnings/errors. The new test covers 12,000 modeled packet groups,
+  convergence parity, lifecycle resets, profile bounds and feedback isolation.
+  These are model checks. Live survivability and movement smoothness await
+  gameplay logs. Build/check records are in `logs/build/V7_6_21_BUILD.log` and
+  `logs/build/V7_6_21_CHECKS.log`.
+
+## V7.6.20 - pitch trial recovery and prediction diagnostics (26 November 2026)
+
+- Reviewed the live v7.6.19 log, including the session beginning 22:07:09.
+  Its 43 completed outcomes contained 3 head contacts, 12 body contacts, 24
+  misses and 4 unknown outcomes. Snapshot and per-session reports are in
+  `logs/runtime/V7_6_19_REVIEW_2026_11_26.txt` and
+  `logs/build/V7_6_20_LATEST_SESSION.json`. Logged miss reasons are client estimates.
+- At 22:09:41 the pitch selector moved from -90 to +90 for network pitch 88.99.
+  Alternatives within the existing 20-degree separation threshold of the
+  baseline now map back to that baseline. A return after failed contacts starts
+  the existing 20/40/80-shot lock and resumes baseline contact accounting.
+- Alternative pitch trials now keep their latest 24 registered shots. An old
+  head contact ages out after 24 newer attempts, allowing a failing trial to
+  recover. The six-shot minimum and existing contact-rate threshold still apply.
+  This window is an implementation choice awaiting gameplay measurement.
+- Prediction-frame comparisons accept acknowledgements 1 through 90. Larger
+  counts previously wrapped into another command's stored prediction. Prediction
+  lines now include local life state and movement type, and each summary counts
+  dead/observer comparisons. Repeated spectator and lifecycle mismatches in the
+  reviewed session require this context to assess movement corrections.
+- The command hook checks that the local-player pointer exists before reading
+  its life state. The log audit recognizes current UNKNOWN outcomes, which
+  previously appeared as unclassified.
+- Win32 fast-math checks reproduced a quarter-pattern yaw of -25.0000019 at a
+  configured limit of 25. Final yaw and desync magnitudes now enforce their
+  bounds after arithmetic. Pattern checks cover all 60 mode combinations.
+- Validation passed with 68 compile-time assertions, eight C++ regression
+  executables built for Win32 with /O2 and /fp:fast, five Python tests, and a
+  Release Win32 build with zero warnings and errors. Logs are
+  `logs/build/V7_6_20_CHECKS.log` and `logs/build/V7_6_20_BUILD.log`.
+  Gameplay accuracy and live prediction corrections remain unverified.
+
+## V7.6.19 - pitch arm trials and the packet after a shot (26 November 2026)
+
+- Reviewed v7.6.18 session 18:52:39-19:18:58 (snapshot:
+  `logs/runtime/V7_6_18_INSOMNIA_REVIEW_2026_11_26.txt`; 845 shots, mostly against
+  "BY Insomnia 3.0"): 39 head contacts (38 kills), 172 body, 570 misses, 64
+  unknown; 29 deaths, all headshots. His hit rate on me was 16.5% (v7.6.1 17.9%,
+  v7.6.9 18.7% against him). Defensive history matched a submitted packet for all
+  700 enemy shots. Client estimates, not server truth.
+- Pitch arm: chest contacts switched his 81.6/86.5/89 pitch to -90, which then
+  mostly missed. Misses were not pitch evidence, so -90 stayed for runs of 58, 150
+  and 28 shots. Against him, contacts per registered shot fell from 32% to 9%
+  (predicted shots) and from 70% to 16% (record shots). Now every registered
+  head-aimed shot, misses included, grades the arm being tried against the
+  received pitch in that slot (`Combat_Pitch_Trial`). A head contact keeps it;
+  otherwise after 6 shots a smoothed contact rate under 60% of the received
+  pitch's returns to it (`PITCH ARM REVERT`), and the next arm waits 20, then 40,
+  then 80 registered shots. Height evidence still comes only from relevant
+  contacts, as before.
+- Pitch slots per player: 8 (was 4). Each shot of his sends a new real pitch,
+  which evicted his fake values, so a slot and its arm restarted every few
+  seconds (switches to -90 at 19:03:48, 19:05:24 and 19:07:59 for the same 81.6).
+- `Send_After_Shot` (Network page, default 0). Every earlier build sent the
+  command after a shot on its own: the aimbot leaves the static `Send_Packet` at 2
+  and `Fakelag_Decide` sent again at 0 choked commands. 213 of the 220
+  zero-choke packets enemies shot at were these, they were 64% of my
+  lag-compensation-intact packets at 500-1250 u/s, and intact packets took 8% head
+  hits against 1.3% broken. They follow my own shots mid-duel, so part of that is
+  timing, and the old send put anti-aim angles on the server sooner. 0 starts a
+  normal packet group after the shot; 1 restores the old behaviour. The setting is
+  logged (`SEND AFTER SHOT`) and in the version line, for comparison.
+- The anti-aim yaw shift is now applied on the packet base's own group boundary
+  rather than the pattern state's, so a recomputed base always carries it.
+- PERF reports packets submitted without a staged command while playing (they
+  would leave `Statistics_Last_Send_Choked` stale). Network page shows "unknown"
+  instead of "-1/s" when the command rate can't be read.
+- Not changed, with the reason:
+  - Record-path resolver: the angle-0 concentration was frozen (AirStuck/long
+    choke) shots, 57 of 80. Ordinary record shots spread over all five angles at
+    16.7% head. Frozen misses stay out of yaw evidence (v7.6.10): he mostly
+    teleports before they land. 2 heads in 57 at angle 0 against 2 in 21 at -90
+    is too thin to act on.
+  - Predicted shots: about 3% head against him in every build (1.4-3.8%), yet
+    16 of 38 kills. When the packet count is wrong (44% of checks) it is
+    under-counted 128 of 141 times. `tests/path_replay.py` on this session: a
+    constant lead shift does not help (8.7% within 12 units, 9.4% at best, halves
+    disagree), so lead calibration (reset at every spawn, never applied) was left
+    alone. A new arrival model needs its own offline round.
+  - Pattern and exposure learners got almost no data (yaw pattern 6 is not
+    adaptive; exposure needs under 300 u/s, 16 of 700 shots). Not bugs.
+- Validation: 60 compile-time assertions in `tests/combat_hardening_compile.cpp`
+  (7 new), eight compile-only translation units, and Release Win32
+  compilation/linking with zero errors and zero warnings
+  (`logs/build/V7_6_19_BUILD.log`, `V7_6_19_COMPILE_CHECKS.log`). No gameplay,
+  injection or replay of the new behaviour. Gains unmeasured; v7.6.1 BEST
+  unchanged.
+
 ## V7.6.18 - 1312 feedback audit and submitted defensive state (26 November 2026)
 
 - The new played session is v7.6.16, beginning 18:28:15. Against 1312 it recorded

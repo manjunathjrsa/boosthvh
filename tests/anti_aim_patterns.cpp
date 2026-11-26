@@ -29,8 +29,8 @@ int main()
     Check(Anti_Aim_Condition(true, true, 100.f) == 2, "duck overrides moving");
     Check(Anti_Aim_Condition(true, false, 100.f) == 1, "moving");
     Check(Anti_Aim_Condition(true, false, 0.f) == 0, "standing");
-    for (int mode = 0; mode <= 6; ++mode)
-    for (int desync = 0; desync <= 3; ++desync)
+    for (int mode = 0; mode <= 9; ++mode)
+    for (int desync = 0; desync <= 5; ++desync)
     {
         Anti_Aim_Patterns state;
         Anti_Aim_Pattern_Config config;
@@ -67,5 +67,5 @@ int main()
     Check(state.Desync(90.f) >= 0.f && state.Desync(90.f) <= 90.f, "invalid bounds corrected");
     state.Update(8, 5, true, 0, Anti_Aim_Pattern_Config{}, 0u, 0u);
     Check(state.Yaw_Shift == 0.f && state.Desync(-70.f) == -70.f, "interrupted sequence returns to inherited behavior");
-    std::puts("PASS: 2800 packet groups, 28 pattern combinations, wrap, bounds, resets and fast-math invalid inputs");
+    std::puts("PASS: 6000 packet groups, 60 pattern combinations, wrap, bounds, resets and fast-math invalid inputs");
 }

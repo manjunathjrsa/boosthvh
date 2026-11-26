@@ -1,3 +1,5 @@
+#include "Prediction_Timing.hpp"
+
 struct Prediction_Field_Structure
 {
 	__int32 Type;
@@ -102,7 +104,8 @@ __int32 Compute_Flat_Offset(__int32* Offset, Prediction_Descriptor_Structure* De
 // Prediction errors (forty-fifth round, rubber-banding). Every snapshot the copy below compares the server's values
 // for my player with what the client predicted for the same acknowledged command (FN_FIELD_COMPARE: class, field,
 // type, networked, no error check, differs, within tolerance, value). A field that differs by more than its tolerance
-// is a prediction error: the client snaps to the server's value, which is what rubber-banding is. Up to now they were
+// is a prediction error. Movement-field differences may indicate corrections, while spectator movement, tickbase,
+// weapon and lifecycle differences need their own context. Up to now they were
 // not counted anywhere. Now each one is: a PREDICTION ERROR line (at most one a second) with the fields and my
 // state, and a PREDICTION line every 10 s with the totals per field. Logging only, no behaviour change.
 // ---------------------------------------------------------------------------------------------------------------
@@ -123,6 +126,8 @@ __int32 Prediction_Error_Field_Count;
 __int32 Prediction_Error_Checked;
 
 __int32 Prediction_Error_Snapshots;
+int Prediction_Error_Inactive_Checked;
+int Prediction_Error_Inactive_Snapshots;
 int Prediction_Error_Movement_Snapshots;
 int Prediction_Error_Tickbase_Without_Movement;
 bool Prediction_Error_Current_Movement;
@@ -148,6 +153,7 @@ void Prediction_Error_Begin()
 		|| Now < Prediction_Error_Window_Real_Time)
 	{
 		Prediction_Error_Checked = Prediction_Error_Snapshots = Prediction_Error_Field_Count = 0;
+		Prediction_Error_Inactive_Checked = Prediction_Error_Inactive_Snapshots = 0;
 		Prediction_Error_Movement_Snapshots = Prediction_Error_Tickbase_Without_Movement = 0;
 		Prediction_Error_Window_Real_Time = Now;
 		Prediction_Error_Last_Line_Real_Time = 0.f;
@@ -199,12 +205,18 @@ void Prediction_Error_Snapshot_Done(__int32 Commands_Acknowledged)
 	Global_Variables_Structure* Global_Variables = *(Global_Variables_Structure**)607726732;
 
 	float Real_Time = Global_Variables->Real_Time;
+	const auto Local_Player = (unsigned __int32)*(void**)607867332;
+	const int Life_State = Local_Player ? *(unsigned char*)(Local_Player + 135) : -1;
+	const int Move_Type = Local_Player ? *(unsigned char*)(Local_Player + 308) : -1;
+	const bool Inactive = Life_State != 0 || Move_Type == 10;
 
 	Prediction_Error_Checked += 1;
+	Prediction_Error_Inactive_Checked += Inactive;
 
 	if (Prediction_Error_Names_Size != 0)
 	{
 		Prediction_Error_Snapshots += 1;
+		Prediction_Error_Inactive_Snapshots += Inactive;
 		Prediction_Error_Movement_Snapshots += Prediction_Error_Current_Movement;
 		Prediction_Error_Tickbase_Without_Movement += Prediction_Error_Current_Tickbase && !Prediction_Error_Current_Movement;
 
@@ -216,7 +228,7 @@ void Prediction_Error_Snapshot_Done(__int32 Commands_Acknowledged)
 
 			Statistics_Format_My_State(My_State, sizeof(My_State));
 
-			Statistics_Log("PREDICTION ERROR -> %s | command %d | %s", Prediction_Error_Names, Commands_Acknowledged, My_State);
+			Statistics_Log("PREDICTION ERROR -> %s | command %d | %s | local life state %d (0 alive), move type %d", Prediction_Error_Names, Commands_Acknowledged, My_State, Life_State, Move_Type);
 		}
 
 		Prediction_Error_Names_Size = 0;
@@ -242,13 +254,14 @@ void Prediction_Error_Snapshot_Done(__int32 Commands_Acknowledged)
 
 		// Tickbase, ammo and spawn-field differences do not by themselves
 		// establish a positional correction. Report trajectory fields separately.
-		Statistics_Log("PREDICTION -> %d of %d acknowledged snapshots in 10 s differed beyond tolerance | position/velocity mismatch snapshots %d | tickbase mismatch without position/velocity %d | fields: %s",
+		Statistics_Log("PREDICTION -> %d of %d acknowledged snapshots in 10 s differed beyond tolerance | position/velocity mismatch snapshots %d | tickbase mismatch without position/velocity %d | dead/observer snapshots %d compared, %d differed | fields: %s",
 			Prediction_Error_Snapshots, Prediction_Error_Checked, Prediction_Error_Movement_Snapshots,
-			Prediction_Error_Tickbase_Without_Movement, Fields);
+			Prediction_Error_Tickbase_Without_Movement, Prediction_Error_Inactive_Checked, Prediction_Error_Inactive_Snapshots, Fields);
 
 		Prediction_Error_Checked = 0;
 
 		Prediction_Error_Snapshots = 0;
+		Prediction_Error_Inactive_Checked = Prediction_Error_Inactive_Snapshots = 0;
 
 		Prediction_Error_Field_Count = 0;
 		Prediction_Error_Movement_Snapshots = Prediction_Error_Tickbase_Without_Movement = 0;
@@ -261,6 +274,9 @@ void Predicton_Copy_Compare(const char* Class_Name, const char* Field_Name, cons
 {
 	if (Differs == 1 && Within_Tolerance == 0 && No_Error_Check == 0)
 	{
+        if (Field_Name && (strstr(Field_Name, "m_vecOrigin") || strstr(Field_Name, "m_vecNetworkOrigin")
+            || strstr(Field_Name, "m_vecVelocity")))
+            Anti_Aim_Animation.Reset();
 		if (Interface_Statistics_Log.Integer == 1) Prediction_Error_Note(Field_Name);
         if (V7_Shift.Checking_Prediction && Field_Name
             && (strstr(Field_Name, "m_vecOrigin") || strstr(Field_Name, "m_vecVelocity")))
@@ -301,7 +317,8 @@ void __thiscall Redirected_Post_Network_Data_Received(void* Unknown_Parameter, _
 	// previous network data. That compared two server snapshots (1,417 logged "prediction errors", 10%: weapon switches,
 	// spawns, deaths) and copied the older snapshot's value back over small changes.
 
-	void* Prediction_Frame = Commands_Acknowledged > 0 ? *(void**)((unsigned __int32)Local_Player + 700 + ((Commands_Acknowledged - 1) % 90) * 4) : nullptr;
+	const int Frame_Index = Prediction_Frame_Index(Commands_Acknowledged);
+	void* Prediction_Frame = Frame_Index >= 0 ? *(void**)((unsigned __int32)Local_Player + 700 + Frame_Index * 4) : nullptr;
 
 	if (Prediction_Frame != nullptr)
 	{

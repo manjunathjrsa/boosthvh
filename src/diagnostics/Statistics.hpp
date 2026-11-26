@@ -2,12 +2,16 @@
 #include "../aim/Weapon_Aim_Policy.hpp"
 #include "../anti_aim/Anti_Aim_Adaptive.hpp"
 #include "../anti_aim/Defense_Side.hpp"
+#include "../prediction/Source_Animation_Model.hpp"
 
+Source_Animation_Model Anti_Aim_Animation;
 Anti_Aim_Adaptive Adaptive_Pattern_Learner;
+Anti_Aim_Adaptive Adaptive_Defense_Learner;
 Anti_Aim_Adaptive Adaptive_Exposure_Learner;
 Combat_Threat_State Combat_Threat;
 Defense_History Defense_Packet_History;
 Defense_Submission_History Defense_Submissions;
+Defense_Context Statistics_Last_Defense_Context;
 Defense_Side_Learner Defense_Side_Results;
 
 Weapon_Aim_Cache Weapon_Aim_Results;
@@ -894,6 +898,10 @@ __int32 Statistics_Sends;
 
 __int32 Statistics_Sends_Broken;
 
+// v7.6.19: packets submitted whose last command was never staged by Copy_Command. They skip Statistics_On_Send and
+// defensive history, which would leave Statistics_Last_Send_Choked stale. On 26 Nov all 700 enemy shots matched.
+__int32 Statistics_Sends_Unmatched;
+
 float Statistics_Submitted_Origin[3]{};
 bool Statistics_Have_Submitted_Origin = false;
 
@@ -967,7 +975,7 @@ const char* Statistics_Move_State_Name(__int8 State)
 	}
 }
 
-void Pitch_Arm_Learn(__int32 Target, float Network_Pitch, float Used_Pitch, __int32 Hitgroup);
+void Pitch_Arm_Outcome(__int32 Target, float Network_Pitch, float Used_Pitch, __int32 Hitgroup, bool Contact, bool Contact_Relevant);
 
 __int32 Pitch_Arm_Current(Player_Data_Structure* Player_Data);
 
@@ -1347,13 +1355,18 @@ void Statistics_Finalize_Shot()
                     Statistics_Log("RESOLVER CONTACT -> #%d | angle %.1f | confirmed body group %d wall %d | negative head outcome, not an unconfirmed timing/penetration miss",
                         Statistics_Shot.Target, Statistics_Shot.Angle, Statistics_Shot.Hitgroup, Statistics_Shot.Wall);
 				Bruteforce_Learn(Statistics_Shot.Target, Statistics_Shot.Angle, Head_Hit, Statistics_Shot.Target_Choked_Ticks,
-					Statistics_Shot.Target_Pitch, Statistics_Shot.Target_Movement_Context, Statistics_Shot.Target_Yaw_State);
+					Statistics_Shot.Target_Pitch, Statistics_Shot.Target_Movement_Context, Statistics_Shot.Target_Yaw_State, Statistics_Shot.Target_Pitch_Used);
+                Statistics_Log("RESOLVER POSE -> #%d | angle %.1f | applied pitch %.1f band %d | relevant head outcome %d",
+                    Statistics_Shot.Target, Statistics_Shot.Angle, Statistics_Shot.Target_Pitch_Used,
+                    Resolver_Pose_Evidence::Pitch_Band(Statistics_Shot.Target_Pitch_Used), Head_Hit);
 
-				const auto& Current = Players_Data[Statistics_Shot.Target];
+				auto& Current = Players_Data[Statistics_Shot.Target];
+                const float Current_Pitch = Pitch_Arm_Candidate(Current.Network_Pitch, Pitch_Arm_Current(&Current));
 				if (Combat_Resolver_Context_Matches(Boost_Combat_Policy::Resolver_Context(
 					Statistics_Shot.Target_Choked_Ticks, Statistics_Shot.Target_Pitch, Statistics_Shot.Target_Movement_Context),
 					Boost_Combat_Policy::Resolver_Context(Current.Choked_Ticks, Current.Network_Pitch, Current.Movement_Context),
-					Statistics_Shot.Target_Yaw_State, Current.Yaw_State))
+					Statistics_Shot.Target_Yaw_State, Current.Yaw_State)
+                    && Resolver_Pose_Evidence::Same_Pose(Statistics_Shot.Target_Pitch_Used, Current_Pitch))
 					Bruteforce_On_Result(Statistics_Shot.Target, Head_Hit);
 			}
 		}
@@ -1477,13 +1490,16 @@ void Statistics_Finalize_Shot()
 				}
 			}
 
-			// Pitch arms (Update_Animation.hpp): where a head-aimed hit landed tells whether his head is at the pitch I used
+			// Pitch arms (Update_Animation.hpp): where a head-aimed hit landed tells whether his head is at the pitch I used.
+			// Every registered head-aimed shot (misses too) grades an alternative arm against the received pitch.
 
-			if (Statistics_Shot.Body == 0 && Statistics_Shot.Damage != 0
-				&& Boost_Combat_Policy::Pitch_Feedback_Relevant(Statistics_Shot.Extrapolated != 0,
-					Statistics_Shot.Wall != 0, Statistics_Shot.Hitgroup, Confirmed_Record_Contact))
+			if (Statistics_Shot.Body == 0 && (Statistics_Shot.Impact == 1 || Statistics_Shot.Damage != 0))
 			{
-				Pitch_Arm_Learn(Statistics_Shot.Target, Statistics_Shot.Target_Pitch, Statistics_Shot.Target_Pitch_Used, Statistics_Shot.Hitgroup);
+				const bool Contact = Statistics_Shot.Damage != 0;
+				Pitch_Arm_Outcome(Statistics_Shot.Target, Statistics_Shot.Target_Pitch, Statistics_Shot.Target_Pitch_Used,
+					Contact ? Statistics_Shot.Hitgroup : 0, Contact,
+					Contact && Boost_Combat_Policy::Pitch_Feedback_Relevant(Statistics_Shot.Extrapolated != 0,
+						Statistics_Shot.Wall != 0, Statistics_Shot.Hitgroup, Confirmed_Record_Contact));
 			}
 
 			// Any hit (head or body) gives the head another try: body shots only did ~20 damage and never killed
@@ -1874,6 +1890,9 @@ void Bruteforce_Pending_Counts(__int32 Player_Number, __int32 Context, float* Pe
 		{
 			continue;
 		}
+        const float Current_Pitch = Pitch_Arm_Candidate(Players_Data[Player_Number].Network_Pitch,
+            Pitch_Arm_Current(&Players_Data[Player_Number]));
+        if (!Resolver_Pose_Evidence::Same_Pose(Shot->Target_Pitch_Used, Current_Pitch)) continue;
 
 		auto Reason = Boost_Combat_Policy::Classify_Miss(Shot->Extrapolated, Shot->Stale,
 			Shot->Record_Age, Shot->Wall, Shot->Record_Path, Shot->Safe_Covered, Shot->Safe_Total,
@@ -2593,7 +2612,7 @@ void Statistics_Perf_Tick(__int8 In_Front)
 			return Statistics_Perf_Calls[Section] == 0 ? 0.0 : Statistics_Perf_Total[Section] / Statistics_Perf_Calls[Section];
 		};
 
-		Statistics_Log("PERF       -> avg fps %.0f | worst frame %.0f ms (in front %.0f ms; frames over 50 ms: %d in front, %d in the background) | cheat avg/max: Copy_Command %.2f/%.2f ms (%d calls), of which aim scan %.2f/%.2f ms (%d calls), Move %.2f/%.2f ms (%d calls), ESP %.2f/%.2f ms (%d calls) | tickrate %.0f | lagcomp broken on %d of %d packets | move: avg speed %.0f, in air %.0f%%, circle strafe %.0f%%",(Global_Variables->Frame_Count - Statistics_Perf_Window_Frame_Count) / Elapsed, Statistics_Perf_Worst_Frame * 1000.f, Statistics_Perf_Worst_Frame_In_Front * 1000.f, Statistics_Perf_Spikes[1], Statistics_Perf_Spikes[0], Average(Statistics_Perf_Copy_Command), Statistics_Perf_Maximum[Statistics_Perf_Copy_Command], Statistics_Perf_Calls[Statistics_Perf_Copy_Command], Average(Statistics_Perf_Scan), Statistics_Perf_Maximum[Statistics_Perf_Scan], Statistics_Perf_Calls[Statistics_Perf_Scan], Average(Statistics_Perf_Move), Statistics_Perf_Maximum[Statistics_Perf_Move], Statistics_Perf_Calls[Statistics_Perf_Move], Average(Statistics_Perf_Visuals), Statistics_Perf_Maximum[Statistics_Perf_Visuals], Statistics_Perf_Calls[Statistics_Perf_Visuals],1.f / Global_Variables->Interval_Per_Tick, Statistics_Sends_Broken, Statistics_Sends, Statistics_Move_Ticks == 0 ? 0.0 : Statistics_Move_Speed_Sum / Statistics_Move_Ticks, Statistics_Move_Ticks == 0 ? 0.f : Statistics_Move_Air_Ticks * 100.f / Statistics_Move_Ticks, Statistics_Move_Ticks == 0 ? 0.f : Statistics_Move_Circle_Ticks * 100.f / Statistics_Move_Ticks);
+		Statistics_Log("PERF       -> avg fps %.0f | worst frame %.0f ms (in front %.0f ms; frames over 50 ms: %d in front, %d in the background) | cheat avg/max: Copy_Command %.2f/%.2f ms (%d calls), of which aim scan %.2f/%.2f ms (%d calls), Move %.2f/%.2f ms (%d calls), ESP %.2f/%.2f ms (%d calls) | tickrate %.0f | lagcomp broken on %d of %d packets (%d sent without a staged command) | move: avg speed %.0f, in air %.0f%%, circle strafe %.0f%%",(Global_Variables->Frame_Count - Statistics_Perf_Window_Frame_Count) / Elapsed, Statistics_Perf_Worst_Frame * 1000.f, Statistics_Perf_Worst_Frame_In_Front * 1000.f, Statistics_Perf_Spikes[1], Statistics_Perf_Spikes[0], Average(Statistics_Perf_Copy_Command), Statistics_Perf_Maximum[Statistics_Perf_Copy_Command], Statistics_Perf_Calls[Statistics_Perf_Copy_Command], Average(Statistics_Perf_Scan), Statistics_Perf_Maximum[Statistics_Perf_Scan], Statistics_Perf_Calls[Statistics_Perf_Scan], Average(Statistics_Perf_Move), Statistics_Perf_Maximum[Statistics_Perf_Move], Statistics_Perf_Calls[Statistics_Perf_Move], Average(Statistics_Perf_Visuals), Statistics_Perf_Maximum[Statistics_Perf_Visuals], Statistics_Perf_Calls[Statistics_Perf_Visuals],1.f / Global_Variables->Interval_Per_Tick, Statistics_Sends_Broken, Statistics_Sends, Statistics_Sends_Unmatched, Statistics_Move_Ticks == 0 ? 0.0 : Statistics_Move_Speed_Sum / Statistics_Move_Ticks, Statistics_Move_Ticks == 0 ? 0.f : Statistics_Move_Air_Ticks * 100.f / Statistics_Move_Ticks, Statistics_Move_Ticks == 0 ? 0.f : Statistics_Move_Circle_Ticks * 100.f / Statistics_Move_Ticks);
 
 		Statistics_Move_Speed_Sum = 0.0;
 
@@ -2606,6 +2625,8 @@ void Statistics_Perf_Tick(__int8 In_Front)
 		Statistics_Sends = 0;
 
 		Statistics_Sends_Broken = 0;
+
+		Statistics_Sends_Unmatched = 0;
 
 		__builtin_memset(Statistics_Perf_Total, 0, sizeof(Statistics_Perf_Total));
 

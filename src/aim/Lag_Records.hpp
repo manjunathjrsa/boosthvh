@@ -27,6 +27,8 @@ constexpr __int32 Lag_Records_Maximum_Candidates = 8;
 
 constexpr __int32 Lag_Records_Maximum_Hitboxes = 24;
 
+unsigned int Lag_Records_Builds, Lag_Records_Bone_Calls, Lag_Records_Bone_Failures;
+
 struct Lag_Record_Structure
 {
 	unsigned int Angles_Revision;
@@ -123,6 +125,7 @@ void Lag_Records_On_Check(__int8 Agree)
 
 void Lag_Records_Clear()
 {
+    Lag_Records_Builds = Lag_Records_Bone_Calls = Lag_Records_Bone_Failures = 0;
 	// A new map/server starts a fresh validation sample.
 	Lag_Records_Check_Total = 0;
 	Lag_Records_Check_Agree = 0;
@@ -184,7 +187,10 @@ __int8 Lag_Records_Setup_Bones(void* Entity, float (*Bones)[3][4])
 
 	using Setup_Bones_Type = __int8(__thiscall*)(void* Entity, void* Bones, __int32 Maximum_Bones, __int32 Mask, float Time);
 
-	return Setup_Bones_Type(604209888)((void*)((unsigned __int32)Entity + 4), Bones, 128, 524032, (*(Global_Variables_Structure**)607726732)->Time);
+    ++Lag_Records_Bone_Calls;
+    const auto Ready = Setup_Bones_Type(604209888)((void*)((unsigned __int32)Entity + 4), Bones, 128, Studio_Bones_Hitbox, (*(Global_Variables_Structure**)607726732)->Time);
+    if (!Ready) ++Lag_Records_Bone_Failures;
+    return Ready;
 }
 
 // The resolver handles him: the same test as Redirected_Compute_Torso_Rotation
@@ -390,6 +396,7 @@ void Lag_Records_Store(void* Entity, __int32 Number)
 	Lag_Records_Last_Simulation_Time[Number] = Record->Simulation_Time;
 
 	if (!Refresh) Lag_Records_Last_Real_Time[Number] = Real_Time;
+    ++Lag_Records_Builds;
 }
 
 // World center of his head hitbox (group 1) from a bone array; 0 if the model has none
@@ -866,7 +873,7 @@ template <typename Valid_Type, typename Budget_Type> __int8 Lag_Records_Scan_Hea
 
 					if (Candidate < Bruteforce_Angles_Count && Candidate < Bruteforce_Maximum_Angles)
 					{
-						Weights[Candidate] = Bruteforce_Resolver_Mean(Number, Context, Record->Yaw_State, Candidate);
+						Weights[Candidate] = Bruteforce_Resolver_Mean(Number, Context, Record->Yaw_State, Candidate, Record->Aim_Pitch);
 					}
 				}
 			}

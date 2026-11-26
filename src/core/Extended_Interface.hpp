@@ -210,6 +210,8 @@ Interface_Structure Interface_Extrapolate_Maximum_Distance;
 
 Interface_Structure Interface_Cover_Lag;
 
+Interface_Structure Interface_Send_After_Shot;
+
 Interface_Structure Interface_Aim_Intersection;
 
 Interface_Structure Interface_Aim_Height;
@@ -217,6 +219,8 @@ Interface_Structure Interface_Aim_Height;
 Interface_Structure Interface_Angle_X;
 
 Interface_Structure Interface_Anti_Aim_Roll;
+Interface_Structure Interface_Animation_Desync;
+Interface_Structure Interface_Record_Budget_Ms;
 Interface_Structure Interface_Yaw_Pattern;
 Interface_Structure Interface_Yaw_Standing;
 Interface_Structure Interface_Yaw_Moving;
@@ -305,8 +309,8 @@ void Implement_Extended_Interface()
     Create_Interface(Pointer_Name(Interface_V7_Bind_Toggle), (char*)"0", nullptr);
     Create_Interface(Pointer_Name(Interface_V7_Weapon_Edit), (char*)"0", nullptr);
     Create_Interface(Pointer_Name(Interface_V7_Spread_Minimum), (char*)"0", nullptr);
-    Create_Interface(Pointer_Name(Interface_V7_Shift_Mode), (char*)"0", nullptr);
-    Create_Interface(Pointer_Name(Interface_V7_Shift_Maximum), (char*)"14", nullptr);
+    Create_Interface(Pointer_Name(Interface_V7_Shift_Mode), (char*)"3", nullptr);
+    Create_Interface(Pointer_Name(Interface_V7_Shift_Maximum), (char*)"21", nullptr);
     Create_Interface(Pointer_Name(Interface_V7_Network_Auto), (char*)"1", nullptr);
     Create_Interface(&Interface_Utility_Third_Person, (char*)"cw_thirdperson_toggle", nullptr, (void*)V7_Utility_Camera_Command);
     Create_Interface(&Interface_Utility_Command_Rate, (char*)"cw_cmdrate_one", nullptr, (void*)V7_Utility_Rate_Command);
@@ -344,7 +348,7 @@ void Implement_Extended_Interface()
 	// 149 (20.1%), 45 19 of 122 (15.6%), -90 17 of 120 (14.2%), 135 10 of 105 (9.5%). Bruteforce_Adaptive learns each
 	// enemy, but it starts every enemy (and every map) from nothing, where ties go in list order.
 
-	Create_Interface(Pointer_Name(Interface_Bruteforce_Angles), (char*)"0, 90, 45, -90, 135", (void*)Bruteforce_Set_Angles);
+	Create_Interface(Pointer_Name(Interface_Bruteforce_Angles), (char*)"0, 90, 45, -90, 135, -45, -135, 180", (void*)Bruteforce_Set_Angles);
 
 	Bruteforce_Set_Angles(&Interface_Bruteforce_Angles);
 
@@ -535,6 +539,12 @@ void Implement_Extended_Interface()
 
 	Create_Interface(Pointer_Name(Interface_Cover_Lag), (char*)"1", nullptr);
 
+	// v7.6.19: 1 sends the command after a shot on its own, as every build up to v7.6.18 did (the aimbot leaves
+	// Send_Packet at 2 and Fakelag_Decide sent the next command too). That puts the anti-aim angles on the server at
+	// once, but the 1-command packet leaves lag compensation intact: on 26 Nov 213 of 220 zero-choke packets enemies
+	// shot at were these, and intact packets took 8% head hits against 1.3% broken. 0 starts a normal packet group.
+	Create_Interface(Pointer_Name(Interface_Send_After_Shot), (char*)"0", nullptr);
+
 	Create_Interface(Pointer_Name(Interface_Aim_Intersection), (char*)"0", nullptr);
 
 	Create_Interface(Pointer_Name(Interface_Aim_Height), (char*)"0.9", nullptr);
@@ -542,7 +552,9 @@ void Implement_Extended_Interface()
 	Create_Interface(Pointer_Name(Interface_Angle_X), (char*)"180", nullptr);
 
 	Create_Interface(Pointer_Name(Interface_Anti_Aim_Roll), (char*)"0", nullptr);
-	Create_Interface(Pointer_Name(Interface_Yaw_Pattern), (char*)"6", nullptr);
+    Create_Interface(Pointer_Name(Interface_Animation_Desync), (char*)"1", nullptr);
+    Create_Interface(Pointer_Name(Interface_Record_Budget_Ms), (char*)"1.5", nullptr);
+	Create_Interface(Pointer_Name(Interface_Yaw_Pattern), (char*)"11", nullptr);
 	Create_Interface(Pointer_Name(Interface_Yaw_Standing), (char*)"-1", nullptr);
 	Create_Interface(Pointer_Name(Interface_Yaw_Moving), (char*)"-1", nullptr);
 	Create_Interface(Pointer_Name(Interface_Yaw_Ducking), (char*)"-1", nullptr);
@@ -550,7 +562,7 @@ void Implement_Extended_Interface()
 	Create_Interface(Pointer_Name(Interface_Yaw_Range), (char*)"25", nullptr);
 	Create_Interface(Pointer_Name(Interface_Yaw_Spin_Step), (char*)"35", nullptr);
 	Create_Interface(Pointer_Name(Interface_Desync_Pattern), (char*)"3", nullptr);
-	Create_Interface(Pointer_Name(Interface_Desync_Minimum), (char*)"65", nullptr);
+	Create_Interface(Pointer_Name(Interface_Desync_Minimum), (char*)"45", nullptr);
 	Create_Interface(Pointer_Name(Interface_Desync_Maximum), (char*)"90", nullptr);
     Create_Interface(Pointer_Name(Interface_Anti_Aim_Edit_Condition), (char*)"0", nullptr);
     const char* Conditions[] = {"Standing", "Moving", "Ducking", "Air"};
@@ -590,7 +602,7 @@ void Implement_Extended_Interface()
 
 	Create_Interface(Pointer_Name(Interface_Hit_Marker_Time), (char*)"1.5", nullptr);
 
-	Statistics_Log("COMPITATOR v7.6.18 -> confirmed record-contact feedback without wall success bias | defensive history tied to serialized command submission | Network fast command-rate action with readback | head-only targeting retained | once-per-command spread and head-first culling | current-weapon ranking and exposure learning | v6.2 Space autostrafe | Insomnia C circle steering | break-lag jitter %d | compiled %s %s", Interface_Break_Lag_Jitter.Integer, __DATE__, __TIME__);
+	Statistics_Log("COMPITATOR v7.6.23 -> eight yaw hypotheses with pitch-conditioned feedback | continuous interior defense profiles | staged command windows up to 21 extras | animation-guided choked yaw %d | record maintenance budget %.2f ms | Send again after shot %d | break-lag jitter %d | compiled %s %s", Interface_Animation_Desync.Integer, Interface_Record_Budget_Ms.Floating_Point, Interface_Send_After_Shot.Integer, Interface_Break_Lag_Jitter.Integer, __DATE__, __TIME__);
     Statistics_Log("V7 DEFAULTS -> shift mode %d maximum %d (local validation plus idle trials required; server effects unconfirmed) | spread minimum %.2f (private RNG verification required) | grounded stop %d scope %d peek key %d | jitter adaptation %d | session %u",
         Interface_V7_Shift_Mode.Integer, Interface_V7_Shift_Maximum.Integer, Interface_V7_Spread_Minimum.Floating_Point,
         Interface_V7_Auto_Stop.Integer, Interface_V7_Auto_Scope.Integer, Interface_V7_Auto_Peek_Key.Integer,
@@ -598,7 +610,7 @@ void Implement_Extended_Interface()
     Statistics_Log("AIM POLICY -> head-only %d | lethal body fallback active %d | optional wait %d ticks | hide shot %d | offline resolver %d",
         Headshot_Only_Active(), Interface_Body_Aim_Lethal.Integer && !Headshot_Only_Active(), Interface_Extrapolate_Wait_Ticks.Integer,
         Interface_Hide_Shot.Integer, Interface_Resolver_Offline_Mode.Integer);
-    Statistics_Log("ADAPTIVE POLICY -> pose prediction %d (6 timing hypotheses, 3 proposed yaw centers) | yaw pattern %d (9 shuffled, 10 adaptive) | yaw states 0 steady 1 alternating 2 sweeping 3 irregular | modeled scores require live validation",
+    Statistics_Log("ADAPTIVE POLICY -> pose prediction %d (6 timing hypotheses, 3 proposed yaw centers) | yaw pattern %d (9 shuffled, 10 yaw families, 11 joint defense) | yaw states 0 steady 1 alternating 2 sweeping 3 irregular | modeled scores require live validation",
         Interface_Prediction_Poses.Integer, Interface_Yaw_Pattern.Integer);
     Statistics_Log("SIDE POLICY -> learn %d in random pose mode | minimum 3 weighted outcomes per side | positive-side probability bounded 25-75%% | partial/firing packets excluded from side evidence | timestamps estimated",
         Interface_Anti_Aim_Side_Learn.Integer);

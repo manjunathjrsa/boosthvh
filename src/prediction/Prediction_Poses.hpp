@@ -57,7 +57,7 @@ struct Prediction_Poses
                         * (record->Minimum[Head][local] + record->Maximum[Head][local]) * .5f;
             }
             Yaw_Weight[yaw] = record->Candidate_Count == 1 ? 1.f
-                : Bruteforce_Resolver_Mean(number, context, record->Yaw_State, yaw);
+                : Bruteforce_Resolver_Mean(number, context, record->Yaw_State, yaw, record->Aim_Pitch);
             total += Yaw_Weight[yaw];
         }
         if (total <= 0.f) return false;

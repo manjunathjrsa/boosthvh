@@ -174,7 +174,7 @@ void Aimbot_Scan_And_Fire(Command_Structure* Command, void* Local_Player, void* 
 
 				Lag_Records_Force_Bones(Target->Self);
 
-				const bool Bones_Ready = Setup_Bones_Type(604209888)((void*)((unsigned __int32)Target->Self + 4), Bones, sizeof(Bones) / sizeof(Bones[0]), 524032, Global_Variables->Time) == 1;
+				const bool Bones_Ready = Setup_Bones_Type(604209888)((void*)((unsigned __int32)Target->Self + 4), Bones, sizeof(Bones) / sizeof(Bones[0]), Studio_Bones_Hitbox, Global_Variables->Time) == 1;
 				if (!Bones_Ready) Rejected |= 512;
 				if (Bones_Ready)
 				{
@@ -1276,7 +1276,7 @@ void Aimbot_Scan_And_Fire(Command_Structure* Command, void* Local_Player, void* 
 
 			Lag_Records_Force_Bones(Candidate.Self);
 
-			if (Setup_Bones_Type(604209888)((void*)((unsigned __int32)Candidate.Self + 4), Bones, sizeof(Bones) / sizeof(Bones[0]), 524032, Global_Variables->Time) == 0)
+			if (Setup_Bones_Type(604209888)((void*)((unsigned __int32)Candidate.Self + 4), Bones, sizeof(Bones) / sizeof(Bones[0]), Studio_Bones_Hitbox, Global_Variables->Time) == 0)
 			{
 				Rejected |= 512;
 				continue;
@@ -1865,5 +1865,9 @@ Statistics_Log("AIM WAIT -> weapon ready | candidates %d | valid records %d | pr
 		Statistics_Last_Shot_Weapon = Weapon;
 
 		Crosshair_Shot_Time = Global_Variables->Real_Time;
+        Statistics_Log("FIRE CADENCE -> input %d | weapon %s | observed cycle %.0f ms | native-ready slack %d ticks | model clock %s | shift %d ordinal %d",
+            V7_Command.Input, V7_Weapons[V7_Current_Weapon].Class,
+            V7_Weapons[V7_Current_Weapon].Observed_Cycle * 1000.f, Statistics_Fire_Slack_Ticks,
+            Statistics_Server_Time_Fallback ? "fallback" : "tickbase", V7_Command.Shift, V7_Command.Ordinal);
 	}
 }

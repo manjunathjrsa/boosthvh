@@ -301,3 +301,82 @@ static_assert(Combat_Fast_Command_Rate(1.f / 64.f) == 64);
 static_assert(Combat_Fast_Command_Rate(0.f) == 0);
 static_assert(Combat_Fast_Command_Rate(.2f) == 0);
 static_assert(Combat_Fast_Command_Rate(1e-30f) == 128);
+
+// v7.6.19 pitch arm trial: the logged case (received pitch ~31% contacts, -90 ~9%) must return to the received pitch.
+constexpr Combat_Pitch_Trial Pitch_Trial_Base(int shots, int contacts)
+{
+    Combat_Pitch_Trial trial;
+    for (int shot = 0; shot < shots; ++shot) trial.Observe_Base(shot < contacts);
+    trial.Begin();
+    return trial;
+}
+constexpr bool Pitch_Trial_Reverts_Misses()
+{
+    auto trial = Pitch_Trial_Base(16, 5);
+    for (int shot = 0; shot < 5; ++shot) { trial.Observe_Trial(false, false); if (trial.Revert()) return false; }
+    trial.Observe_Trial(false, false);
+    return trial.Revert(); // Six registered misses: well under 60% of the received pitch's rate.
+}
+static_assert(Pitch_Trial_Reverts_Misses(), "An arm that turns contacts into misses is abandoned after six shots");
+constexpr bool Pitch_Trial_Keeps_Head()
+{
+    auto trial = Pitch_Trial_Base(16, 5);
+    trial.Observe_Trial(true, true);
+    for (int shot = 0; shot < 11; ++shot) trial.Observe_Trial(false, false);
+    return !trial.Revert();
+}
+static_assert(Pitch_Trial_Keeps_Head(), "A head contact keeps the tried arm");
+constexpr bool Pitch_Trial_Old_Head_Expires()
+{
+    auto trial = Pitch_Trial_Base(16, 5);
+    trial.Observe_Trial(true, true);
+    for (int shot = 0; shot < 23; ++shot) trial.Observe_Trial(false, false);
+    if (trial.Revert() || trial.Heads != 1) return false;
+    trial.Observe_Trial(false, false);
+    return trial.Shots == 24 && trial.Contacts == 0 && trial.Heads == 0 && trial.Revert();
+}
+static_assert(Pitch_Trial_Old_Head_Expires(), "A head followed by 24 misses cannot keep a failing trial alive");
+static_assert(Combat_Pitch_Next_Arm(88.99f, 0) == 1);
+static_assert(Combat_Pitch_Next_Arm(88.99f, 1) == 0, "Return to the baseline instead of trying its duplicate +90 pose");
+static_assert(Combat_Pitch_Next_Arm(-88.99f, 0) == 2);
+static_assert(Combat_Pitch_Next_Arm(-88.99f, 2) == 0);
+static_assert(Combat_Pitch_Next_Arm(0.f, 0) == 1);
+static_assert(Combat_Pitch_Next_Arm(0.f, 1) == 2);
+static_assert(Combat_Pitch_Next_Arm(0.f, 2) == 0);
+constexpr bool Pitch_Trial_Keeps_Comparable()
+{
+    auto trial = Pitch_Trial_Base(16, 5);
+    for (int shot = 0; shot < 6; ++shot) trial.Observe_Trial(shot < 2, false);
+    return !trial.Revert(); // 2 of 6 contacts is comparable to 5 of 16.
+}
+static_assert(Pitch_Trial_Keeps_Comparable(), "An arm reaching him as often as the received pitch is kept");
+constexpr bool Pitch_Trial_Lock_Escalates()
+{
+    Combat_Pitch_Trial trial;
+    trial.Fail(); if (trial.Locked != 20) return false;
+    trial.Fail(); if (trial.Locked != 40) return false;
+    trial.Fail(); if (trial.Locked != 80) return false;
+    trial.Fail(); if (trial.Locked != 80 || trial.Shots != 0) return false;
+    for (int shot = 0; shot < 80; ++shot) trial.Tick();
+    return trial.Locked == 0;
+}
+static_assert(Pitch_Trial_Lock_Escalates(), "Failed arms wait 20, 40, then 80 registered shots");
+constexpr bool Pitch_Trial_Base_Decays()
+{
+    Combat_Pitch_Trial trial;
+    for (int shot = 0; shot < 100; ++shot) trial.Observe_Base(true);
+    return trial.Base_Shots <= 25.f && trial.Base_Rate() > .9f;
+}
+static_assert(Pitch_Trial_Base_Decays(), "The received pitch's rate follows recent shots");
+static_assert(Pitch_Slot_Count == 8);
+constexpr bool Submission_Staging_Window()
+{
+    Defense_Submission_History pending;
+    if (pending.Staging(1.f)) return false;
+    auto context = Packet(10.f, 1);
+    pending.Stage(5, context);
+    if (!pending.Staging(10.2f) || pending.Staging(10.6f) || pending.Staging(9.f)) return false;
+    pending.Reset();
+    return !pending.Staging(10.2f);
+}
+static_assert(Submission_Staging_Window(), "Unmatched submissions count only while commands are being staged");

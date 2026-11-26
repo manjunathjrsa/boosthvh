@@ -2,13 +2,60 @@
 
 Builds as `Release/Compitator_Ware.cpl` from `Compitator_Ware.vcxproj`. Based on Segregation by qwertyuiop3; its original branches are listed below.
 
-Current release: **v7.6.18**. Newest confirmed record-body contacts now inform
-head-hypothesis and pitch feedback without admitting unconfirmed wall misses.
-Defensive packet history follows serialized command submission. Use **Network >
-Use fast command rate** or `cw_network_fast` to request this server's tickrate for
-cl_cmdrate and read back the stored value; P retains its cl_cmdrate 1 request.
-Head-only, v7.6.17 computation changes, v6.2 Space autostrafe and Insomnia C circle
-steering remain. See the [latest changes](../CHANGES.md). New gains are unmeasured.
+Current release: **v7.6.23**. Telemetry is centred at the top, wraps long rows,
+and shows submitted AA estimates. On narrow screens the watermark sits below
+the telemetry. Tickbase-only differences retain yaw tracking. Movement
+corrections, command gaps and failed serialization still reset its estimate.
+
+The default resolver list is `0, 90, 45, -90, 135, -45, -135, 180`. Appending
+angles preserves compatible saved history. Recent yaw outcomes are separated
+by the applied animation pitch band, using existing broader history as a prior.
+Late results from another band cannot promote or rotate the current live yaw.
+These recent rows reset with opponent/history resets and are not persisted.
+
+**Exploits > Experimental shift mode** defaults to **3 Auto / trial**.
+`V7_Shift_Maximum 21` allows staged idle trials at 2, 4, 8, 14 and 21 extra
+commands. Three clean authoritative acknowledgements are required per stage.
+Charging yields to movement, visible enemies and recent damage. Serialization
+failure, timeout or prediction disagreement disables shifting for the connection.
+The native weapon cycle must fit inside the observed window for a second attack
+attempt. Otherwise Auto uses one shot with trailing commands. Server weapon
+outcomes still require runtime verification. Mode 0 disables these trials.
+
+`FIRE CADENCE` records local weapon-cycle estimates and readiness slack.
+`ENEMY FIRE CADENCE` records weapon names and arrival gaps, marking batched
+events. Arrival gaps cannot establish an enemy's actual server fire interval.
+
+**Anti-aim > Yaw pattern > Adaptive defense**
+(`Yaw_Pattern 11`, default) learns four joint yaw/magnitude profiles per opponent
+and movement condition. The default desync range is now 45 to 90 degrees.
+Three profiles explore continuous interior ranges, capped using the tick interval
+and the existing 720 degrees/s model. A fourth retains the maximum endpoint.
+`Animation_Desync 1` (default) evaluates command angles
+against a moving-player feet-yaw model seeded from the local animation state.
+The model assumes 720 degrees/s and a 90-degree maximum feet gap. Its values are
+client estimates. After reseeding it tracks three commands with the existing
+guides before enabling model control. `Record_Budget_Ms 1.5` (default, Utilities page) shares record
+construction across commands. Zero allows an unlimited maintenance pass. One
+native record build can overrun the cooperative budget.
+
+`AA ANIMATION`, `AA GUIDE COST`, `DEFENSE PROFILE` and `ANIMATION WORK` log the
+selected profile, submitted packet estimates, guide cost and deferred record work.
+`Animation_Desync 0` selects the existing yaw guides. Yaw modes 6 and 10 select
+random quarters and adaptive yaw families respectively.
+
+An alternative pitch arm (-90/+90) is graded on
+its latest 24 registered head-aimed shots, misses included, and returns to the
+received pitch when it reaches the target less often. Alternatives within 20
+degrees of the baseline share its arm. Returning after failed contacts also
+starts the existing 20/40/80-shot lock. Eight pitch slots are kept per player.
+**Network > Send again after shot** (`Send_After_Shot`, default 0) chooses whether
+the command after a shot is sent on its own (1, every build up to v7.6.18) or
+starts a normal packet group (0). Use **Network > Use fast command rate** or
+`cw_network_fast` to request this server's tickrate for cl_cmdrate; P retains its
+cl_cmdrate 1 request. Head-only, v7.6.17 computation changes, v6.2 Space
+autostrafe and Insomnia C circle steering remain. See the
+[latest changes](../CHANGES.md). New gains are unmeasured.
 The [v7.6 movement and performance notes](V7_6_BHOP_PERFORMANCE.md) describe
 the earlier movement iteration. Rounded UI strips are batched and arc fitting runs on demand.
 Recent-position arc fitting handles coherent curved
@@ -59,8 +106,8 @@ bind space +conditional_jump
 |`Bruteforce_Memory_Tolerance`|How many misses on a locked-in `m_flGoalFeetYaw` are allowed. Restored on `player_death`; cleared per player on my own `player_death`.|[0, 2147483647]|
 |`Bruteforce_Tolerance`|Shots per bruteforce step (how many shots each angle gets before moving on). Restored on `player_hurt`.|[0, 2147483647]|
 |`Bruteforce`|Finds the (colliding) `m_flGoalFeetYaw` by bruteforce, shot by shot.<br>A shot sets the next tolerances and the target `m_flGoalFeetYaw`, then waits for an event.<br>On `player_hurt` or `player_death` that hit the target box: the `m_flGoalFeetYaw` is locked in and the tolerances are restored.<br>If a `bullet_impact` arrives within ~500 ms the shot counts as registered; otherwise the tolerances and target `m_flGoalFeetYaw` roll back to before the shot.|[0, 1]|
-|`Bruteforce_Angles`|The `m_flGoalFeetYaw` candidates that replace the reference calculation. Default `0, 90, 45, -90, 135`, ordered by head hits in the log (0: 22%, 135: 9.5%). With `Bruteforce_Adaptive`, the order only matters for a new opponent.|[-180.0, 180.0][127]|
-|`Bruteforce_Adaptive`|Picks the next `Bruteforce_Angles` entry from results. Per opponent it counts how many head shots with each angle reached the server and how many hit the head. The next angle is the one with the best hit rate (plus a bonus for rarely tried angles), not the next in the list. With no data, the list order is used. The counters are kept per player name across map changes and reconnects, and saved to `Compitator_Ware_Resolver.bin` next to `Compitator_Ware.cpl` on disconnect and quit; a returning player starts at his best angle (`RESOLVER MEMORY` in the log). They are forgotten when `Bruteforce_Angles` changes.|[0, 1]|
+|`Bruteforce_Angles`|The `m_flGoalFeetYaw` candidates that replace the reference calculation. Default `0, 90, 45, -90, 135, -45, -135, 180`. With `Bruteforce_Adaptive`, the order only matters for a new opponent. Record construction supports up to eight hypotheses.|[-180.0, 180.0][127]|
+|`Bruteforce_Adaptive`|Picks the next `Bruteforce_Angles` entry from registered head-aim outcomes, with exploration for rarely tried angles. Recent results are conditioned on applied pitch, alongside broader yaw/context priors. Broad counters are kept per player name and saved to `Compitator_Ware_Resolver.bin` beside the application. A returning player starts at his best angle (`RESOLVER MEMORY` in the log). A compatible appended angle list preserves saved indices. Reordering, removing or replacing angles requires fresh history.|[0, 1]|
 |`Anti_Bruteforce`|Adds the current angle from `Anti_Bruteforce_Angles` to the choked angles (`First_Choked_Angle_Y`, `Second_Choked_Angle_Y`).<br>1 - next angle when I take damage (`player_hurt`);<br>2 - a random (different) angle after every enemy shot (`weapon_fire`), hit or not;<br>3 - a random angle after an enemy shot aimed at me: the bullet path (`bullet_impact`) passed within `Anti_Bruteforce_Distance` of my head in the last second, or `player_hurt`.|[0, 3]|
 |`Anti_Bruteforce_Angles`|The desync offsets that `Anti_Bruteforce` cycles through.|[-180.0, 180.0][127]|
 |`Anti_Bruteforce_Distance`|Distance (units) from an enemy bullet path to my head within which the shot counts as aimed at me (mode 3 and the `SHOT AT ME` statistic).|[0.0, 3.4028235e38]|

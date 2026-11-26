@@ -13,12 +13,12 @@ struct Anti_Aim_Pattern_Feedback
 {
     float Weight[4][4]{};
     float Known = 0.f;
-    constexpr void Capture(const Defense_History& history, float time)
+    constexpr void Capture(const Defense_History& history, float time, int family = 10)
     {
         *this = {};
         history.Visit(time - .15f, time + .03f, [&](const Defense_Context& context, float weight)
         {
-            if (!Anti_Aim_Pattern_Feedback_Eligible(context)) return;
+            if (!Anti_Aim_Pattern_Feedback_Eligible(context) || context.Pattern_Family != family) return;
             Weight[context.Condition][context.Pattern_Arm] += weight;
             Known += weight;
         });

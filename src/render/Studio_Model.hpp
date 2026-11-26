@@ -1,5 +1,7 @@
 #pragma once
 
+constexpr int Studio_Bones_Hitbox = 0x100;
+
 // Layout shared by the existing v34 studio readers. Cache definitions, never
 // eye-dependent visibility or bone transforms. A changed set gets its own key.
 struct Studio_Model_View

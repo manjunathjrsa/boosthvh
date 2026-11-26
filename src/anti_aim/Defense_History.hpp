@@ -32,6 +32,12 @@ struct Defense_Context
     int Desync_Commands = 0; // Prepared anti-aim commands since the last shot/use interrupt.
     int Exposure_Arm = -1; // Planned low-speed cap 4..7, valid only when actually completed.
     float Origin[3]{};
+    int Pattern_Family = 10;
+    bool Animation_Valid = false;
+    float Modeled_Desync = 0.f;
+    float Desired_Desync = 0.f;
+    bool Animation_Guided = false;
+    int Planned_Choke = 0;
 };
 
 // A send decision is not yet a submitted packet: native rate limits may defer
@@ -40,10 +46,17 @@ struct Defense_Submission_History
 {
     struct Entry { unsigned int Command = 0; Defense_Context Context{}; bool Valid = false; };
     Entry Entries[90]{};
-    constexpr void Reset() { for (auto& entry : Entries) entry.Valid = false; }
+    float Last_Stage_Time = -1.f;
+    constexpr void Reset() { for (auto& entry : Entries) entry.Valid = false; Last_Stage_Time = -1.f; }
     constexpr void Stage(unsigned int command, const Defense_Context& context)
     {
         Entries[command % 90] = {command, context, true};
+        Last_Stage_Time = context.Time;
+    }
+    // Commands are being staged (alive and playing), so an unmatched submission is worth counting.
+    constexpr bool Staging(float now) const
+    {
+        return Last_Stage_Time >= 0.f && now >= Last_Stage_Time && now - Last_Stage_Time < .5f;
     }
     constexpr bool Submit(unsigned int first, unsigned int end, float now, Defense_Context& out)
     {

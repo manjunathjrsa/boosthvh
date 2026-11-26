@@ -66,7 +66,8 @@ Menu_Item_Structure Menu_Items[] =
     {1,L"Predicted head score",&Interface_Extrapolate_Minimum_Hit,1,0,1,.01f,nullptr},
     {1,L"View resolver statistics",nullptr,2,0,0,0,Get_Statistics},
     {1,L"Log current resolver evidence",nullptr,2,0,0,0,V7_Print_Resolver},
-    {2,L"Yaw pattern",&Interface_Yaw_Pattern,4,0,10,1,nullptr},
+    {2,L"Yaw pattern",&Interface_Yaw_Pattern,4,0,11,1,nullptr},
+    {2,L"Animation-guided desync",&Interface_Animation_Desync,0,0,1,1,nullptr},
     {2,L"Desync pattern",&Interface_Desync_Pattern,4,0,5,1,nullptr},
     {2,L"Learn desync side",&Interface_Anti_Aim_Side_Learn,0,0,1,1,nullptr},
     {2,L"Global yaw range",&Interface_Yaw_Range,1,0,180,1,nullptr},
@@ -88,9 +89,10 @@ Menu_Item_Structure Menu_Items[] =
     {3,L"Prediction wait ticks",&Interface_Extrapolate_Wait_Ticks,1,0,6,1,nullptr},
     {3,L"Legacy hide shot",&Interface_Hide_Shot,0,0,1,1,nullptr},
     {3,L"Maximum choked commands",&Interface_Maximum_Choked_Commands,1,1,21,1,nullptr},
+    {3,L"Send again after shot",&Interface_Send_After_Shot,0,0,1,1,nullptr},
     {3,L"Log network snapshot",nullptr,2,0,0,0,V7_Print_Network},
     {4,L"Experimental shift mode",&Interface_V7_Shift_Mode,4,0,3,1,nullptr},
-    {4,L"Maximum extra commands",&Interface_V7_Shift_Maximum,1,0,14,1,nullptr},
+    {4,L"Maximum extra commands",&Interface_V7_Shift_Maximum,1,0,21,1,nullptr},
     {4,L"Lag exploit",&Interface_Lag_Exploit,0,0,1,1,nullptr},
     {4,L"Log capability status",nullptr,2,0,0,0,V7_Print_Shift},
     {5,L"ESP",&Interface_ESP,0,0,1,1,nullptr},
@@ -104,6 +106,7 @@ Menu_Item_Structure Menu_Items[] =
     {6,L"Load profile",nullptr,2,0,0,0,V7_Load_Profile},
     {7,L"Commentator sounds",&Interface_Commentator,0,0,1,1,nullptr},
     {7,L"Write log file",&Interface_Statistics_Log,0,0,1,1,nullptr},
+    {7,L"Record build budget (ms)",&Interface_Record_Budget_Ms,1,0,8,.25f,nullptr},
     {7,L"Circle strafe",&Interface_Circle_Strafe,0,0,1,1,nullptr},
     {7,L"Circle strafe key",&Interface_Circle_Strafe_Key,5,0,254,1,nullptr},
     {7,L"Bind behavior",&Interface_V7_Bind_Toggle,4,0,1,1,nullptr},
@@ -867,8 +870,10 @@ void Menu_Draw()
 	Menu_Render(Page, Page_Items, Page_Item_Count, Rows[Page], Menu_X, Menu_Y, Cursor);
 }
 
-// Hud: a watermark in the top right corner (name, frames per second, latency, tick rate) and a telemetry panel on the
-// left with what the aimbot is doing. Drawn with the menu, so while alive with a weapon.
+#include "Hud_Layout.hpp"
+
+// The telemetry is centered at the top, with complete wrapped rows. The
+// watermark moves below it on narrow screens. Both use the global paint hook.
 
 void Menu_Draw_Hud()
 {
@@ -958,26 +963,23 @@ void Menu_Draw_Hud()
     static float Next_Watermark = -100.f;
     if (Global_Variables->Real_Time >= Next_Watermark || Global_Variables->Real_Time < Next_Watermark - .1f)
     {
-        swprintf_s(Line, L"COMPITATOR V7.6.18 |   %.0f fps   |   %.0f ms   |   %.0f tick", Frame_Time > 0.f ? 1.f / Frame_Time : 0.f, Latency * 1000.f, 1.f / Global_Variables->Interval_Per_Tick);
+        swprintf_s(Line, L"COMPITATOR V7.6.23 |   %.0f fps   |   %.0f ms   |   %.0f tick", Frame_Time > 0.f ? 1.f / Frame_Time : 0.f, Latency * 1000.f, 1.f / Global_Variables->Interval_Per_Tick);
         Wide = Text_Width(Line);
         Next_Watermark = Global_Variables->Real_Time + .05f;
     }
 
-	Panel(Screen_Width - Wide - 34, 12, Screen_Width - 12, 36);
-
-	Text(Line, Screen_Width - Wide - 23, 17, 234, 237, 245);
-
 	// Telemetry
 
-    constexpr int Hud_Lines = 9;
+    constexpr int Hud_Lines = 10;
     static wchar_t Lines[Hud_Lines][160]{};
     static char Cached_Result[96]{};
-    static int Panel_Width = 0, Last_Serial = -1;
+    static int Last_Serial = -1, Last_Screen_Width = 0;
+    static Hud_Telemetry_Layout Telemetry;
     static unsigned int Last_Session = 0;
     static float Next_Telemetry = -100.f;
     const float Now = Global_Variables->Real_Time;
     if (Now >= Next_Telemetry || Now < Next_Telemetry - .2f || Last_Serial != Statistics_Next_Serial
-        || Last_Session != V7_Session || strcmp(Cached_Result, Statistics_Last_Result))
+        || Last_Session != V7_Session || Last_Screen_Width != Screen_Width || strcmp(Cached_Result, Statistics_Last_Result))
     {
         Next_Telemetry = Now + .1f; Last_Serial = Statistics_Next_Serial; Last_Session = V7_Session;
         strcpy_s(Cached_Result, Statistics_Last_Result);
@@ -1012,7 +1014,7 @@ void Menu_Draw_Hud()
 	}
 
 
-    swprintf(Lines[0], 160, L"Resolver & Telemetry  |  V7.6.18");
+    swprintf(Lines[0], 160, L"Resolver & Telemetry  |  V7.6.23");
 
 	swprintf(Lines[1], 160, L"Enemies: %d   |   my choke: %d ticks   |   %ls", Enemies, Statistics_Last_Send_Choked, Headshot_Only_Active() == 1 ? L"headshot only" : L"body counts");
 
@@ -1047,23 +1049,26 @@ void Menu_Draw_Hud()
     swprintf(Lines[7], 160, L"Timing: jitter %.0f ms | event delay %.0f ms | samples %u", V7_Network.Jitter * 1000.f,
         Statistics_Event_Delay * 1000.f, V7_Network.Count);
     swprintf(Lines[8], 160, L"Shift: %hs | charge %d | observed cap %d", V7_Shift.Status(), V7_Shift.Charge, V7_Shift.Verified);
-    Panel_Width = 0;
-
-	for (__int32 Index = 0; Index != Hud_Lines; Index += 1)
-	{
-		Panel_Width = max(Panel_Width, Text_Width(Lines[Index]));
-	}
+    const auto& Submitted = Statistics_Last_Defense_Context;
+    if (Statistics_Have_Submitted_Origin && Submitted.Anti_Aim && Submitted.Animation_Valid)
+        swprintf(Lines[9], 160, L"AA sent: profile %d | desired %.0f / modeled %.0f | guided %d",
+            Submitted.Pattern_Arm, Submitted.Desired_Desync, Submitted.Modeled_Desync, Submitted.Animation_Guided);
+    else swprintf(Lines[9], 160, L"AA sent: animation estimate unavailable");
+    Telemetry = Hud_Layout_Top(Lines, Hud_Lines, Screen_Width, Text_Width);
+    Last_Screen_Width = Screen_Width;
 
     }
 
-	__int32 X = 16;
+    if (Telemetry.Width <= 0) return;
+    const int X = Telemetry.X, Y = Telemetry.Y;
+	Panel(X, Y, X + Telemetry.Width, Y + Telemetry.Height);
 
-	__int32 Y = Screen_Height / 3;
-
-	Panel(X, Y, X + Panel_Width + 24, Y + 12 + Hud_Lines * 17);
-
-	for (__int32 Index = 0; Index != Hud_Lines; Index += 1)
+	for (size_t Index = 0; Index < Telemetry.Rows.size(); ++Index)
 	{
-		Text(Lines[Index], X + 12, Y + 7 + Index * 17, Index == 0 ? 151 : 147, Index == 0 ? 163 : 154, Index == 0 ? 255 : 173);
+		Text(Telemetry.Rows[Index].c_str(), X + 12, Y + 7 + static_cast<int>(Index) * 17, Index == 0 ? 151 : 147, Index == 0 ? 163 : 154, Index == 0 ? 255 : 173);
 	}
+    const int Watermark_X = Screen_Width - Wide - 34;
+    const int Watermark_Y = Watermark_X < X + Telemetry.Width + 8 ? Y + Telemetry.Height + 8 : 12;
+    Panel(Watermark_X, Watermark_Y, Screen_Width - 12, Watermark_Y + 24);
+    Text(Line, Watermark_X + 11, Watermark_Y + 5, 234, 237, 245);
 }

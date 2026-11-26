@@ -30,7 +30,7 @@ def audit(path):
         if 'MY SHOT ' in line:
             parts = [part.strip() for part in line.split('|')]
             outcome = next((p.split(',')[0] for p in parts
-                            if re.match(r'^(HIT |MISS(?:\b)|UNREGISTERED)', p)), 'unclassified')
+                            if re.match(r'^(HIT |MISS(?:\b)|UNKNOWN(?:\b)|UNREGISTERED)', p)), 'unclassified')
             outcomes[outcome] += 1
             if current is not None:
                 current['outcomes'][outcome] += 1

@@ -58,6 +58,7 @@ void __thiscall Redirected_Write_Events(void* Unknown_Parameter_1, void* Unknown
 	Current_Weapon_Aim_Key = 0;
 	Anti_Aim_Reset_Patterns();
     Adaptive_Pattern_Learner.Reset();
+    Adaptive_Defense_Learner.Reset();
     Adaptive_Exposure_Learner.Reset();
     Combat_Threat = {};
     Defense_Packet_History.Reset();

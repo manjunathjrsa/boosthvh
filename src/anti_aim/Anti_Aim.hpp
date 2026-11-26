@@ -20,8 +20,11 @@
 // which is within chance. Left in the menu as it was.
 
 #include "Anti_Aim_Patterns.hpp"
+#include "../prediction/Source_Animation_Model.hpp"
 
 Anti_Aim_Patterns Anti_Aim_Pattern_State;
+double Anti_Aim_Guide_Total_Ms = 0., Anti_Aim_Guide_Max_Ms = 0.;
+unsigned int Anti_Aim_Guide_Calls = 0;
 
 
 float Anti_Aim_Last_Enemy_Origin[3];
@@ -57,6 +60,9 @@ Anti_Aim_Cover_Sample Anti_Aim_Visibility[65], Anti_Aim_Cover;
 void Anti_Aim_Reset_Patterns()
 {
 	Anti_Aim_Pattern_State.Reset();
+    Anti_Aim_Animation.Reset();
+    Anti_Aim_Guide_Total_Ms = Anti_Aim_Guide_Max_Ms = 0.;
+    Anti_Aim_Guide_Calls = 0;
 	Anti_Aim_Packet_Base.Active = false;
     for (auto& sample : Anti_Aim_Visibility) sample.Valid = false;
     Anti_Aim_Cover.Valid = false;

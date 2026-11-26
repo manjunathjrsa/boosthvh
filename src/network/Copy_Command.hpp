@@ -48,7 +48,7 @@ void __thiscall Redirected_Copy_Command(void* Unknown_Parameter, Command_Structu
 
 	void* Local_Player = *(void**)607867332;
 
-	if (*(__int8*)((unsigned __int32)Local_Player + 135) == 0)
+	if (Local_Player != nullptr && *(__int8*)((unsigned __int32)Local_Player + 135) == 0)
 	{
 		__int8 Move_Type = *(__int8*)((unsigned __int32)Local_Player + 308);
         const bool V7_Manual_Move = std::fabs(Command->Move[0]) > 1.f || std::fabs(Command->Move[1]) > 1.f
@@ -452,6 +452,11 @@ void __thiscall Redirected_Copy_Command(void* Unknown_Parameter, Command_Structu
 
 		Global_Variables_Structure* Global_Variables = *(Global_Variables_Structure**)607726732;
 
+        void* Local_Animation_State = Lag_Records_Animation_State(Local_Player);
+        Anti_Aim_Animation.Prepare((unsigned int)Command->Command_Number, V7_Session,
+            Local_Animation_State ? *(float*)((unsigned int)Local_Animation_State + 64) : 0.f,
+            Local_Animation_State && Move_Type == 2 && __builtin_hypotf(Velocity[0], Velocity[1]) > .5f,
+            Global_Variables->Interval_Per_Tick);
 
 		// The server's clock for this command (my tickbase), for the fire gate below
 
@@ -703,17 +708,55 @@ void __thiscall Redirected_Copy_Command(void* Unknown_Parameter, Command_Structu
 
 		std::sort(Sorted_Target_List.begin(), Sorted_Target_List.end(), Target_List_Sort);
 
-		// Lag records: store every enemy's new update (Lag_Records.hpp), whether or not I can shoot this command
+		// Build complete records within a separate cooperative budget. Rotate
+        // the first target, with a priority-first pass every fourth command.
 
 		__int8 Records_Enabled = (Interface_Backtrack.Integer == 1 || V7_Effective.Coverage != 0) && Lag_Records_Auto_Off == 0;
 
-		if (Records_Enabled == 1)
-		{
-			for (Target_Structure& Candidate : Sorted_Target_List)
-			{
-				Lag_Records_Store(Candidate.Self, *(__int32*)((unsigned __int32)Candidate.Self + 80));
-			}
-		}
+        static size_t Record_Cursor = 0;
+        static unsigned int Record_Deferred = 0, Record_Passes = 0;
+        static double Record_Total_Ms = 0., Record_Max_Ms = 0.;
+        static float Record_Log_Time = 0.f;
+        static unsigned int Record_Session = 0;
+        if (Record_Session != V7_Session)
+        {
+            Record_Cursor = 0;
+            Record_Deferred = Record_Passes = 0;
+            Record_Total_Ms = Record_Max_Ms = 0.;
+            Record_Log_Time = 0.f;
+            Record_Session = V7_Session;
+        }
+        if (Records_Enabled == 1 && !Sorted_Target_List.empty())
+        {
+            const double Start = Statistics_Perf_Now();
+            const float Requested = Interface_Record_Budget_Ms.Floating_Point;
+            const float Budget = Combat_Angle_Finite(Requested) ? std::clamp(Requested, 0.f, 8.f) : 1.5f;
+            const size_t Count = Sorted_Target_List.size();
+            const size_t First = (Command->Command_Number & 3) == 0 ? 0 : Record_Cursor % Count;
+            for (size_t Visit = 0; Visit < Count; ++Visit)
+            {
+                if (Visit && Budget > 0.f && Statistics_Perf_Now() - Start >= Budget)
+                { Record_Deferred += static_cast<unsigned int>(Count - Visit); break; }
+                const size_t Index = (First + Visit) % Count;
+                auto& Candidate = Sorted_Target_List[Index];
+                Lag_Records_Store(Candidate.Self, *(__int32*)((unsigned __int32)Candidate.Self + 80));
+                Record_Cursor = (Index + 1) % Count;
+            }
+            const double Elapsed = Statistics_Perf_Now() - Start;
+            Record_Total_Ms += Elapsed;
+            Record_Max_Ms = (std::max)(Record_Max_Ms, Elapsed);
+            ++Record_Passes;
+        }
+        if (Global_Variables->Real_Time >= Record_Log_Time || Global_Variables->Real_Time < Record_Log_Time - 11.f)
+        {
+            Statistics_Log("ANIMATION WORK -> complete records %u | record bone calls %u failures %u | deferred visits %u | maintenance avg/max %.2f/%.2f ms | cooperative budget %.2f ms | hitbox bone mask 0x100",
+                Lag_Records_Builds, Lag_Records_Bone_Calls, Lag_Records_Bone_Failures, Record_Deferred,
+                Record_Passes ? Record_Total_Ms / Record_Passes : 0., Record_Max_Ms, Interface_Record_Budget_Ms.Floating_Point);
+            Lag_Records_Builds = Lag_Records_Bone_Calls = Lag_Records_Bone_Failures = 0;
+            Record_Deferred = Record_Passes = 0;
+            Record_Total_Ms = Record_Max_Ms = 0.;
+            Record_Log_Time = Global_Variables->Real_Time + 10.f;
+        }
 
 		// The same time window as Target.Valid, for any of his records: the server would still move him back to it
 
@@ -912,7 +955,7 @@ void __thiscall Redirected_Copy_Command(void* Unknown_Parameter, Command_Structu
 				int Overrides[4] = { Interface_Yaw_Standing.Integer, Interface_Yaw_Moving.Integer,
 					Interface_Yaw_Ducking.Integer, Interface_Yaw_Air.Integer };
 				Anti_Aim_Pattern_Config Pattern;
-				Pattern.Yaw_Mode = std::clamp(Overrides[Condition] < 0 ? Interface_Yaw_Pattern.Integer : Overrides[Condition], 0, 10);
+				Pattern.Yaw_Mode = std::clamp(Overrides[Condition] < 0 ? Interface_Yaw_Pattern.Integer : Overrides[Condition], 0, 11);
 				Pattern.Yaw_Range = Interface_Condition_Yaw_Range[Condition].Floating_Point < 0.f
                     ? Interface_Yaw_Range.Floating_Point : Interface_Condition_Yaw_Range[Condition].Floating_Point;
 				Pattern.Spin_Step = Interface_Yaw_Spin_Step.Floating_Point;
@@ -928,19 +971,31 @@ void __thiscall Redirected_Copy_Command(void* Unknown_Parameter, Command_Structu
                 if (New_Pattern_Group)
                 {
                     Anti_Aim_Pattern_State.Adaptive_Arm = -1;
+                    Anti_Aim_Pattern_State.Adaptive_Family = 0;
                     if (Pattern.Yaw_Mode == 10)
                     {
                         const int Modes[4] = {6, 8, 9, 3};
                         int Arm = Adaptive_Pattern_Learner.Select(Anti_Aim_Primary, Condition, Anti_Aim_Random_U32());
                         Anti_Aim_Pattern_State.Adaptive_Arm = Arm;
+                        Anti_Aim_Pattern_State.Adaptive_Family = 10;
                         Pattern.Yaw_Mode = Modes[Arm];
+                    }
+                    else if (Pattern.Yaw_Mode == 11)
+                    {
+                        const int Arm = Adaptive_Defense_Learner.Select(Anti_Aim_Primary, Condition, Anti_Aim_Random_U32());
+                        Anti_Aim_Pattern_State.Adaptive_Arm = Arm;
+                        Anti_Aim_Pattern_State.Adaptive_Family = 11;
+                        Anti_Aim_Defense_Profile(Pattern, Arm, Global_Variables->Interval_Per_Tick);
                     }
                 }
 				Anti_Aim_Pattern_State.Update((unsigned int)Command->Command_Number, Choked_Commands,
 					Send_Packet != 0, Condition, Pattern,
 					New_Pattern_Group ? Anti_Aim_Random_U32() : 0u,
 					New_Pattern_Group ? Anti_Aim_Random_U32() : 0u);
-				if (New_Pattern_Group) Anti_Aim_Base.Yaw_Offset += Anti_Aim_Pattern_State.Yaw_Shift;
+				// The shift joins the base on the command that starts its held group. Keyed to the packet base's own
+				// boundary (not the pattern state's), so a group whose base was recomputed always carries the shift.
+				if (Anti_Aim_Packet_Base.Begins((unsigned int)Command->Command_Number, Choked_Commands))
+					Anti_Aim_Base.Yaw_Offset += Anti_Aim_Pattern_State.Yaw_Shift;
 				// Hold the desync reference until this packet group is sent.
 				Anti_Aim_Packet_Base.Apply((unsigned int)Command->Command_Number, Choked_Commands,
 					Send_Packet != 0, Anti_Aim_Base.Yaw, Anti_Aim_Base.Yaw_Offset);
@@ -1012,7 +1067,19 @@ void __thiscall Redirected_Copy_Command(void* Unknown_Parameter, Command_Structu
 						// The local phase restarts after a shot/use interrupt. The
                         // first three uninterrupted anti-aim commands guide the turn.
 
-						Command->Angles[1] = Anti_Aim_Base.Yaw + Anti_Aim_Base.Yaw_Offset + Desync_Choked_Offset(Desync_Angle, Global_Variables->Interval_Per_Tick, Anti_Aim_Pattern_State.Desync_Commands);
+                        const float Sent_Yaw = Anti_Aim_Base.Yaw + Anti_Aim_Base.Yaw_Offset;
+                        float Offset = Desync_Choked_Offset(Desync_Angle, Global_Variables->Interval_Per_Tick, Anti_Aim_Pattern_State.Desync_Commands);
+                        if (Interface_Animation_Desync.Integer == 1)
+                        {
+                            const double Guide_Start = Statistics_Perf_Now();
+                            Offset = Anti_Aim_Animation.Guide(Sent_Yaw, Desync_Angle, Global_Variables->Interval_Per_Tick, Offset,
+                                Anti_Aim_Pattern_State.Desync_Commands, Fakelag.Planned_Choke - Choked_Commands);
+                            const double Guide_Ms = Statistics_Perf_Now() - Guide_Start;
+                            Anti_Aim_Guide_Total_Ms += Guide_Ms;
+                            Anti_Aim_Guide_Max_Ms = (std::max)(Anti_Aim_Guide_Max_Ms, Guide_Ms);
+                            ++Anti_Aim_Guide_Calls;
+                        }
+                        Command->Angles[1] = Sent_Yaw + Offset;
                         ++Anti_Aim_Pattern_State.Desync_Commands;
 					}
 					else if ((Command->Command_Number % 2) == 0)
@@ -1042,6 +1109,7 @@ void __thiscall Redirected_Copy_Command(void* Unknown_Parameter, Command_Structu
 			Anti_Aim_Pattern_State.Interrupt();
 			Anti_Aim_Packet_Base.Active = false;
 		}
+        Anti_Aim_Animation.Advance(Command->Angles[1], Global_Variables->Interval_Per_Tick);
         // Counts actual application, not just configured angles. No per-tick disk IO.
 		static unsigned int Defense_Counts[4];
 		static float Defense_Log_Time;
@@ -1061,6 +1129,19 @@ void __thiscall Redirected_Copy_Command(void* Unknown_Parameter, Command_Structu
                 Positive * 100.f, Side_Ready ? "ready" : "sparse", Interface_Anti_Aim_Side_Learn.Integer);
             Statistics_Log("AA EXPOSURE -> selected low-speed cap %d (-1 inactive) | eligible below 300 u/s | historical outcome weights; all four caps remain explored",
                 Fakelag_Exposure_Arm >= 0 ? Fakelag_Exposure_Arm + 4 : -1);
+            const auto& Submitted = Statistics_Last_Defense_Context;
+            const bool Have_Model = Statistics_Have_Submitted_Origin && Submitted.Anti_Aim && Submitted.Animation_Valid;
+            const float Error = Have_Model ? __builtin_fabsf(__builtin_remainderf(Submitted.Modeled_Desync - Submitted.Desired_Desync, 360.f)) : 0.f;
+            Statistics_Log("AA ANIMATION -> model enabled %d valid %d ready %d after %d tracked commands | submitted known %d family %d arm %d | submitted desired %.1f modeled %.1f error %.1f | choked %d planned %d guided %d | native seed, 720 deg/s moving model",
+                Interface_Animation_Desync.Integer, Anti_Aim_Animation.Valid, Anti_Aim_Animation.Ready(), Anti_Aim_Animation.Samples,
+                Have_Model, Have_Model ? Submitted.Pattern_Family : -1, Have_Model ? Submitted.Pattern_Arm : -1,
+                Have_Model ? Submitted.Desired_Desync : 0.f, Have_Model ? Submitted.Modeled_Desync : 0.f, Error,
+                Have_Model ? Submitted.Choked : -1, Have_Model ? Submitted.Planned_Choke : -1, Have_Model && Submitted.Animation_Guided);
+            Statistics_Log("AA GUIDE COST -> %u calls | avg/max %.3f/%.3f ms | planned choke %d",
+                Anti_Aim_Guide_Calls, Anti_Aim_Guide_Calls ? Anti_Aim_Guide_Total_Ms / Anti_Aim_Guide_Calls : 0.,
+                Anti_Aim_Guide_Max_Ms, Fakelag.Planned_Choke);
+            Anti_Aim_Guide_Total_Ms = Anti_Aim_Guide_Max_Ms = 0.;
+            Anti_Aim_Guide_Calls = 0;
 		}
 		Correct_Movement();
 
@@ -1084,6 +1165,12 @@ void __thiscall Redirected_Copy_Command(void* Unknown_Parameter, Command_Structu
             Context.Firing = In_Attack != 0;
             Context.Condition = Anti_Aim_Applied ? Anti_Aim_Pattern_State.Condition : -1;
             Context.Pattern_Arm = Anti_Aim_Applied ? Anti_Aim_Pattern_State.Adaptive_Arm : -1;
+            Context.Pattern_Family = Anti_Aim_Applied ? Anti_Aim_Pattern_State.Adaptive_Family : 0;
+            Context.Animation_Valid = Anti_Aim_Animation.Valid;
+            Context.Modeled_Desync = Anti_Aim_Animation.Valid ? Anti_Aim_Animation.Desync(Command->Angles[1]) : 0.f;
+            Context.Desired_Desync = Anti_Aim_Applied ? Anti_Aim_Pattern_State.Held_Desync : 0.f;
+            Context.Animation_Guided = Anti_Aim_Applied && Interface_Animation_Desync.Integer == 1 && Anti_Aim_Animation.Ready();
+            Context.Planned_Choke = Fakelag.Planned_Choke;
             Context.Choked = Choked_Commands;
             Context.Desync_Commands = Anti_Aim_Applied && Interface_Desync.Integer == 1 && Move_Type == 2
                 ? Anti_Aim_Pattern_State.Desync_Commands : 0;

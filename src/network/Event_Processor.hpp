@@ -25,6 +25,7 @@ void Event_Reset_Connection(int Number)
 	Bruteforce_Reset_Player_History(Number);
     ++V7_Model_Epoch[Number]; V7_Model_Headers[Number] = V7_Model_Sets[Number] = 0;
     Adaptive_Pattern_Learner.Reset_Enemy(Number);
+    Adaptive_Defense_Learner.Reset_Enemy(Number);
     Adaptive_Exposure_Learner.Reset_Enemy(Number);
     if (Combat_Threat.Target == Number) Combat_Threat = {};
     Defense_Side_Results.Reset_Enemy(Number);
@@ -142,6 +143,7 @@ struct Shot_At_Me_Structure
     Defense_Context Packet_Context;
     Defense_Side_Feedback Side_Feedback;
     Anti_Aim_Pattern_Feedback Pattern_Feedback;
+    Anti_Aim_Pattern_Feedback Profile_Feedback;
     Anti_Aim_Pattern_Feedback Exposure_Feedback;
 };
 
@@ -171,6 +173,7 @@ void Note_Shot_At_Me(__int32 Enemy, __int8 Hurt, float Distance, bool Head = fal
         Shot->Packet_Known = Defense_Packet_History.Find(Shot->Feedback_Time, Shot->Packet_Context, .25f);
         Shot->Side_Feedback.Capture(Defense_Packet_History, Shot->Feedback_Time);
         Shot->Pattern_Feedback.Capture(Defense_Packet_History, Shot->Feedback_Time);
+        Shot->Profile_Feedback.Capture(Defense_Packet_History, Shot->Feedback_Time, 11);
         Shot->Exposure_Feedback.Capture_Exposure(Defense_Packet_History, Shot->Feedback_Time);
 	}
 
@@ -206,6 +209,7 @@ void Flush_Shots_At_Me()
             Defense_Side_Results.Observe(Enemy, Shot->Side_Feedback, Shot->Head, Shot->Fatal,
                 Body_Damage_Counts ? Shot->Damage : 0);
             Adaptive_Pattern_Learner.Observe(Enemy, Shot->Pattern_Feedback, Failed);
+            Adaptive_Defense_Learner.Observe(Enemy, Shot->Profile_Feedback, Failed);
             Adaptive_Exposure_Learner.Observe(Enemy, Shot->Exposure_Feedback, Failed);
             // Book shot and outcome together on the context captured at the
             // first incoming event. A later pattern or choke change cannot
@@ -228,6 +232,12 @@ void Flush_Shots_At_Me()
                 Shot->Side_Feedback.Weight[0][0] + Shot->Side_Feedback.Weight[1][0] + Shot->Side_Feedback.Weight[2][0] + Shot->Side_Feedback.Weight[3][0],
                 Shot->Side_Feedback.Weight[0][1] + Shot->Side_Feedback.Weight[1][1] + Shot->Side_Feedback.Weight[2][1] + Shot->Side_Feedback.Weight[3][1],
                 1.f - Shot->Side_Feedback.Known, Shot->Pattern_Feedback.Known, Shot->Head, Shot->Fatal, Shot->Damage, Body_Damage_Counts, Shot->Exposure_Feedback.Known);
+            Statistics_Log("DEFENSE PROFILE -> #%d | profile mass %.2f | historical family %d arm %d | animation estimate valid %d desired %.1f modeled %.1f | head %d fatal %d | guide %d planned choke %d",
+                Enemy, Shot->Profile_Feedback.Known, Shot->Packet_Known ? Shot->Packet_Context.Pattern_Family : -1,
+                Shot->Packet_Known ? Shot->Packet_Context.Pattern_Arm : -1,
+                Shot->Packet_Known && Shot->Packet_Context.Animation_Valid,
+                Shot->Packet_Context.Desired_Desync, Shot->Packet_Context.Modeled_Desync, Shot->Head, Shot->Fatal,
+                Shot->Packet_Context.Animation_Guided, Shot->Packet_Context.Planned_Choke);
 
 			Statistics_On_Shot_At_Me(Enemy, Shot->Hurt, Shot->Distance, Shot->Packet_Known ? &Shot->Packet_Context : nullptr);
 
@@ -556,8 +566,10 @@ void Event_Processor_Handle(void* Event)
                                     Credited_Shot->Target_Movement_Context);
                                 const int Current_Context = Boost_Combat_Policy::Resolver_Context(
                                     Player_Data->Choked_Ticks, Player_Data->Network_Pitch, Player_Data->Movement_Context);
+                                const float Current_Pitch = Pitch_Arm_Candidate(Player_Data->Network_Pitch, Pitch_Arm_Current(Player_Data));
                                 if (Combat_Resolver_Context_Matches(Shot_Context, Current_Context,
                                         Credited_Shot->Target_Yaw_State, Player_Data->Yaw_State)
+                                    && Resolver_Pose_Evidence::Same_Pose(Credited_Shot->Target_Pitch_Used, Current_Pitch)
                                     && Combat_Resolver_Sequences[Victim_Number].Promote((unsigned int)Credited_Shot->Serial,
                                         Credited_Shot->Model_Epoch, Credited_Shot->Resolver_Revision))
                                 {
@@ -675,7 +687,7 @@ void Event_Processor_Handle(void* Event)
 						Statistics_Log("WEAPON EVENT -> %s | server fire event (not per-shot attribution)", Weapon_Name ? Weapon_Name : "unknown");
 					}
 				}
-				if (Is_Enemy(Shooter_Number) == 1)
+				if (Is_Enemy(Shooter_Number) == 1 && strcmp(Name, "weapon_fire") == 0)
 				{
 					Anti_Bruteforce_Pending_Switch = 1;
 
@@ -683,7 +695,20 @@ void Event_Processor_Handle(void* Event)
 
 					if (Shooter_Number > 0 && Shooter_Number < 65)
 					{
-						Players_Data[Shooter_Number].Fire_Real_Time = (*(Global_Variables_Structure**)607726732)->Real_Time;
+                        const float Now = (*(Global_Variables_Structure**)607726732)->Real_Time;
+                        const float Previous = Players_Data[Shooter_Number].Fire_Real_Time;
+                        const bool Has_Previous = Previous > 0.f && Now >= Previous;
+                        const float Gap = Has_Previous ? (Now - Previous) * 1000.f : -1.f;
+                        void** Table = *(void***)Event;
+                        if (Table[1] == (void*)537579280 && Table[6] == (void*)537579136)
+                        {
+                            using Get_String = const char*(__thiscall*)(void*, const char*, const char*);
+                            const char* Weapon_Name = Get_String(Table[8])(Event, "weapon", "unknown");
+                            Statistics_Log("ENEMY FIRE CADENCE -> #%d | weapon %s | event arrival gap %.0f ms | %s | arrival timing is not server shot timing",
+                                Shooter_Number, Weapon_Name ? Weapon_Name : "unknown", Gap,
+                                !Has_Previous ? "first/reset" : Gap == 0.f ? "batched events" : "separate arrivals");
+                        }
+                        Players_Data[Shooter_Number].Fire_Real_Time = Now;
 					}
 				}
 			}

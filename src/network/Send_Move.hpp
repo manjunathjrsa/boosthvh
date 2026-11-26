@@ -68,6 +68,7 @@ void Redirected_Send_Move()
 		if (Write_Command_Type(604533440)(*(void**)540494868, (void*)((unsigned __int32)&Message + 52), From_Command_Number, To_Command_Number, nullptr) == 0)
 		{
 			Statistics_Log("SHOT DELIVERY -> command serialization failed at %d; packet not submitted", To_Command_Number);
+            Anti_Aim_Animation.Reset();
             if (V7_Shift.In_Burst) V7_Shift.Fail("command serialization failed");
 			return;
 		}
@@ -98,7 +99,12 @@ void Redirected_Send_Move()
     {
         Statistics_On_Send(Submitted_Context.Origin, Submitted_Context.Choked);
         Submitted_Context.Send_Distance = Statistics_Last_Send_Distance;
+        Statistics_Last_Defense_Context = Submitted_Context;
         Defense_Packet_History.Record_Context(Submitted_Context);
+    }
+    else if (Defense_Submissions.Staging(Submitted_Time))
+    {
+        ++Statistics_Sends_Unmatched;
     }
     V7_Shift.Serialized(First_Command_Number, Next_Command_Number - 1,
         (*(Global_Variables_Structure**)607726732)->Real_Time);

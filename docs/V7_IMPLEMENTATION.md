@@ -1,8 +1,10 @@
 # V7.0 implementation — 25 November 2026
 
-For the current v7.2 release, see [Insomnia circle strafe](V7_2_INSOMNIA_CIRCLE.md)
+For the v7.2 movement changes, see [Insomnia circle strafe](V7_2_INSOMNIA_CIRCLE.md)
 and [v7.1 performance changes](V7_1_MOVEMENT_PERFORMANCE.md).
-In particular, shifts now default off; the settings below describe the v7.0 baseline.
+Current v7.6.23 enables staged automatic shift trials up to 21 extra commands.
+See [current configuration](CONFIGURATION.md) for defaults and rollback.
+The settings below describe the v7.0 baseline.
 
 This release implements the GUI, aiming/resolver, anti-aim and network plan in the
 existing CS:S v34 client. Compilation and static source/binary inspection are the

@@ -14,6 +14,7 @@ struct Fakelag_Structure
 	__int8 Predicted_Send_Packet;
 
 	__int8 Hide_Shot_Active;
+    int Planned_Choke = 0;
 
 	// Local_Networked_Origin before this command: Hide_Shot puts it back when it turns a send into a choke
 
@@ -100,6 +101,17 @@ void Fakelag_Decide(void* Local_Player, float* Local_Origin, float* Local_Previo
 			Lag_Exploit_Logged = Lag_Exploit_Active;
 
 			Statistics_Log("LAG EXPLOIT -> %s", Lag_Exploit_Active == 1 ? "on: random packet groups, no early send at 64 units" : (Interface_Lag_Exploit.Integer == 1 ? "off: needs Alternative 1" : "off"));
+		}
+
+		static __int32 Send_After_Shot_Logged = -1;
+
+		if (Interface_Send_After_Shot.Integer != Send_After_Shot_Logged)
+		{
+			Send_After_Shot_Logged = Interface_Send_After_Shot.Integer;
+
+			Statistics_Log("SEND AFTER SHOT -> %d | %s", Send_After_Shot_Logged, Send_After_Shot_Logged == 1
+				? "the command after a shot is sent on its own (v7.6.18 behaviour, 1-command packet)"
+				: "the command after a shot starts a normal packet group");
 		}
 	}
 
@@ -269,9 +281,17 @@ void Fakelag_Decide(void* Local_Player, float* Local_Origin, float* Local_Previo
 	}
 	else
 	{
+		// The previous command fired (the aimbot leaves Send_Packet at 2). Send_After_Shot 1 also sends this
+		// command on its own; 0 lets it start a normal packet group (Extended_Interface.hpp has the numbers).
+
 		if (Send_Packet == 2)
 		{
-			goto Send_Packet_Label;
+			if (Interface_Send_After_Shot.Integer == 1)
+			{
+				goto Send_Packet_Label;
+			}
+
+			Send_Packet = 0;
 		}
 
 		if (Force_Send_Packet == 1)
@@ -318,6 +338,7 @@ void Fakelag_Decide(void* Local_Player, float* Local_Origin, float* Local_Previo
 	}
 
 	Fakelag->Predicted_Send_Packet = Predicted_Send_Packet;
+    Fakelag->Planned_Choke = std::clamp(Maximum_Choked_Commands, 1, 21);
 
 	Fakelag->Hide_Shot_Active = Hide_Shot_Active;
 

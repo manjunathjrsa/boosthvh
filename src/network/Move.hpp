@@ -239,8 +239,8 @@ void Redirected_Move(float Unknown_Parameter, __int8 Final)
     auto* V7_Player = *reinterpret_cast<void**>(607867332);
     auto* V7_Globals = *reinterpret_cast<Global_Variables_Structure**>(607726732);
     V7_Shift.Mode = std::clamp(Interface_V7_Shift_Mode.Integer, 0, 3);
-    V7_Shift.Maximum = std::clamp(Interface_V7_Shift_Maximum.Integer, 0, 14);
-    if (V7_Shift.Clean >= 3 && V7_Shift.Target() < V7_Shift.Maximum && V7_Shift.Stage < 3)
+    V7_Shift.Maximum = std::clamp(Interface_V7_Shift_Maximum.Integer, 0, 21);
+    if (V7_Shift.Clean >= 3 && V7_Shift.Target() < V7_Shift.Maximum && V7_Shift.Stage < 4)
     { ++V7_Shift.Stage; V7_Shift.Clean = 0; V7_Shift.Charge = 0; V7_Shift.Armed = false; }
     V7_Shift.Interval = V7_Globals->Interval_Per_Tick;
     V7_Shift.Tick(V7_Globals->Real_Time);

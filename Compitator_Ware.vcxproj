@@ -98,6 +98,7 @@
     <ClInclude Include="src\aim\Lag_Records.hpp" />
     <ClInclude Include="src\aim\Offline_Resolver_Model.hpp" />
     <ClInclude Include="src\aim\Offline_Resolver_Policy.hpp" />
+    <ClInclude Include="src\aim\Resolver_Pose_Evidence.hpp" />
     <ClInclude Include="src\aim\V7_Spread.hpp" />
     <ClInclude Include="src\aim\Weapon_Aim_Policy.hpp" />
     <ClInclude Include="src\aim\Weapon_Spread.hpp" />
@@ -133,6 +134,7 @@
     <ClInclude Include="src\network\Read_Packets.hpp" />
     <ClInclude Include="src\network\Send_Datagram.hpp" />
     <ClInclude Include="src\network\Send_Move.hpp" />
+    <ClInclude Include="src\network\Shift_Controller.hpp" />
     <ClInclude Include="src\network\Write_Events.hpp" />
     <ClInclude Include="src\prediction\Compute_Torso_Rotation.hpp" />
     <ClInclude Include="src\prediction\Heading_Filter.hpp" />
@@ -144,12 +146,14 @@
     <ClInclude Include="src\prediction\Prediction_Poses.hpp" />
     <ClInclude Include="src\prediction\Prediction_Recovery.hpp" />
     <ClInclude Include="src\prediction\Prediction_Timing.hpp" />
+    <ClInclude Include="src\prediction\Source_Animation_Model.hpp" />
     <ClInclude Include="src\prediction\Update_Animation.hpp" />
     <ClInclude Include="src\render\Draw_Crosshair.hpp" />
     <ClInclude Include="src\render\Hit_Marker.hpp" />
     <ClInclude Include="src\render\Menu.hpp" />
     <ClInclude Include="src\render\Menu_Render.hpp" />
     <ClInclude Include="src\render\Menu_Theme.hpp" />
+    <ClInclude Include="src\render\Hud_Layout.hpp" />
     <ClInclude Include="src\render\Paint_Traverse.hpp" />
     <ClInclude Include="src\render\Precache.hpp" />
     <ClInclude Include="src\render\Studio_Model.hpp" />

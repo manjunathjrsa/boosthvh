@@ -9,9 +9,33 @@ struct Anti_Aim_Pattern_Config
     float Yaw_Range = 25.f;
     float Spin_Step = 35.f;
     int Desync_Mode = 0; // 0 inherited, 1 alternate, 2 three-way, 3 random, 4 four-way, 5 pulse
-    float Minimum_Desync = 65.f;
+    float Minimum_Desync = 45.f;
     float Maximum_Desync = 90.f;
 };
+
+// Joint yaw/magnitude profiles use the configured limits. Each arm is graded
+// together through submitted packet history, separately from yaw-only mode 10.
+inline void Anti_Aim_Defense_Profile(Anti_Aim_Pattern_Config& config, int arm, float interval = .01f)
+{
+    const int modes[4] = {9, 8, 6, 3};
+    const float yaw_scale[4] = {1.f, .6f, .8f, 1.f};
+    arm = std::clamp(arm, 0, 3);
+    const float low = Combat_Angle_Finite(config.Minimum_Desync) ? std::clamp(config.Minimum_Desync, 0.f, 90.f) : 45.f;
+    const float high = Combat_Angle_Finite(config.Maximum_Desync) ? std::clamp(config.Maximum_Desync, 0.f, 90.f) : 90.f;
+    const float minimum = (std::min)(low, high), maximum = (std::max)(low, high);
+    // At 100 tick the 82.8..90 band collapses toward a 90-degree output on
+    // send. Three arms explore a continuous interior band, with a separate
+    // maximum-angle arm so feedback can still choose the endpoint.
+    const float tick = Combat_Angle_Finite(interval) && interval > 0.f && interval <= .05f ? interval : .01f;
+    const float continuous_limit = (std::min)(80.f, 90.f - 720.f * tick - 2.f);
+    const float interior = (std::max)(minimum, (std::min)(maximum, continuous_limit));
+    const float middle = (minimum + interior) * .5f;
+    config.Yaw_Mode = modes[arm];
+    config.Yaw_Range *= yaw_scale[arm];
+    config.Desync_Mode = 3;
+    config.Minimum_Desync = arm == 1 ? maximum : arm == 3 ? middle : minimum;
+    config.Maximum_Desync = arm == 1 ? maximum : arm == 2 ? middle : interior;
+}
 
 inline float Anti_Aim_Bounded(float value, float fallback, float low, float high)
 {
@@ -34,6 +58,7 @@ struct Anti_Aim_Patterns
     float Desync_Magnitude = -1.f;
     int Condition = 0;
     int Adaptive_Arm = -1;
+    int Adaptive_Family = 0;
     int Applied_Yaw_Mode = 0;
     float Held_Desync = 0.f;
     float Held_Pitch = 0.f;
@@ -41,7 +66,7 @@ struct Anti_Aim_Patterns
     unsigned int Remaining_Yaws = 0;
     int Previous_Yaw = -1;
 
-    void Reset() { Active = false; Groups = 0; Remaining_Yaws = 0; Previous_Yaw = -1; Adaptive_Arm = -1; Applied_Yaw_Mode = 0; Held_Desync = 0.f; Held_Pitch = 0.f; Desync_Commands = 0; }
+    void Reset() { Active = false; Groups = 0; Remaining_Yaws = 0; Previous_Yaw = -1; Adaptive_Arm = -1; Adaptive_Family = 0; Applied_Yaw_Mode = 0; Held_Desync = 0.f; Held_Pitch = 0.f; Desync_Commands = 0; }
     void Interrupt() { Active = false; }
     bool Begins(unsigned int command, int choked) const
     {
@@ -90,7 +115,11 @@ struct Anti_Aim_Patterns
                 }
                 default: Yaw_Shift = 0.f; break;
             }
-            float low = Anti_Aim_Bounded(config.Minimum_Desync, 65.f, 0.f, 90.f);
+            // Fast-math division can overshoot a configured endpoint by one
+            // float step (25 became 25.0000019 in the Win32 quarter pattern).
+            const float yaw_limit = config.Yaw_Mode == 4 ? 180.f : range;
+            Yaw_Shift = std::clamp(Yaw_Shift, -yaw_limit, yaw_limit);
+            float low = Anti_Aim_Bounded(config.Minimum_Desync, 45.f, 0.f, 90.f);
             float high = Anti_Aim_Bounded(config.Maximum_Desync, 90.f, 0.f, 90.f);
             if (low > high) std::swap(low, high);
             switch (config.Desync_Mode)
@@ -102,6 +131,7 @@ struct Anti_Aim_Patterns
                 case 5: Desync_Magnitude = phase % 3u == 0 ? high : low; break;
                 default: Desync_Magnitude = -1.f; break;
             }
+            Desync_Magnitude = std::clamp(Desync_Magnitude, -1.f, high);
         }
         Last_Command = command;
         Active = !sent;
