@@ -1,4 +1,4 @@
-#include "../Weapon_Aim_Policy.hpp"
+#include "../src/aim/Weapon_Aim_Policy.hpp"
 #include <cstdio>
 #include <cstdlib>
 void Check(bool value, const char* reason)

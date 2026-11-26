@@ -1,4 +1,4 @@
-#include "../Boost_Combat_Policy.hpp"
+#include "../src/aim/Boost_Combat_Policy.hpp"
 #include <cstdio>
 
 static int Checks;
@@ -236,7 +236,15 @@ int main()
 		const float Flat[3][4] = { { 1.f, 0.f, 0.f, 10.f }, { 0.f, 1.f, 0.f, 20.f }, { 0.f, 0.f, 1.f, 60.f } };
 		const float Flat_Kept = Head_Point_Height_Inside(Flat, Minimum, Maximum, Height_Of(Flat, .9f));
 		Check(Inside(Flat, Flat_Kept) && std::fabs(Flat_Kept - 63.2f) < 1e-4f, "head point: flat box unchanged");
-		Check(std::isfinite(Head_Point_Height_Inside(Tilted, Minimum, Maximum, NAN)), "head point: invalid height falls back to center");
+		const float Center_Z = Tilted[2][0] * 3.f + Tilted[2][3];
+		auto Center_Fallback = [&](float Height)
+		{
+			const float Result = Head_Point_Height_Inside(Tilted, Minimum, Maximum, Height);
+			return Combat_Angle_Finite(Result) && Result == Center_Z;
+		};
+		Check(Center_Fallback(NAN), "head point: NaN height returns the exact center");
+		Check(Center_Fallback(INFINITY), "head point: positive infinity returns the exact center");
+		Check(Center_Fallback(-INFINITY), "head point: negative infinity returns the exact center");
 	}
 
 	std::printf("%d checks, %d failures\n", Checks, Failures);

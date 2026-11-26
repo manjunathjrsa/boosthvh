@@ -6,7 +6,7 @@
 //
 // Build: clang++ -std=c++17 -O2 tests/resolver_prediction.cpp -o resolver_prediction.exe
 
-#include "../Boost_Combat_Policy.hpp"
+#include "../src/aim/Boost_Combat_Policy.hpp"
 #include <cstdio>
 #include <random>
 

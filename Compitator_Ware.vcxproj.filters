@@ -1,152 +1,249 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
-<Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+<?xml version='1.0' encoding='utf-8'?>
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003" ToolsVersion="4.0">
   <ItemGroup>
-    <Filter Include="Header++">
-      <UniqueIdentifier>{67DA6AB6-F800-4c08-8B7A-83BB121AAD01}</UniqueIdentifier>
-      <Extensions>rc;ico;cur;bmp;dlg;rc2;rct;bin;rgs;gif;jpg;jpeg;jpe;resx;tiff;tif;png;wav;mfcribbon-ms</Extensions>
+    <Filter Include="src">
+      <UniqueIdentifier>{34EF91A0-2E99-5173-B93B-60637269E146}</UniqueIdentifier>
     </Filter>
-    <Filter Include="C++">
-      <UniqueIdentifier>{4FC737F1-C7A5-4376-A066-2A32D752A2FF}</UniqueIdentifier>
-      <Extensions>cpp;c;cc;cxx;c++;cppm;ixx;def;odl;idl;hpj;bat;asm;asmx</Extensions>
+    <Filter Include="src\aim">
+      <UniqueIdentifier>{FAC90C38-9D79-5A8F-8468-BFBAFF975AAC}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="src\anti_aim">
+      <UniqueIdentifier>{BDA8C0CF-927F-5168-BE9D-FEB2C52CE12B}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="src\core">
+      <UniqueIdentifier>{6378827E-0DAD-5EAD-ACD6-C1A2A78ACB98}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="src\diagnostics">
+      <UniqueIdentifier>{CB000E8C-14B9-51C1-8FE8-2CDB7F5CB4F4}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="src\movement">
+      <UniqueIdentifier>{B40F8E54-91D1-5372-BEBD-909B96DC4CDB}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="src\network">
+      <UniqueIdentifier>{CCB3B168-EBE2-58B9-B3F5-E21588F58D5A}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="src\prediction">
+      <UniqueIdentifier>{EE010131-D475-567E-BA21-9E46611BCFE8}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="src\render">
+      <UniqueIdentifier>{7A02A6B2-CD9D-5F27-ABF0-F23E4373092A}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="third_party">
+      <UniqueIdentifier>{06686099-FB5A-57A5-B23B-C9AD7366F80E}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="third_party\Byte_Manager">
+      <UniqueIdentifier>{B7196753-E711-504C-9FC6-832275881A06}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="third_party\Redirection_Manager">
+      <UniqueIdentifier>{053FC885-1288-5090-A183-6A0F11CDAA76}</UniqueIdentifier>
     </Filter>
   </ItemGroup>
   <ItemGroup>
-    <ClCompile Include="Entry_Point.cpp">
-      <Filter>C++</Filter>
+    <ClCompile Include="src\Entry_Point.cpp">
+      <Filter>src</Filter>
     </ClCompile>
   </ItemGroup>
   <ItemGroup>
-    <ClInclude Include="Prediction_Poses.hpp">
-      <Filter>Header++</Filter>
+    <ClInclude Include="src\aim\Aimbot.hpp">
+      <Filter>src\aim</Filter>
     </ClInclude>
-    <ClInclude Include="V7_State.hpp"><Filter>Header++</Filter></ClInclude>
-    <ClInclude Include="V7_Utility_Keys.hpp"><Filter>Header++</Filter></ClInclude>
-    <ClInclude Include="V7_Features.hpp"><Filter>Header++</Filter></ClInclude>
-    <ClInclude Include="V7_Profiles.hpp"><Filter>Header++</Filter></ClInclude>
-    <ClInclude Include="V7_Spread.hpp"><Filter>Header++</Filter></ClInclude>
-    <ClInclude Include="Studio_Model.hpp"><Filter>Header++</Filter></ClInclude>
-    <ClInclude Include="Anti_Aim_Adaptive.hpp">
-      <Filter>Header++</Filter>
+    <ClInclude Include="src\aim\Autowall.hpp">
+      <Filter>src\aim</Filter>
     </ClInclude>
-    <ClInclude Include="Defense_Side.hpp">
-      <Filter>Header++</Filter>
+    <ClInclude Include="src\aim\Boost_Combat_Policy.hpp">
+      <Filter>src\aim</Filter>
     </ClInclude>
-    <ClInclude Include="Build_Check.hpp">
-      <Filter>Header++</Filter>
+    <ClInclude Include="src\aim\Bruteforce.hpp">
+      <Filter>src\aim</Filter>
     </ClInclude>
-    <ClInclude Include="Fakelag.hpp">
-      <Filter>Header++</Filter>
+    <ClInclude Include="src\aim\Combat_Angles.hpp">
+      <Filter>src\aim</Filter>
     </ClInclude>
-    <ClInclude Include="Aimbot.hpp">
-      <Filter>Header++</Filter>
+    <ClInclude Include="src\aim\Combat_Delivery.hpp">
+      <Filter>src\aim</Filter>
     </ClInclude>
-    <ClInclude Include="Draw_Crosshair.hpp">
-      <Filter>Header++</Filter>
+    <ClInclude Include="src\aim\Lag_Records.hpp">
+      <Filter>src\aim</Filter>
     </ClInclude>
-    <ClInclude Include="Extended_Interface.hpp">
-      <Filter>Header++</Filter>
+    <ClInclude Include="src\aim\Offline_Resolver_Model.hpp">
+      <Filter>src\aim</Filter>
     </ClInclude>
-    <ClInclude Include="Copy_Command.hpp">
-      <Filter>Header++</Filter>
+    <ClInclude Include="src\aim\Offline_Resolver_Policy.hpp">
+      <Filter>src\aim</Filter>
     </ClInclude>
-    <ClInclude Include="Post_Network_Data_Received.hpp">
-      <Filter>Header++</Filter>
+    <ClInclude Include="src\aim\V7_Spread.hpp">
+      <Filter>src\aim</Filter>
     </ClInclude>
-    <ClInclude Include="Send_Move.hpp">
-      <Filter>Header++</Filter>
+    <ClInclude Include="src\aim\Weapon_Aim_Policy.hpp">
+      <Filter>src\aim</Filter>
     </ClInclude>
-    <ClInclude Include="Weapon_Spread.hpp">
-      <Filter>Header++</Filter>
+    <ClInclude Include="src\aim\Weapon_Spread.hpp">
+      <Filter>src\aim</Filter>
     </ClInclude>
-    <ClInclude Include="Item_Post_Frame.hpp">
-      <Filter>Header++</Filter>
+    <ClInclude Include="src\anti_aim\Anti_Aim.hpp">
+      <Filter>src\anti_aim</Filter>
     </ClInclude>
-    <ClInclude Include="Interpolate.hpp">
-      <Filter>Header++</Filter>
+    <ClInclude Include="src\anti_aim\Anti_Aim_Adaptive.hpp">
+      <Filter>src\anti_aim</Filter>
     </ClInclude>
-    <ClInclude Include="Priority.hpp">
-      <Filter>Header++</Filter>
+    <ClInclude Include="src\anti_aim\Anti_Aim_Patterns.hpp">
+      <Filter>src\anti_aim</Filter>
     </ClInclude>
-    <ClInclude Include="Sounds.hpp">
-      <Filter>Header++</Filter>
+    <ClInclude Include="src\anti_aim\Anti_Bruteforce.hpp">
+      <Filter>src\anti_aim</Filter>
     </ClInclude>
-    <ClInclude Include="Event_Processor.hpp">
-      <Filter>Header++</Filter>
+    <ClInclude Include="src\anti_aim\Defense_History.hpp">
+      <Filter>src\anti_aim</Filter>
     </ClInclude>
-    <ClInclude Include="Update_Animation.hpp">
-      <Filter>Header++</Filter>
+    <ClInclude Include="src\anti_aim\Defense_Side.hpp">
+      <Filter>src\anti_aim</Filter>
     </ClInclude>
-    <ClInclude Include="Compute_Torso_Rotation.hpp">
-      <Filter>Header++</Filter>
+    <ClInclude Include="src\anti_aim\Fake_Duck.hpp">
+      <Filter>src\anti_aim</Filter>
     </ClInclude>
-    <ClInclude Include="Shutdown.hpp">
-      <Filter>Header++</Filter>
+    <ClInclude Include="src\anti_aim\Fakelag.hpp">
+      <Filter>src\anti_aim</Filter>
     </ClInclude>
-    <ClInclude Include="Bruteforce.hpp">
-      <Filter>Header++</Filter>
+    <ClInclude Include="src\anti_aim\Pose_Break.hpp">
+      <Filter>src\anti_aim</Filter>
     </ClInclude>
-	<ClInclude Include="Boost_Combat_Policy.hpp">
-	  <Filter>Header++</Filter>
-	</ClInclude>
-    <ClInclude Include="Anti_Bruteforce.hpp">
-      <Filter>Header++</Filter>
+    <ClInclude Include="src\core\Build_Check.hpp">
+      <Filter>src\core</Filter>
     </ClInclude>
-    <ClInclude Include="Hit_Marker.hpp">
-      <Filter>Header++</Filter>
+    <ClInclude Include="src\core\Extended_Interface.hpp">
+      <Filter>src\core</Filter>
     </ClInclude>
-    <ClInclude Include="Visuals.hpp">
-      <Filter>Header++</Filter>
+    <ClInclude Include="src\core\Priority.hpp">
+      <Filter>src\core</Filter>
     </ClInclude>
-    <ClInclude Include="Paint_Traverse.hpp">
-      <Filter>Header++</Filter>
+    <ClInclude Include="src\core\Shutdown.hpp">
+      <Filter>src\core</Filter>
     </ClInclude>
-    <ClInclude Include="Menu.hpp">
-      <Filter>Header++</Filter>
+    <ClInclude Include="src\core\Sounds.hpp">
+      <Filter>src\core</Filter>
     </ClInclude>
-    <ClInclude Include="Statistics.hpp">
-      <Filter>Header++</Filter>
+    <ClInclude Include="src\core\V7_Features.hpp">
+      <Filter>src\core</Filter>
     </ClInclude>
-    <ClInclude Include="Autowall.hpp">
-      <Filter>Header++</Filter>
+    <ClInclude Include="src\core\V7_Profiles.hpp">
+      <Filter>src\core</Filter>
     </ClInclude>
-    <ClInclude Include="Lag_Records.hpp">
-      <Filter>Header++</Filter>
+    <ClInclude Include="src\core\V7_State.hpp">
+      <Filter>src\core</Filter>
     </ClInclude>
-    <ClInclude Include="Anti_Aim.hpp">
-      <Filter>Header++</Filter>
+    <ClInclude Include="src\core\V7_Utility_Keys.hpp">
+      <Filter>src\core</Filter>
     </ClInclude>
-    <ClInclude Include="Strafe.hpp">
-      <Filter>Header++</Filter>
+    <ClInclude Include="src\diagnostics\Path_Log.hpp">
+      <Filter>src\diagnostics</Filter>
     </ClInclude>
-    <ClInclude Include="Write_Events.hpp">
-      <Filter>Header++</Filter>
+    <ClInclude Include="src\diagnostics\Statistics.hpp">
+      <Filter>src\diagnostics</Filter>
     </ClInclude>
-    <ClInclude Include="Setup_Move.hpp">
-      <Filter>Header++</Filter>
+    <ClInclude Include="src\movement\Fall_Damage.hpp">
+      <Filter>src\movement</Filter>
     </ClInclude>
-    <ClInclude Include="Finish_Move.hpp">
-      <Filter>Header++</Filter>
+    <ClInclude Include="src\movement\Finish_Move.hpp">
+      <Filter>src\movement</Filter>
     </ClInclude>
-    <ClInclude Include="Fall_Damage.hpp">
-      <Filter>Header++</Filter>
+    <ClInclude Include="src\movement\Item_Post_Frame.hpp">
+      <Filter>src\movement</Filter>
     </ClInclude>
-    <ClInclude Include="Precache.hpp">
-      <Filter>Header++</Filter>
+    <ClInclude Include="src\movement\Setup_Move.hpp">
+      <Filter>src\movement</Filter>
     </ClInclude>
-    <ClInclude Include="Packet_Start.hpp">
-      <Filter>Header++</Filter>
+    <ClInclude Include="src\movement\Strafe.hpp">
+      <Filter>src\movement</Filter>
     </ClInclude>
-    <ClInclude Include="Read_Packets.hpp">
-      <Filter>Header++</Filter>
+    <ClInclude Include="src\network\Copy_Command.hpp">
+      <Filter>src\network</Filter>
     </ClInclude>
-    <ClInclude Include="Move.hpp">
-      <Filter>Header++</Filter>
+    <ClInclude Include="src\network\Event_Processor.hpp">
+      <Filter>src\network</Filter>
     </ClInclude>
-    <ClInclude Include="Send_Datagram.hpp">
-      <Filter>Header++</Filter>
+    <ClInclude Include="src\network\Move.hpp">
+      <Filter>src\network</Filter>
     </ClInclude>
-    <ClInclude Include="Post_Data_Update.hpp">
-      <Filter>Header++</Filter>
+    <ClInclude Include="src\network\Packet_Start.hpp">
+      <Filter>src\network</Filter>
+    </ClInclude>
+    <ClInclude Include="src\network\Read_Packets.hpp">
+      <Filter>src\network</Filter>
+    </ClInclude>
+    <ClInclude Include="src\network\Send_Datagram.hpp">
+      <Filter>src\network</Filter>
+    </ClInclude>
+    <ClInclude Include="src\network\Send_Move.hpp">
+      <Filter>src\network</Filter>
+    </ClInclude>
+    <ClInclude Include="src\network\Write_Events.hpp">
+      <Filter>src\network</Filter>
+    </ClInclude>
+    <ClInclude Include="src\prediction\Compute_Torso_Rotation.hpp">
+      <Filter>src\prediction</Filter>
+    </ClInclude>
+    <ClInclude Include="src\prediction\Heading_Filter.hpp">
+      <Filter>src\prediction</Filter>
+    </ClInclude>
+    <ClInclude Include="src\prediction\Interpolate.hpp">
+      <Filter>src\prediction</Filter>
+    </ClInclude>
+    <ClInclude Include="src\prediction\Motion_Window.hpp">
+      <Filter>src\prediction</Filter>
+    </ClInclude>
+    <ClInclude Include="src\prediction\Post_Data_Update.hpp">
+      <Filter>src\prediction</Filter>
+    </ClInclude>
+    <ClInclude Include="src\prediction\Post_Network_Data_Received.hpp">
+      <Filter>src\prediction</Filter>
+    </ClInclude>
+    <ClInclude Include="src\prediction\Prediction_Calibration.hpp">
+      <Filter>src\prediction</Filter>
+    </ClInclude>
+    <ClInclude Include="src\prediction\Prediction_Poses.hpp">
+      <Filter>src\prediction</Filter>
+    </ClInclude>
+    <ClInclude Include="src\prediction\Prediction_Recovery.hpp">
+      <Filter>src\prediction</Filter>
+    </ClInclude>
+    <ClInclude Include="src\prediction\Prediction_Timing.hpp">
+      <Filter>src\prediction</Filter>
+    </ClInclude>
+    <ClInclude Include="src\prediction\Update_Animation.hpp">
+      <Filter>src\prediction</Filter>
+    </ClInclude>
+    <ClInclude Include="src\render\Draw_Crosshair.hpp">
+      <Filter>src\render</Filter>
+    </ClInclude>
+    <ClInclude Include="src\render\Hit_Marker.hpp">
+      <Filter>src\render</Filter>
+    </ClInclude>
+    <ClInclude Include="src\render\Menu.hpp">
+      <Filter>src\render</Filter>
+    </ClInclude>
+    <ClInclude Include="src\render\Menu_Render.hpp">
+      <Filter>src\render</Filter>
+    </ClInclude>
+    <ClInclude Include="src\render\Menu_Theme.hpp">
+      <Filter>src\render</Filter>
+    </ClInclude>
+    <ClInclude Include="src\render\Paint_Traverse.hpp">
+      <Filter>src\render</Filter>
+    </ClInclude>
+    <ClInclude Include="src\render\Precache.hpp">
+      <Filter>src\render</Filter>
+    </ClInclude>
+    <ClInclude Include="src\render\Studio_Model.hpp">
+      <Filter>src\render</Filter>
+    </ClInclude>
+    <ClInclude Include="src\render\Visuals.hpp">
+      <Filter>src\render</Filter>
+    </ClInclude>
+    <ClInclude Include="third_party\Byte_Manager\Byte_Manager.hpp">
+      <Filter>third_party\Byte_Manager</Filter>
+    </ClInclude>
+    <ClInclude Include="third_party\Redirection_Manager\Redirection_Manager.hpp">
+      <Filter>third_party\Redirection_Manager</Filter>
     </ClInclude>
   </ItemGroup>
 </Project>

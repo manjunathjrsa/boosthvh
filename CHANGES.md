@@ -1,5 +1,38 @@
 # Changes compared to the original code
 
+## V7.6.13 - remaining review fixes and latest-log audit (26 November 2026)
+
+- Frozen shots are excluded from the no-feedback resolver rollback. They took
+  no angle step, so their timeout must not restore an old angle after a later
+  normal shot has advanced it. Registered frozen head hits retain their normal
+  feedback path.
+- The head-height fallback uses the existing volatile bit-based finite check
+  instead of `std::isfinite`, which can be folded to true under `/fp:fast`.
+  The head-point checks now require the exact box-center fallback for NaN and
+  both infinities, rather than accepting any finite output.
+- Prediction summaries report position/velocity mismatch snapshots separately
+  from tickbase differences without a position/velocity mismatch. Ammo, spawn
+  and tickbase differences are no longer all labeled rubber-banding. Audit
+  windows reset on session changes, clock rewind or logging changes; diagnostic
+  counting is skipped while statistics logging is off.
+- The newest available runtime log is v7.6.11, from 00:35:39 to 00:45:58 on
+  26 November, across sessions 2 and 3. It contains 31 shot outcomes: 4 head
+  contacts, 9 body contacts, 16 misses and 2 unknown outcomes; 7 reported kills
+  and 10 deaths. No frozen or extrapolated shots occurred, so this sample
+  cannot measure the reviewed fixes or prediction improvement. The audit and
+  source-log hash are in `Release/V7_6_13_LOG_BASELINE.json`.
+- Fifty fully foreground performance windows had median 68.5 FPS (37-142).
+  The largest sampled Move stall was 55.04 ms entirely in native packet
+  processing, with zero measured hook time. Aim scans and batched UI work were
+  small in representative windows. These mixed workloads are observations,
+  not a controlled FPS comparison; no FPS or hit-rate gain is claimed.
+- Version labels and README now identify v7.6.13. Build:
+  `Release/Compitator_Ware_v7_6_13.cpl`; hashes, validation and main/latest copy
+  status: `Release/V7_6_13_BUILD_MANIFEST.json`. V7.6.12 remains available for
+  rollback. Validation is compilation/linking and static/compile-only review,
+  including the Release finite guard. No gameplay, simulator or regression
+  executable was run.
+
 ## V7.6.12 - review fixes: frozen shots, led head point, 0-ack prediction compare (built on v7.6.11)
 
 From an outside review of the recent changes. Each point was checked against the code before changing it.
@@ -245,7 +278,7 @@ auto-stop/auto-peek yield to held bhop input. The accepted C-circle algorithm
 is retained. Curve fitting runs only when extrapolation needs it, local player
 updates bypass opponent motion tracking, and rounded UI strips use the verified
 native rectangle-array method with a legacy fallback.
-[Log evidence and implementation details](V7_6_BHOP_PERFORMANCE.md).
+[Log evidence and implementation details](docs/V7_6_BHOP_PERFORMANCE.md).
 
 ## V7.5 - fixes from the latest combat log
 
@@ -258,7 +291,7 @@ checks count stationary updates consistently and calibrate only matched packet
 counts. Native SetupMove now preserves server-provided max speed and base
 velocity. Air-acceleration reads accept large finite boost values and report
 specific failure reasons. Aim-wait logs distinguish range, rhythm and timing.
-[Evidence, limits and build details](V7_5_LOG_FIXES.md).
+[Evidence, limits and build details](docs/V7_5_LOG_FIXES.md).
 
 ## V7.4 — repair V/P hotkeys
 
@@ -267,7 +300,7 @@ the alias toggle with actual native camera-state dispatch and added direct
 window-event/frame-poll input handling, shared edge detection and action logs.
 Native bindings are refreshed from the game thread using the unrestricted
 command path. P requests `cl_cmdrate 1` and reads back the client value instead
-of claiming that an unclamped value was applied. [Details](V7_4_HOTKEY_FIX.md).
+of claiming that an unclamped value was applied. [Details](docs/V7_4_HOTKEY_FIX.md).
 
 ## V7.3 — requested key bindings
 
@@ -281,14 +314,14 @@ console/chat behavior. Menu, HUD and startup markers identify v7.3.
 Replaced the v7.1 circle controller with accumulated movement yaw, a speed-based
 step and fixed sidemove adapted from the supplied Insomnia source. Its horizontal
 obstacle lookahead uses bounded traces/cache work. Previous HUD/menu performance
-changes remain. [Reference, integration details and validation](V7_2_INSOMNIA_CIRCLE.md).
+changes remain. [Reference, integration details and validation](docs/V7_2_INSOMNIA_CIRCLE.md).
 
 ## V7.1 — circle strafe and frame time
 
 Reworked Source-based circle steering, input ownership and bounded swept-hull
 planning. Reduced closed-menu, HUD and text-measurement work; fixed movement
 intent ordering for peek/stop. Shifts now default off after the logged -15 tick
-combat correction. See [evidence, controls and limits](V7_1_MOVEMENT_PERFORMANCE.md).
+combat correction. See [evidence, controls and limits](docs/V7_1_MOVEMENT_PERFORMANCE.md).
 Validation is build/static inspection only; live FPS and movement remain unmeasured.
 
 ## V7.0 — 25 November 2026
@@ -299,7 +332,7 @@ epoch-checked resolver feedback, evidence-ranked and rotating alternate probes,
 manual/inverter binds, bounded cover caching and jitter-aware timing snapshots.
 Added optional braking/scope/peek/spread scoring and experimental staged command
 shifts with acknowledgement/prediction checks and automatic rollback. Details,
-defaults, build command and limits: [V7 implementation](V7_IMPLEMENTATION.md).
+defaults, build command and limits: [V7 implementation](docs/V7_IMPLEMENTATION.md).
 Validation for this release is build/static inspection only. No live accuracy,
 FPS or exploit-support improvement is claimed from this build.
 

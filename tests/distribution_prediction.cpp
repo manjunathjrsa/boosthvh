@@ -9,7 +9,7 @@
 #include <cstdlib>
 #include <random>
 
-#include "../Boost_Combat_Policy.hpp"
+#include "../src/aim/Boost_Combat_Policy.hpp"
 
 static int Checks;
 

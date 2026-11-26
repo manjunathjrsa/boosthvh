@@ -49,7 +49,7 @@ unsigned __int32 Anti_Aim_Random_U32()
 	return Test_Random_State;
 }
 
-#include "../Pose_Break.hpp"
+#include "../src/anti_aim/Pose_Break.hpp"
 
 // Break_Lag (Pose_Break.hpp, forty-second round): its setting and log line live in Extended_Interface / Statistics
 
@@ -59,7 +59,7 @@ void Statistics_Log(const char*, ...)
 {
 }
 
-#include "../Fake_Duck.hpp"
+#include "../src/anti_aim/Fake_Duck.hpp"
 
 static int Checks;
 

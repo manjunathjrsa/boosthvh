@@ -1,4 +1,4 @@
-#include "../Offline_Resolver_Policy.hpp"
+#include "../src/aim/Offline_Resolver_Policy.hpp"
 #include <cassert>
 #include <cstdio>
 int main()

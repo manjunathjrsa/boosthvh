@@ -1,22 +1,19 @@
-﻿# Build output and logs. Release/*.cpl is kept so every built version stays available.
-Release/*
-!Release/*.cpl
-Debug/
-Compitator_Ware/Release/
-Compitator_Ware/Debug/
-
-# Intermediate files
+# Only the selected current and best binaries are versioned.
+/Release/*
+!/Release/Compitator_Ware.cpl
+!/Release/Compitator_Ware_v7_6_1_BEST.cpl
+/build/
+/logs/
+/Debug/
+/.vs/
+*.user
 *.obj
 *.exe
+*.dll
 *.lib
 *.pdb
 *.ilk
 *.exp
 __pycache__/
-
-# Logs (contain other players' names)
+*.pyc
 *_Log*.txt
-
-# Visual Studio
-.vs/
-*.user
