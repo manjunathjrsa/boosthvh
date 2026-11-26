@@ -27,12 +27,14 @@ struct Target_Structure
 	// commands (AirStuck) and keeps him where I see him (Copy_Command.hpp)
 
 	__int8 Frozen;
+    bool Threat;
 };
 
 std::vector<Target_Structure> Sorted_Target_List;
 
 void Aimbot_Scan_And_Fire(Command_Structure* Command, void* Local_Player, void* Weapon, Global_Variables_Structure* Global_Variables, float* Local_Origin, float Latency, float Interpolation_Time, float Lead_Air_Accelerate, __int8 Records_Enabled, __int8 Hide_Shot_Active, float* Previous_Networked_Origin, __int8& Send_Packet, __int8& Force_Send_Packet, __int8& In_Attack, auto& Angle_Vectors, auto& Vector_Normalize, auto& Compress_Angle, auto& Record_Valid, auto& Record_Tick)
 {
+	double Scan_Start = Statistics_Perf_Now();
 	size_t Target_Number = 0;
 	unsigned int Rejected = 0;
     Lag_Records_Scan_Diagnostics Record_Diagnostics;
@@ -45,28 +47,39 @@ void Aimbot_Scan_And_Fire(Command_Structure* Command, void* Local_Player, void* 
 	Get_Eye_Position_Type(604058320)(Local_Player, Eye_Position);
     float V7_Spread_Amount = 0.f;
     float V7_Forward[3]{}, V7_Right[3]{}, V7_Up[3]{};
+    Combat_Command_Spread_Sample Spread_Sample;
+    float Cached_Spread_Vector[3]{};
+    float Cached_Spread_Length = 0.f;
+    bool Spread_Vector_Ready = false;
 
-	auto Compensate_Angles = [&](float* Angles, float* Direction) -> void
+	auto Compensate_Angles = [&](float* Angles, float* Direction) -> bool
 	{
-		Weapon_Spread = -1.f;
+        V7_Spread_Amount = Spread_Sample.Get([&]()
+        {
+            Weapon_Spread = -1.f;
+            using Primary_Attack_Type = void(__thiscall**)(void* Weapon);
+            (*Primary_Attack_Type(*(unsigned __int32*)Weapon + 856))(Weapon);
+            const float Sample = Weapon_Spread;
+            Weapon_Spread = 0.f;
+            return Sample;
+        });
+        if (!Combat_Angle_Finite(V7_Spread_Amount) || V7_Spread_Amount < 0.f)
+        {
+            Combat_Block_Reason = "spread sample unavailable";
+            return false;
+        }
 
-		using Primary_Attack_Type = void(__thiscall**)(void* Weapon);
-
-		(*Primary_Attack_Type(*(unsigned __int32*)Weapon + 856))(Weapon);
-        V7_Spread_Amount = Weapon_Spread;
-
-		float Spread[3] =
-		{
-			-0.041726127f * Weapon_Spread,
-
-			-0.015735209f * Weapon_Spread,
-
-			1.f
-		};
-
-		Vector_Normalize(Spread);
-
-		float Length = 1.f - __builtin_powf(Spread[0], 2.f);
+        if (!Spread_Vector_Ready)
+        {
+            Cached_Spread_Vector[0] = -0.041726127f * V7_Spread_Amount;
+            Cached_Spread_Vector[1] = -0.015735209f * V7_Spread_Amount;
+            Cached_Spread_Vector[2] = 1.f;
+            Vector_Normalize(Cached_Spread_Vector);
+            Cached_Spread_Length = 1.f - Cached_Spread_Vector[0] * Cached_Spread_Vector[0];
+            Spread_Vector_Ready = true;
+        }
+        const float* Spread = Cached_Spread_Vector;
+        const float Length = Cached_Spread_Length;
 
 		float Forward[3];
 
@@ -113,7 +126,7 @@ void Aimbot_Scan_And_Fire(Command_Structure* Command, void* Local_Player, void* 
 			Direction[2] = Forward[2] + Spread[0] * Right[2] + Spread[1] * Up[2];
 		}
 
-		Weapon_Spread = 0.f;
+		return true;
 	};
 
 	using Get_Weapon_Data_Type = void*(__thiscall*)(void* Weapon);
@@ -130,20 +143,15 @@ void Aimbot_Scan_And_Fire(Command_Structure* Command, void* Local_Player, void* 
 	// Hitscan_Time_Limit (ms): once the scan has taken this long, the remaining targets only get
 	// their main point tested (one trace), not Body_Aim_Lethal and the hitscan points (up to 20)
 
-	double Scan_Start = Statistics_Perf_Now();
     Combat_Block_Reason = Sorted_Target_List.empty() ? "no target" : "geometry";
     Combat_Selected_Record_Age = -1;
     Combat_Selected_Context = -1;
 
 	auto Scan_Over_Limit = [&]() -> __int8
 	{
-		if (Interface_Hitscan_Time_Limit.Floating_Point <= 0.f)
-		{
-			return 0;
-		}
-
-		return Statistics_Perf_Now() - Scan_Start > Interface_Hitscan_Time_Limit.Floating_Point
-            || (V7_Shift.In_Burst && V7_Now_Ms() - V7_Shift.Scan_Start > 4.);
+        return Combat_Scan_Over_Budget(Statistics_Perf_Now() - Scan_Start,
+            Interface_Hitscan_Time_Limit.Floating_Point, V7_Shift.In_Burst,
+            V7_Shift.In_Burst ? V7_Now_Ms() - V7_Shift.Scan_Start : 0.);
 	};
 
 	Traverse_Sorted_Target_List_Label:
@@ -457,6 +465,7 @@ void Aimbot_Scan_And_Fire(Command_Structure* Command, void* Local_Player, void* 
 					// shoot the body only (hitscan fallback).
 
 					__int8 Record_Found = 0;
+                    bool Recovery_Probe = false;
 
 					__int8 Record_Override = 0;
 
@@ -534,8 +543,9 @@ void Aimbot_Scan_And_Fire(Command_Structure* Command, void* Local_Player, void* 
                                 {
                                     const int Candidate = (Lag_Records_Probe_Cursor[Record_Number] + Offset) % Count;
                                     if (Candidate == Record_Resolver) continue;
-                                    const float Score = Bruteforce_Resolver_Mean(Record_Number, Context, Aim_Player_Data->Yaw_State, Candidate)
-                                        / (1.f + .5f * Pending[Candidate] + .5f * Context_Pending[Candidate]);
+                                    const float Score = Lag_Records_Probe_History[Record_Number].Score(
+                                        Bruteforce_Resolver_Mean(Record_Number, Context, Aim_Player_Data->Yaw_State, Candidate),
+                                        Pending[Candidate], Context_Pending[Candidate], Candidate);
                                     if (Score > Best_Score) { Best_Score = Score; Best = Candidate; }
                                 }
                                 int Probes = 0;
@@ -551,7 +561,10 @@ void Aimbot_Scan_And_Fire(Command_Structure* Command, void* Local_Player, void* 
                                 }
                             }
                             if (Record_Found)
+                            {
+                                Recovery_Probe = Record_Aim.Candidate != Record_Resolver;
                                 Byte_Manager::Copy_Bytes(1, Target_Origin, sizeof(Target_Origin), Record_Aim.Point);
+                            }
                             else
                                 Head_Disallowed = V7_Effective.Coverage == 2;
                         }
@@ -840,7 +853,7 @@ void Aimbot_Scan_And_Fire(Command_Structure* Command, void* Local_Player, void* 
 
 					if (Skip_Target == 0)
 					{
-						Compensate_Angles(Angles, Direction);
+						if (!Compensate_Angles(Angles, Direction)) Skip_Target = 1;
 					}
 
 					// A record shot is checked with my hitbox math (the game's trace only knows where he is now),
@@ -854,7 +867,8 @@ void Aimbot_Scan_And_Fire(Command_Structure* Command, void* Local_Player, void* 
 						{
 							Vector_Normalize(Direction);
 
-							Can_Shoot = Record_Valid(Record_Aim.Simulation_Time) && Lag_Records_Verify(&Record_Aim, Eye_Position, Direction);
+							Can_Shoot = Record_Valid(Record_Aim.Simulation_Time) && Lag_Records_Verify(&Record_Aim, Eye_Position, Direction,
+                                Local_Player, Weapon, Target->Self, &Record_Diagnostics);
 
 							Autowall_Last_Damage = Record_Aim.Damage;
 
@@ -872,6 +886,12 @@ void Aimbot_Scan_And_Fire(Command_Structure* Command, void* Local_Player, void* 
                     {
                         auto Intersects = [&](float* Ray)
                         {
+                            if (!Aim_Body)
+                            {
+                                if (Record_Found)
+                                { float Distance; return Lag_Records_Head_First(Record_Aim.Record, Record_Aim.Candidate, Eye_Position, Ray, &Distance); }
+                                return V7_Model_Head_First(Model, Bones, Eye_Position, Ray);
+                            }
                             int Group = 0;
                             if (Record_Found)
                             { float Distance; Group = Lag_Records_First_Group(Record_Aim.Record, Record_Aim.Candidate, Eye_Position, Ray, &Distance); }
@@ -884,6 +904,15 @@ void Aimbot_Scan_And_Fire(Command_Structure* Command, void* Local_Player, void* 
 					if (Skip_Target == 0 && Can_Shoot == 0) Rejected |= 4;
 					if (Can_Shoot == 1)
 					{
+                        Statistics_Log("TARGET POLICY -> #%d | recent damage threat %d | weapon-specific rank %.2f | manual priority %d",
+                            Record_Number, Target->Threat, Target->Value, Target->Priority);
+                        if (Recovery_Probe)
+                        {
+                            auto& History = Lag_Records_Probe_History[Record_Number];
+                            Statistics_Log("RESOLVER RECOVERY -> #%d | candidate %d used %d of last %u probes | scheduling penalty only, no yaw evidence added",
+                                Record_Number, Record_Aim.Candidate, History.Uses(Record_Aim.Candidate), History.Count);
+                            History.Record(Record_Aim.Candidate);
+                        }
                         if (Record_Found == 1 && Record_Override == 0 && Lag_Records_Resolved(Target->Self, Record_Number))
                         {
                             const float Selected_Angle = Record_Aim.Record->Candidate_Angle[Record_Aim.Candidate];
@@ -1654,7 +1683,7 @@ void Aimbot_Scan_And_Fire(Command_Structure* Command, void* Local_Player, void* 
 				__builtin_atan2f(Direction[1], Direction[0]) * 180.f / 3.1415927f
 			};
 
-			Compensate_Angles(Angles, Direction);
+			if (!Compensate_Angles(Angles, Direction)) { Rejected |= 4; continue; }
             Vector_Normalize(Direction);
             const float Compensated_Pose_Score = Pose_Model_Active ? Pose_Model.Score(Eye_Position, Direction) : 0.f;
             if (V7_Effective.Spread > 0.f)
@@ -1666,6 +1695,7 @@ void Aimbot_Scan_And_Fire(Command_Structure* Command, void* Local_Player, void* 
                     for (int Axis = 0; Axis < 3; ++Axis) Translated_Eye[Axis] = Eye_Position[Axis] + Render_Origin[Axis] - Feet[Axis];
                     auto Intersects = [&](float* Ray)
                     {
+                        if (Lead_Head) return V7_Model_Head_First(Spread_Model, Bones, Translated_Eye, Ray);
                         const int Group = V7_Model_First_Group(Spread_Model, Bones, Translated_Eye, Ray);
                         return Lead_Head ? Group == 1 : Group >= 2 && Group <= 7;
                     };
@@ -1776,11 +1806,12 @@ int Valid = 0, Breaking = 0;
 	Breaking += Players_Data[Number].Will_Break != 0;
 		}
 Statistics_Log("AIM WAIT -> weapon ready | candidates %d | valid records %d | predicted breaks %d | extrapolate %d | record checks disabled %d | rejection mask %u over %u scans (1 record, 2 point, 4 ray, 8 no extrapolation, 16 confidence, 32 optional wait, 64 obstruction, 128 timing, 256 motion, 512 bones, 1024 range, 2048 rhythm) | no accepted aim point", (int)Sorted_Target_List.size(), Valid, Breaking, Interface_Extrapolate.Integer, Lag_Records_Auto_Off, Rejected_Since, Scans_Since);
-        Statistics_Log("AIM DETAIL -> last scan | poses searched %d | valid record visits %d | incompatible visits %d | geometric points %d | blocked world checks %d | low wall damage %d | full-coverage rejects %d | budget stops %d | engine check rejects %d | live point rejects %d",
+        Statistics_Log("AIM DETAIL -> last scan | poses searched %d | valid record visits %d | incompatible visits %d | geometric points %d | blocked world checks %d | low wall damage %d | full-coverage rejects %d | budget stops %d | engine check rejects %d | live point rejects %d | spread sampled %d valid %d",
             Record_Diagnostics.Pose_Searches, Record_Diagnostics.Valid_Records, Record_Diagnostics.Incompatible_Records,
             Record_Diagnostics.Geometry_Options, Record_Diagnostics.World_Blocked, Record_Diagnostics.Low_Damage,
             Record_Diagnostics.Coverage_Rejections, Record_Diagnostics.Budget_Stops, Record_Diagnostics.Engine_Disagreements,
-            Live_Point_Rejections);
+            Live_Point_Rejections, Spread_Sample.Sampled,
+            Spread_Sample.Sampled && Combat_Angle_Finite(Spread_Sample.Value) && Spread_Sample.Value >= 0.f);
 		Next_Wait_Log = Global_Variables->Real_Time + 5.f;
 	}
 

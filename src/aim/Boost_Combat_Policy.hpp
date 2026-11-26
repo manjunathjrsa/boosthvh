@@ -8,9 +8,16 @@
 // independent from engine addresses makes them testable without loading the game.
 namespace Boost_Combat_Policy
 {
-	inline bool Pitch_Feedback_Relevant(bool Extrapolated, bool Wall, int Hitgroup)
+	constexpr bool Confirmed_Head_Record_Contact(bool record, int age, bool extrapolated,
+        bool frozen, bool override_angle, int damage, int group)
 	{
-		return Hitgroup == 1 || (!Extrapolated && !Wall && (Hitgroup == 2 || Hitgroup == 3));
+        return record && age == 0 && !extrapolated && !frozen && !override_angle
+            && damage > 0 && group >= 2 && group <= 7;
+    }
+
+	constexpr bool Pitch_Feedback_Relevant(bool Extrapolated, bool Wall, int Hitgroup, bool Confirmed_Record = false)
+	{
+		return Hitgroup == 1 || (!Extrapolated && (!Wall || Confirmed_Record) && (Hitgroup == 2 || Hitgroup == 3));
 	}
 
 	inline bool Record_Layout_Compatible(unsigned int Stored, unsigned int Current, int Candidate, int Count)
@@ -101,13 +108,14 @@ namespace Boost_Combat_Policy
 		return Miss_Unknown;
 	}
 
-	inline bool Resolver_Feedback_Relevant(bool Body_Aim, bool Head_Hit, Miss_Reason Reason,
-		bool Record_Path, int Safe_Covered, int Safe_Total)
+	constexpr bool Resolver_Feedback_Relevant(bool Body_Aim, bool Head_Hit, Miss_Reason Reason,
+		bool Record_Path, int Safe_Covered, int Safe_Total, bool Confirmed_Record = false)
 	{
 		if (Body_Aim) return false;
 		if (Head_Hit) return true;
 		// Every tested yaw covered this point. A miss provides no evidence for choosing between those yaws.
 		if (Record_Path && Safe_Total > 0 && Safe_Covered >= Safe_Total) return false;
+		if (Confirmed_Record) return true; // Reached his body: a failed head hypothesis, not a lost wall shot.
 		return Reason == Miss_Resolver || Reason == Miss_Unknown;
 	}
 
@@ -216,9 +224,9 @@ namespace Boost_Combat_Policy
 	// 4 of 5 33%), while edge points sit about one unit from the box border (Hitscan_Point_Scale 0.7). The preference of
 	// the main point is now a tie breaker; the age penalty still makes the newest update win, as before.
 
-	inline float Record_Score_Weighted(float Preference, float Expected_Head, __int32 Age, __int8 Fired)
+	constexpr float Record_Score_Weighted(float Preference, float Expected_Head, __int32 Age, __int8 Fired, float Primary_Margin = 0.f)
 	{
-		return Preference * 0.25f + Expected_Head * 5.f - Age * 8.f + (Fired == 1 ? 0.5f : 0.f);
+		return Preference * 0.25f + Expected_Head * 5.f + Primary_Margin - Age * 8.f + (Fired == 1 ? 0.5f : 0.f);
 	}
 
 	// Forty-fourth round: how much the safe-point coverage counts in Record_Score_Weighted, by the pitch his bones are

@@ -98,7 +98,7 @@ struct Prediction_Poses
                 float minimum[3] = {Head_Minimum[0], Head_Minimum[1], Head_Minimum[2]};
                 float maximum[3] = {Head_Maximum[0], Head_Maximum[1], Head_Maximum[2]};
                 if (Lag_Records_Ray_Box(translated_eye, ray, Record->Matrix[yaw][Head], minimum, maximum) < 0.f) continue;
-                if (Lag_Records_First_Group(Record, yaw, translated_eye, ray, &distance) != 1) continue;
+                if (!Lag_Records_Head_First(Record, yaw, translated_eye, ray, &distance)) continue;
                 float head[1][3];
                 for (int axis = 0; axis < 3; ++axis)
                     head[0][axis] = Head_Center[yaw][axis] + Feet[time][axis] - Record->Origin[axis];

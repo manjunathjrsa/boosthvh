@@ -23,8 +23,10 @@ Interface_Structure Interface_V7_Left_Key, Interface_V7_Right_Key, Interface_V7_
 Interface_Structure Interface_V7_Bind_Toggle, Interface_V7_Weapon_Edit, Interface_V7_Spread_Minimum;
 Interface_Structure Interface_V7_Shift_Mode, Interface_V7_Shift_Maximum, Interface_V7_Network_Auto;
 Interface_Structure Interface_Utility_Third_Person, Interface_Utility_Command_Rate;
+Interface_Structure Interface_Utility_Network_Fast;
 void V7_Utility_Camera_Command();
 void V7_Utility_Rate_Command();
+void V7_Utility_Network_Fast_Command();
 
 Interface_Structure Interface_Commentator;
 
@@ -308,6 +310,7 @@ void Implement_Extended_Interface()
     Create_Interface(Pointer_Name(Interface_V7_Network_Auto), (char*)"1", nullptr);
     Create_Interface(&Interface_Utility_Third_Person, (char*)"cw_thirdperson_toggle", nullptr, (void*)V7_Utility_Camera_Command);
     Create_Interface(&Interface_Utility_Command_Rate, (char*)"cw_cmdrate_one", nullptr, (void*)V7_Utility_Rate_Command);
+    Create_Interface(&Interface_Utility_Network_Fast, (char*)"cw_network_fast", nullptr, (void*)V7_Utility_Network_Fast_Command);
     static char Weapon_Names[32][7][64];
     const char* Fields[7] = {"Enabled", "Damage", "Scale", "Coverage", "Spread", "Stop", "Scope"};
     for (int Weapon = 0; Weapon < 32; ++Weapon)
@@ -587,13 +590,13 @@ void Implement_Extended_Interface()
 
 	Create_Interface(Pointer_Name(Interface_Hit_Marker_Time), (char*)"1.5", nullptr);
 
-	Statistics_Log("COMPITATOR v7.6.13 -> frozen-shot timeouts preserve normal resolver state | fast-math-safe head-height fallback | separate position/velocity and tickbase diagnostics | head-only v7.6.12 baseline | v6.2 Space autostrafe | Insomnia C circle steering | break-lag jitter %d | compiled %s %s", Interface_Break_Lag_Jitter.Integer, __DATE__, __TIME__);
+	Statistics_Log("COMPITATOR v7.6.18 -> confirmed record-contact feedback without wall success bias | defensive history tied to serialized command submission | Network fast command-rate action with readback | head-only targeting retained | once-per-command spread and head-first culling | current-weapon ranking and exposure learning | v6.2 Space autostrafe | Insomnia C circle steering | break-lag jitter %d | compiled %s %s", Interface_Break_Lag_Jitter.Integer, __DATE__, __TIME__);
     Statistics_Log("V7 DEFAULTS -> shift mode %d maximum %d (local validation plus idle trials required; server effects unconfirmed) | spread minimum %.2f (private RNG verification required) | grounded stop %d scope %d peek key %d | jitter adaptation %d | session %u",
         Interface_V7_Shift_Mode.Integer, Interface_V7_Shift_Maximum.Integer, Interface_V7_Spread_Minimum.Floating_Point,
         Interface_V7_Auto_Stop.Integer, Interface_V7_Auto_Scope.Integer, Interface_V7_Auto_Peek_Key.Integer,
         Interface_V7_Network_Auto.Integer, V7_Session);
-    Statistics_Log("AIM POLICY -> head priority with lethal body fallback %d | optional wait %d ticks | hide shot %d | offline resolver %d",
-        Interface_Body_Aim_Lethal.Integer, Interface_Extrapolate_Wait_Ticks.Integer,
+    Statistics_Log("AIM POLICY -> head-only %d | lethal body fallback active %d | optional wait %d ticks | hide shot %d | offline resolver %d",
+        Headshot_Only_Active(), Interface_Body_Aim_Lethal.Integer && !Headshot_Only_Active(), Interface_Extrapolate_Wait_Ticks.Integer,
         Interface_Hide_Shot.Integer, Interface_Resolver_Offline_Mode.Integer);
     Statistics_Log("ADAPTIVE POLICY -> pose prediction %d (6 timing hypotheses, 3 proposed yaw centers) | yaw pattern %d (9 shuffled, 10 adaptive) | yaw states 0 steady 1 alternating 2 sweeping 3 irregular | modeled scores require live validation",
         Interface_Prediction_Poses.Integer, Interface_Yaw_Pattern.Integer);

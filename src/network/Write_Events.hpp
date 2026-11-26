@@ -19,6 +19,7 @@ void __thiscall Redirected_Write_Events(void* Unknown_Parameter_1, void* Unknown
     for (auto& weapon : V7_Weapons) weapon.Observed_Cycle = 0.f;
     Statistics_Log("V7 SESSION -> %u | raw network samples, pending shots, model epochs and shift observations reset", V7_Session);
     __builtin_memset(V7_Model_Epoch, 0, sizeof(V7_Model_Epoch));
+    for (auto& sequence : Combat_Resolver_Sequences) sequence = {};
     __builtin_memset(V7_Model_Headers, 0, sizeof(V7_Model_Headers));
     __builtin_memset(V7_Model_Sets, 0, sizeof(V7_Model_Sets));
 	// Pending commands and feedback cannot cross a server/map boundary.
@@ -57,7 +58,11 @@ void __thiscall Redirected_Write_Events(void* Unknown_Parameter_1, void* Unknown
 	Current_Weapon_Aim_Key = 0;
 	Anti_Aim_Reset_Patterns();
     Adaptive_Pattern_Learner.Reset();
+    Adaptive_Exposure_Learner.Reset();
+    Combat_Threat = {};
     Defense_Packet_History.Reset();
+    Defense_Submissions.Reset();
+    Statistics_Have_Submitted_Origin = false;
     Defense_Side_Results.Reset();
     __builtin_memset(Shots_At_Me, 0, sizeof(Shots_At_Me));
     Circle_Strafe_Was_Down = 0;

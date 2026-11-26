@@ -91,6 +91,15 @@ void Redirected_Send_Move()
 	using Send_Message_Type = void(__thiscall*)(void* Network_Channel, void* Message, void* Unknown_Parameter);
 
 	Send_Message_Type(537917776)(Network_Channel, &Message, nullptr);
+    Defense_Context Submitted_Context;
+    const float Submitted_Time = (*(Global_Variables_Structure**)607726732)->Real_Time;
+    if (Defense_Submissions.Submit((unsigned int)First_Command_Number, (unsigned int)Next_Command_Number,
+        Submitted_Time, Submitted_Context))
+    {
+        Statistics_On_Send(Submitted_Context.Origin, Submitted_Context.Choked);
+        Submitted_Context.Send_Distance = Statistics_Last_Send_Distance;
+        Defense_Packet_History.Record_Context(Submitted_Context);
+    }
     V7_Shift.Serialized(First_Command_Number, Next_Command_Number - 1,
         (*(Global_Variables_Structure**)607726732)->Real_Time);
 	for (int Index = 0; Index < Statistics_Pending_Count(); ++Index)

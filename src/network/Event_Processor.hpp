@@ -25,6 +25,8 @@ void Event_Reset_Connection(int Number)
 	Bruteforce_Reset_Player_History(Number);
     ++V7_Model_Epoch[Number]; V7_Model_Headers[Number] = V7_Model_Sets[Number] = 0;
     Adaptive_Pattern_Learner.Reset_Enemy(Number);
+    Adaptive_Exposure_Learner.Reset_Enemy(Number);
+    if (Combat_Threat.Target == Number) Combat_Threat = {};
     Defense_Side_Results.Reset_Enemy(Number);
     Event_Reset_Incoming_Shot(Number);
 	auto Priority = Players_Data[Number].Priority;
@@ -139,6 +141,8 @@ struct Shot_At_Me_Structure
     bool Packet_Known;
     Defense_Context Packet_Context;
     Defense_Side_Feedback Side_Feedback;
+    Anti_Aim_Pattern_Feedback Pattern_Feedback;
+    Anti_Aim_Pattern_Feedback Exposure_Feedback;
 };
 
 Shot_At_Me_Structure Shots_At_Me[65];
@@ -152,6 +156,7 @@ void Note_Shot_At_Me(__int32 Enemy, __int8 Hurt, float Distance, bool Head = fal
 {
     V7_Last_Incoming = (*(Global_Variables_Structure**)607726732)->Real_Time;
     if (Enemy <= 0 || Enemy >= 65) return;
+    if (Hurt && Damage > 0) Combat_Threat.Observe(Enemy, V7_Last_Incoming);
 	Shot_At_Me_Structure* Shot = &Shots_At_Me[Enemy];
 
 	if (Shot->Pending == 0)
@@ -165,6 +170,8 @@ void Note_Shot_At_Me(__int32 Enemy, __int8 Hurt, float Distance, bool Head = fal
         Shot->Feedback_Time = Statistics_Anti_Aim_Lag();
         Shot->Packet_Known = Defense_Packet_History.Find(Shot->Feedback_Time, Shot->Packet_Context, .25f);
         Shot->Side_Feedback.Capture(Defense_Packet_History, Shot->Feedback_Time);
+        Shot->Pattern_Feedback.Capture(Defense_Packet_History, Shot->Feedback_Time);
+        Shot->Exposure_Feedback.Capture_Exposure(Defense_Packet_History, Shot->Feedback_Time);
 	}
 
 	Shot->Hurt |= Hurt;
@@ -193,32 +200,34 @@ void Flush_Shots_At_Me()
 		if (Shot->Pending == 1)
 		{
 			Shot->Pending = 0;
-            const float Head = Shot->Head ? 1.f : 0.f;
+            const bool Body_Damage_Counts = Defense_Body_Damage_Counts(Headshot_Only_Active() != 0, Headshot_Only_Body_Kills);
+            const bool Failed = Defense_Failed(Shot->Head, Shot->Fatal, Shot->Hurt != 0, Body_Damage_Counts);
+            const float Risk = Failed ? 1.f : 0.f;
             Defense_Side_Results.Observe(Enemy, Shot->Side_Feedback, Shot->Head, Shot->Fatal,
-                Headshot_Only_Active() ? 0 : Shot->Damage);
+                Body_Damage_Counts ? Shot->Damage : 0);
+            Adaptive_Pattern_Learner.Observe(Enemy, Shot->Pattern_Feedback, Failed);
+            Adaptive_Exposure_Learner.Observe(Enemy, Shot->Exposure_Feedback, Failed);
             // Book shot and outcome together on the context captured at the
             // first incoming event. A later pattern or choke change cannot
             // split the denominator and its result between different arms.
             if (Shot->Packet_Known)
             {
                 const auto& Context = Shot->Packet_Context;
-                Adaptive_Pattern_Learner.Observe(Enemy, Context.Condition, Context.Pattern_Arm, 1.f, Head);
                 if (Context.Anti_Aim && !Context.Firing && Context.Choked >= 3)
                 {
-                    Anti_Aim_Learn(Enemy, Shot->Feedback_Time, 1.f, Head);
-                    const float Hit = Shot->Head || Shot->Fatal || (Shot->Hurt && !Headshot_Only_Active()) ? 1.f : 0.f;
-                    Break_Lag_Learn_Enemy(Enemy, Shot->Feedback_Time, Context.Speed, 1.f, Hit,
+                    Anti_Aim_Learn(Enemy, Shot->Feedback_Time, 1.f, Risk);
+                    Break_Lag_Learn_Enemy(Enemy, Shot->Feedback_Time, Context.Speed, 1.f, Risk,
                         Context.Slow_Arm, Context.Fast_Arm);
                     if (Context.Send_Distance <= 64.f && Context.Pose_Arm >= 0)
-                        Pose_Break_Learn(Shot->Feedback_Time, 1.f, Head, Context.Pose_Arm);
+                        Pose_Break_Learn(Shot->Feedback_Time, 1.f, Risk, Context.Pose_Arm);
                 }
             }
-            Statistics_Log("DEFENSE FEEDBACK -> #%d | historical packet %s | choked %d | firing %d | side mass negative %.2f positive %.2f unknown %.2f | head %d fatal %d damage %d",
+            Statistics_Log("DEFENSE FEEDBACK -> #%d | historical packet %s | choked %d | firing %d | side mass negative %.2f positive %.2f unknown %.2f | pattern known %.2f | head %d fatal %d damage %d | body damage counts %d | exposure known %.2f",
                 Enemy, Shot->Packet_Known ? "matched" : "unknown", Shot->Packet_Known ? Shot->Packet_Context.Choked : -1,
                 Shot->Packet_Known ? Shot->Packet_Context.Firing : -1,
                 Shot->Side_Feedback.Weight[0][0] + Shot->Side_Feedback.Weight[1][0] + Shot->Side_Feedback.Weight[2][0] + Shot->Side_Feedback.Weight[3][0],
                 Shot->Side_Feedback.Weight[0][1] + Shot->Side_Feedback.Weight[1][1] + Shot->Side_Feedback.Weight[2][1] + Shot->Side_Feedback.Weight[3][1],
-                1.f - Shot->Side_Feedback.Known, Shot->Head, Shot->Fatal, Shot->Damage);
+                1.f - Shot->Side_Feedback.Known, Shot->Pattern_Feedback.Known, Shot->Head, Shot->Fatal, Shot->Damage, Body_Damage_Counts, Shot->Exposure_Feedback.Known);
 
 			Statistics_On_Shot_At_Me(Enemy, Shot->Hurt, Shot->Distance, Shot->Packet_Known ? &Shot->Packet_Context : nullptr);
 
@@ -353,9 +362,12 @@ void Event_Processor_Handle(void* Event)
 						Path_Log_Reset(Victim_Number);
 						if (Victim_Number == Local_Number)
 						{
+                            Combat_Threat = {};
 							for (auto& Wait : Combat_Waits) Wait.Reset();
 							Break_Lag_History.Reset();
                             Defense_Packet_History.Reset();
+                            Defense_Submissions.Reset();
+                            Statistics_Have_Submitted_Origin = false;
                             V7_Shift.Reset(false);
                             V7_Peek.Reset();
                             __builtin_memset(Shots_At_Me, 0, sizeof(Shots_At_Me));
@@ -528,70 +540,46 @@ void Event_Processor_Handle(void* Event)
 							// The shot these events were credited to (Statistics_On_Local_Hurt / Kill above, by the bullet's ray):
 							// with several shots in flight it isn't the last one, and its angle is the one that hit
 
-							__int8 Credited = Credited_Shot != nullptr && Credited_Shot->Angle_Index >= 0;
-
-							// A successful body shot is not evidence that the head
-							// resolver angle was correct. Require a matched head attempt.
-							if (Credited_Shot != nullptr && Credited_Shot->Body == 0
-								&& Credited_Shot->Resolver_Revision == Bruteforce_Angles_Revision
-                                && Credited_Shot->Model_Epoch == V7_Model_Epoch[Victim_Number]
-								&& (Victim_Number == Recent_Player_Data_Number || Credited == 1))
-							{
-								__int8 Revert = 1;
-
-								Player_Data_Structure* Player_Data = &Players_Data[Victim_Number];
-
-								if (Name[7] == 'h')
-								{
-									if (Interface_Aim_Intersection.Integer == 0)
-									{
-										Revert = Get_Integer_Type(537579136)(Event, (char*)"hitgroup", nullptr);
-									}
-
-									if (Revert == 1)
-									{
-										if (Player_Data->Memory_Tolerance == 0)
-										{
-											if (Player_Data->Tolerance == Interface_Bruteforce_Tolerance.Integer)
-											{
-												// Back to the angle that shot was fired with (with Bruteforce_Adaptive that isn't always the previous one in the list)
-
-												Player_Data->Shots_Fired = (Credited == 1 ? Credited_Shot->Angle_Index : Bruteforce_Shot_Index[Victim_Number]) % Bruteforce_Angles_Count;
-											}
-											else
-											{
-												Player_Data->Tolerance = Interface_Bruteforce_Tolerance.Integer;
-											}
-										}
-									}
-								}
-								else
-								{
-									if (Interface_Bruteforce_Memory_Tolerance.Integer != 0)
-									{
-										if (Interface_Aim_Intersection.Integer == 0)
-										{
-											Revert = Get_Integer_Type(537579136)(Event, (char*)"headshot", nullptr);
-										}
-
-										if (Revert == 1)
-										{
-											if (Player_Data->Memory_Tolerance == 0)
-											{
-												Player_Data->Tolerance = 0;
-
-												Player_Data->Memorized_Y = Credited_Shot->Has_Angle == 1
-													? Credited_Shot->Angle : Bruteforce_Angles[Player_Data->Shots_Fired];
-											}
-
-											Player_Data->Memory_Tolerance = Interface_Bruteforce_Memory_Tolerance.Integer;
-                                            Player_Data->Memorized_Yaw_State = Credited_Shot->Target_Yaw_State;
-                                            Player_Data->Memorized_Context = Boost_Combat_Policy::Resolver_Context(
-                                                Credited_Shot->Target_Choked_Ticks, Credited_Shot->Target_Pitch, Credited_Shot->Target_Movement_Context);
-										}
-									}
-								}
-							}
+                            // Historical results still train their own tables in Statistics_Finalize_Shot.
+                            // Only a confirmed head hit from the current state may change the live angle;
+                            // intersection/body damage and no-choke hints do not prove a resolver hypothesis.
+                            if (Credited_Shot != nullptr && Victim_Number > 0 && Victim_Number < 65
+                                && Credited_Shot->Body == 0 && Credited_Shot->Has_Angle == 1
+                                && Credited_Shot->Head == 1 && Credited_Shot->Damage > 0
+                                && Credited_Shot->Ambiguous == 0 && Credited_Shot->Override == 0
+                                && Credited_Shot->Resolver_Revision == Bruteforce_Angles_Revision
+                                && Credited_Shot->Model_Epoch == V7_Model_Epoch[Victim_Number])
+                            {
+                                auto* Player_Data = &Players_Data[Victim_Number];
+                                const int Shot_Context = Boost_Combat_Policy::Resolver_Context(
+                                    Credited_Shot->Target_Choked_Ticks, Credited_Shot->Target_Pitch,
+                                    Credited_Shot->Target_Movement_Context);
+                                const int Current_Context = Boost_Combat_Policy::Resolver_Context(
+                                    Player_Data->Choked_Ticks, Player_Data->Network_Pitch, Player_Data->Movement_Context);
+                                if (Combat_Resolver_Context_Matches(Shot_Context, Current_Context,
+                                        Credited_Shot->Target_Yaw_State, Player_Data->Yaw_State)
+                                    && Combat_Resolver_Sequences[Victim_Number].Promote((unsigned int)Credited_Shot->Serial,
+                                        Credited_Shot->Model_Epoch, Credited_Shot->Resolver_Revision))
+                                {
+                                    if (Name[7] == 'h')
+                                    {
+                                        if (Player_Data->Memory_Tolerance == 0)
+                                        {
+                                            if (Credited_Shot->Angle_Index >= 0 && Credited_Shot->Angle_Index < Bruteforce_Angles_Count)
+                                                Player_Data->Shots_Fired = Credited_Shot->Angle_Index;
+                                            Player_Data->Tolerance = Interface_Bruteforce_Tolerance.Integer;
+                                        }
+                                    }
+                                    else if (Interface_Bruteforce_Memory_Tolerance.Integer != 0)
+                                    {
+                                        Player_Data->Tolerance = 0;
+                                        Player_Data->Memorized_Y = Credited_Shot->Angle;
+                                        Player_Data->Memory_Tolerance = Interface_Bruteforce_Memory_Tolerance.Integer;
+                                        Player_Data->Memorized_Yaw_State = Credited_Shot->Target_Yaw_State;
+                                        Player_Data->Memorized_Context = Shot_Context;
+                                    }
+                                }
+                            }
 
 							if (Name[7] == 'd')
 							{

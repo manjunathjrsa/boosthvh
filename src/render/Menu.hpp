@@ -84,6 +84,7 @@ Menu_Item_Structure Menu_Items[] =
     {2,L"Condition desync minimum",&Interface_Condition_Desync_Minimum[0],1,-1,90,1,nullptr,2},
     {2,L"Condition desync maximum",&Interface_Condition_Desync_Maximum[0],1,-1,90,1,nullptr,3},
     {3,L"Adaptive timing uncertainty",&Interface_V7_Network_Auto,0,0,1,1,nullptr},
+    {3,L"Use fast command rate",nullptr,2,0,0,0,V7_Utility_Network_Fast_Command},
     {3,L"Prediction wait ticks",&Interface_Extrapolate_Wait_Ticks,1,0,6,1,nullptr},
     {3,L"Legacy hide shot",&Interface_Hide_Shot,0,0,1,1,nullptr},
     {3,L"Maximum choked commands",&Interface_Maximum_Choked_Commands,1,1,21,1,nullptr},
@@ -957,7 +958,7 @@ void Menu_Draw_Hud()
     static float Next_Watermark = -100.f;
     if (Global_Variables->Real_Time >= Next_Watermark || Global_Variables->Real_Time < Next_Watermark - .1f)
     {
-        swprintf_s(Line, L"COMPITATOR V7.6.13 |   %.0f fps   |   %.0f ms   |   %.0f tick", Frame_Time > 0.f ? 1.f / Frame_Time : 0.f, Latency * 1000.f, 1.f / Global_Variables->Interval_Per_Tick);
+        swprintf_s(Line, L"COMPITATOR V7.6.18 |   %.0f fps   |   %.0f ms   |   %.0f tick", Frame_Time > 0.f ? 1.f / Frame_Time : 0.f, Latency * 1000.f, 1.f / Global_Variables->Interval_Per_Tick);
         Wide = Text_Width(Line);
         Next_Watermark = Global_Variables->Real_Time + .05f;
     }
@@ -1011,7 +1012,7 @@ void Menu_Draw_Hud()
 	}
 
 
-    swprintf(Lines[0], 160, L"Resolver & Telemetry  |  V7.6.13");
+    swprintf(Lines[0], 160, L"Resolver & Telemetry  |  V7.6.18");
 
 	swprintf(Lines[1], 160, L"Enemies: %d   |   my choke: %d ticks   |   %ls", Enemies, Statistics_Last_Send_Choked, Headshot_Only_Active() == 1 ? L"headshot only" : L"body counts");
 

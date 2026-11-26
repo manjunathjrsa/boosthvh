@@ -59,6 +59,23 @@ int V7_Model_First_Group(const Studio_Model_View& model, float (*bones)[3][4], f
     return group;
 }
 
+bool V7_Model_Head_First(const Studio_Model_View& model, float (*bones)[3][4], float* eye, float* ray)
+{
+    float distance;
+    return Combat_Head_First(model.Count,
+        [&](int index)
+        {
+            const unsigned int at = model.Hitboxes + index * 68;
+            const int bone = *reinterpret_cast<int*>(at);
+            return bone >= 0 && bone < 128 ? *reinterpret_cast<int*>(at + 4) : -1;
+        },
+        [&](int index)
+        {
+            const int bone = *reinterpret_cast<int*>(model.Hitboxes + index * 68);
+            return Lag_Records_Ray_Box(eye, ray, bones[bone], model.Minimum(index), model.Maximum(index));
+        }, distance);
+}
+
 void V7_Update_Options(void* player)
 {
     using Get_Weapon = void*(__thiscall*)(void*);

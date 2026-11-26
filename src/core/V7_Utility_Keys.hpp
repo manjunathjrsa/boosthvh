@@ -55,6 +55,8 @@ struct V7_Utility_State
     bool Initialized = false, Rate_Pending = false, Camera_Pending = false, Camera_Expected = false;
     int Rate_Frame = 0, Camera_Frame = 0;
     float Rate_Deadline = 0.f;
+    float Rate_Expected = 1.f, Last_Command_Rate = -1.f;
+    bool Rate_Fast = false;
 };
 V7_Utility_State V7_Utility;
 
@@ -99,11 +101,31 @@ void V7_Utility_Press(int key)
         Statistics_Log("HOTKEY P -> cl_cmdrate 1 | unrestricted command queued %d; client value will be read back", queued);
         V7_Utility.Rate_Pending = queued; V7_Utility.Rate_Frame = globals->Frame_Count + 2;
         V7_Utility.Rate_Deadline = globals->Real_Time + .25f;
+        V7_Utility.Rate_Expected = 1.f; V7_Utility.Rate_Fast = false;
     }
 }
 
 void V7_Utility_Camera_Command() { V7_Utility_Press('V'); }
 void V7_Utility_Rate_Command() { V7_Utility_Press('P'); }
+
+void V7_Utility_Network_Fast_Command()
+{
+    auto* globals = *reinterpret_cast<Global_Variables_Structure**>(607726732);
+    if (!globals || !Prediction_Time_Finite(globals->Interval_Per_Tick)) return;
+    const int rate = Combat_Fast_Command_Rate(globals->Interval_Per_Tick);
+    if (!rate) return;
+    char command[48];
+    snprintf(command, sizeof(command), "cl_cmdrate %d", rate);
+    float before = -1.f;
+    V7_Utility_Command_Rate(before);
+    const bool queued = V7_Utility_Client_Command(command);
+    V7_Utility.Rate_Pending = queued;
+    V7_Utility.Rate_Expected = (float)rate;
+    V7_Utility.Rate_Fast = true;
+    V7_Utility.Rate_Frame = globals->Frame_Count + 2;
+    V7_Utility.Rate_Deadline = globals->Real_Time + .25f;
+    Statistics_Log("NETWORK FAST -> requested cl_cmdrate %d | previous stored %.0f | queued %d | raises command rate; does not change network propagation time", rate, before, queued);
+}
 
 void V7_Utility_Update()
 {
@@ -112,6 +134,7 @@ void V7_Utility_Update()
     if (!V7_Utility.Initialized)
     {
         V7_Utility.Initialized = true;
+        V7_Utility_Command_Rate(V7_Utility.Last_Command_Rate);
         V7_Utility.Held[0] = (GetAsyncKeyState('V') & 0x8000) != 0;
         V7_Utility.Held[1] = (GetAsyncKeyState('P') & 0x8000) != 0;
         const bool queued = V7_Utility_Client_Command("bind v cw_thirdperson_toggle\nbind p cw_cmdrate_one");
@@ -135,10 +158,11 @@ void V7_Utility_Update()
     {
         float actual = 0.f;
         const bool readable = V7_Utility_Command_Rate(actual);
-        if ((readable && actual == 1.f) || globals->Real_Time >= V7_Utility.Rate_Deadline)
+        if ((readable && actual == V7_Utility.Rate_Expected) || globals->Real_Time >= V7_Utility.Rate_Deadline)
         {
-            Statistics_Log("HOTKEY P RESULT -> requested cl_cmdrate 1 | client stored value %.3f | readable %d | native bounds/server policy may clamp the request",
-                actual, readable);
+            if (readable) V7_Utility.Last_Command_Rate = actual;
+            Statistics_Log("%s -> requested cl_cmdrate %.0f | client stored value %.3f | readable %d | native bounds/server policy may clamp the request",
+                V7_Utility.Rate_Fast ? "NETWORK FAST RESULT" : "HOTKEY P RESULT", V7_Utility.Rate_Expected, actual, readable);
             V7_Utility.Rate_Pending = false;
         }
     }

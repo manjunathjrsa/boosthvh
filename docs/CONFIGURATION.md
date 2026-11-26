@@ -2,11 +2,13 @@
 
 Builds as `Release/Compitator_Ware.cpl` from `Compitator_Ware.vcxproj`. Based on Segregation by qwertyuiop3; its original branches are listed below.
 
-Current release: **v7.6.13**, built on the selected head-only v7.6.12 baseline
-with v6.2 Space autostrafe and Insomnia C circle steering. Frozen-shot timeouts
-preserve normal resolver state, and the head-height fallback survives Release
-floating-point optimization. Prediction diagnostics separate position/velocity
-differences from tickbase differences. See the [latest changes and log audit](../CHANGES.md).
+Current release: **v7.6.18**. Newest confirmed record-body contacts now inform
+head-hypothesis and pitch feedback without admitting unconfirmed wall misses.
+Defensive packet history follows serialized command submission. Use **Network >
+Use fast command rate** or `cw_network_fast` to request this server's tickrate for
+cl_cmdrate and read back the stored value; P retains its cl_cmdrate 1 request.
+Head-only, v7.6.17 computation changes, v6.2 Space autostrafe and Insomnia C circle
+steering remain. See the [latest changes](../CHANGES.md). New gains are unmeasured.
 The [v7.6 movement and performance notes](V7_6_BHOP_PERFORMANCE.md) describe
 the earlier movement iteration. Rounded UI strips are batched and arc fitting runs on demand.
 Recent-position arc fitting handles coherent curved

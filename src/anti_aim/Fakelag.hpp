@@ -7,6 +7,7 @@
 // Where the server has me: the origin of the last sent command (was a static in Copy_Command)
 
 float Local_Networked_Origin[3];
+int Fakelag_Exposure_Arm = -1;
 
 struct Fakelag_Structure
 {
@@ -19,7 +20,7 @@ struct Fakelag_Structure
 	float Previous_Networked_Origin[3];
 };
 
-void Fakelag_Decide(void* Local_Player, float* Local_Origin, float* Local_Previous_Origin, float* Velocity, __int32 Choked_Commands, __int8& Send_Packet, __int8& Force_Send_Packet, Fakelag_Structure* Fakelag)
+void Fakelag_Decide(void* Local_Player, float* Local_Origin, float* Local_Previous_Origin, float* Velocity, __int32 Choked_Commands, __int8& Send_Packet, __int8& Force_Send_Packet, bool Ducking, Fakelag_Structure* Fakelag)
 {
 	__int8 Predicted_Send_Packet = 0;
 
@@ -58,6 +59,22 @@ void Fakelag_Decide(void* Local_Player, float* Local_Origin, float* Local_Previo
 
 	float* Choke_Velocity = (float*)((unsigned __int32)Local_Player + 224);
 	float Choke_Speed = __builtin_hypotf(Choke_Velocity[0], Choke_Velocity[1]);
+    if (Choked_Commands == 0)
+    {
+        Fakelag_Exposure_Arm = -1;
+        if (Choke_Speed < 300.f && Interface_Alternative.Integer == 1 && Interface_Lag_Exploit.Integer == 0
+            && Interface_Desync.Integer == 1 && Interface_Minimum_Choked_Commands.Integer <= 4
+            && Interface_Maximum_Choked_Commands.Integer >= 7
+            && *(__int8*)((unsigned __int32)Local_Player + 308) == 2)
+        {
+            const bool Grounded = *(void**)((unsigned __int32)Local_Player + 456) != INVALID_HANDLE_VALUE;
+            const int Condition = !Grounded ? 3 : Ducking ? 2 : Choke_Speed >= 5.f ? 1 : 0;
+            const float Now = (*(Global_Variables_Structure**)607726732)->Real_Time;
+            const int Enemy = Combat_Threat.Recent(Combat_Threat.Target, Now) ? Combat_Threat.Target : Anti_Aim_Primary;
+            Fakelag_Exposure_Arm = Adaptive_Exposure_Learner.Select(Enemy, Condition, Choke_Random_U32());
+            Choke_Jitter = Fakelag_Exposure_Arm;
+        }
+    }
 	// The arm selection below can change; store it after selecting this command.
 	Maximum_Choked_Commands = Boost_Combat_Policy::Choke_Target(Choke_Speed, (*(Global_Variables_Structure**)607726732)->Interval_Per_Tick, Maximum_Choked_Commands, Choke_Jitter, Break_Lag_Current((*(Global_Variables_Structure**)607726732)->Real_Time, Choke_Speed));
 

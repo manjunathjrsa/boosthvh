@@ -3,6 +3,7 @@
 
 const wchar_t* Menu_Description(const Menu_Item_Structure& item)
 {
+    if (item.Handler == V7_Utility_Network_Fast_Command) return L"Request this server's tickrate for cl_cmdrate. P restores its low-rate request.";
     if (item.Weapon_Field) return L"Choose a weapon; -1 inherits its global setting.";
     if (item.Condition_Field) return L"-1 inherits the global setting.";
     if (item.Kind == 5) return L"Click and press a key. Escape clears the binding.";
@@ -84,7 +85,7 @@ void Menu_Render(int page, const int* items, int count, int selected, int x, int
     ui.Glass(x,y,right,bottom,14);
     ui.Round(x+8,y+8,x+Menu_Side-1,bottom-8,10,{13,17,27,220});
     ui.Label(L"COMPITATOR",x+20,y+20,Midnight::Text,3);
-    ui.Label(L"V7.6.13  /  MIDNIGHT",x+20,y+47,Midnight::Muted,1);
+    ui.Label(L"V7.6.18  /  MIDNIGHT",x+20,y+47,Midnight::Muted,1);
     for (int i=0;i<8;++i)
     {
         const int top=y+88+i*Menu_Nav_Height;
@@ -95,7 +96,7 @@ void Menu_Render(int page, const int* items, int count, int selected, int x, int
     ui.Label(L"Wheel / arrows",x+20,bottom-24,Midnight::Dim,1);
     ui.Label(Menu_Pages[page],left+8,y+20,Midnight::Text,2);
     wchar_t status[180];
-    if (page==3) swprintf_s(status,L"Raw %.0f ms  |  jitter %.0f ms  |  event delay %.0f ms",V7_Network.Raw_Outgoing*1000.f,V7_Network.Jitter*1000.f,Statistics_Event_Delay*1000.f);
+    if (page==3) swprintf_s(status,L"Raw %.0f ms  |  jitter %.0f ms  |  command rate %.0f/s",V7_Network.Raw_Outgoing*1000.f,V7_Network.Jitter*1000.f,V7_Utility.Last_Command_Rate);
     else if (page==4) swprintf_s(status,L"%hs  |  observed %d ticks  |  %hs",V7_Shift.Status(),V7_Shift.Verified,V7_Shift.Reason);
     else if (page==1) swprintf_s(status,L"Record age %d  |  context %d  |  %hs",Combat_Selected_Record_Age,Combat_Selected_Context,Combat_Block_Reason);
     else if (page==2) swprintf_s(status,L"Condition %d  |  held target %.1f  |  phase %d",Anti_Aim_Pattern_State.Condition,Anti_Aim_Pattern_State.Held_Desync,Anti_Aim_Pattern_State.Desync_Commands);

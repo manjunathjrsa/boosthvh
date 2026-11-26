@@ -254,7 +254,8 @@ void Bruteforce_Learn(__int32 Player_Number, float Angle, __int8 Head_Hit, __int
 			Bruteforce_Context_Head_Hits[Player_Number][Context][Index] *= .5f;
 		}
 		auto* Data = &Players_Data[Player_Number];
-		if (Context == Boost_Combat_Policy::Resolver_Context(Data->Choked_Ticks, Data->Network_Pitch, Data->Movement_Context))
+		if (Context == Boost_Combat_Policy::Resolver_Context(Data->Choked_Ticks, Data->Network_Pitch, Data->Movement_Context)
+            && Yaw_State == Data->Yaw_State)
 		{
 			Data->Memory_Tolerance = 0;
 			Data->Tolerance = Interface_Bruteforce_Tolerance.Integer;

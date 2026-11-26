@@ -192,6 +192,7 @@ __int8 Anti_Aim_Compute_Base(void* Local_Player, float* Local_Origin, float View
 
 	if (Primary == nullptr)
 	{
+		Anti_Aim_Primary = 0;
 		Anti_Aim_Bearing.Reset();
 		Anti_Aim_Freestand_Side = 0;
 

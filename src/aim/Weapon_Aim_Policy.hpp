@@ -1,24 +1,44 @@
 #pragma once
 #include <cstdint>
+#include <algorithm>
 
 struct Weapon_Aim_Result
 {
     float Head_Shots = 0.f, Head_Damage = 0.f;
     float Body_Shots = 0.f, Body_Damage = 0.f;
     int Head_Misses = 0;
-    void Observe(bool body, float damage, bool head_hit, bool killed)
+    float Head_Contact_Damage = 0.f;
+    constexpr void Observe(bool body, float damage, bool head_hit, bool killed)
     {
         if (killed || head_hit) Head_Misses = 0;
         else if (!body && Head_Misses < 1000) ++Head_Misses;
         if (body) { Body_Shots += 1.f; Body_Damage += damage; }
-        else { Head_Shots += 1.f; Head_Damage += damage; }
+        else
+        {
+            Head_Shots += 1.f; Head_Damage += damage;
+            if (head_hit) Head_Contact_Damage += damage;
+        }
         if (Head_Shots + Body_Shots > 30.f)
         {
             Head_Shots *= .5f; Head_Damage *= .5f;
+            Head_Contact_Damage *= .5f;
             Body_Shots *= .5f; Body_Damage *= .5f;
         }
     }
 };
+
+// Use this weapon's outcomes for ranking. A prior rifle head hit must not make
+// a pistol target look lethal, and disabled body aiming must not affect its rank.
+constexpr float Weapon_Aim_Target_Value(const Weapon_Aim_Result& result, bool head_only,
+    int health, float distance)
+{
+    const float head = ((head_only ? result.Head_Contact_Damage : result.Head_Damage) + 40.f)
+        / (result.Head_Shots + 2.f);
+    const float body = (result.Body_Damage + 30.f) / (result.Body_Shots + 2.f);
+    const float damage = head_only ? head : (head > body ? head : body);
+    return damage + (damage >= (health > 0 ? health : 100) ? 75.f : 0.f)
+        - (distance > 0.f ? distance : 0.f) / 5000.f;
+}
 
 inline bool Weapon_Aim_Body(bool head_only, int mode, int misses, int threshold, const Weapon_Aim_Result& result)
 {

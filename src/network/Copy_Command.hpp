@@ -425,7 +425,7 @@ void __thiscall Redirected_Copy_Command(void* Unknown_Parameter, Command_Structu
 
 		Fakelag_Structure Fakelag;
 
-		Fakelag_Decide(Local_Player, Local_Origin, Local_Previous_Origin, Velocity, Choked_Commands, Send_Packet, Force_Send_Packet, &Fakelag);
+		Fakelag_Decide(Local_Player, Local_Origin, Local_Previous_Origin, Velocity, Choked_Commands, Send_Packet, Force_Send_Packet, (Command->Buttons & 4) != 0, &Fakelag);
 
 		__int8 Predicted_Send_Packet = Fakelag.Predicted_Send_Packet;
 
@@ -565,8 +565,12 @@ void __thiscall Redirected_Copy_Command(void* Unknown_Parameter, Command_Structu
 									0.f
 								};
 
-								Target.Value = Boost_Combat_Policy::Target_Value(Player_Data->Aim_Head_Shots, Player_Data->Aim_Head_Damage,
-									Player_Data->Aim_Body_Shots, Player_Data->Aim_Body_Damage, Player_Data->Health, __builtin_sqrtf(Target.Distance));
+                                const auto Weapon_Key = V7_Weapons[V7_Current_Weapon].Data;
+                                const auto* Weapon_Result = Weapon_Aim_Results.Find(Weapon_Key, Entity_Number);
+                                const Weapon_Aim_Result Unobserved;
+                                Target.Value = Weapon_Aim_Target_Value(Weapon_Result ? *Weapon_Result : Unobserved,
+                                    Headshot_Only_Active() != 0, Player_Data->Health, __builtin_sqrtf(Target.Distance));
+                                Target.Threat = Combat_Threat.Recent(Entity_Number, Global_Variables->Real_Time);
 
 								if (Interface_Target_On_Simulation.Integer != 0)
 								{
@@ -683,6 +687,7 @@ void __thiscall Redirected_Copy_Command(void* Unknown_Parameter, Command_Structu
 			{
 				return X.Priority > Y.Priority;
 			}
+            if (X.Threat != Y.Threat) return X.Threat;
 
 			float X_Step = __builtin_floorf(X.Value * 100.f);
 
@@ -886,7 +891,13 @@ void __thiscall Redirected_Copy_Command(void* Unknown_Parameter, Command_Structu
 
 			Anti_Aim_Base_Structure Anti_Aim_Base;
 
-			if (Combat_Apply_Anti_Aim(false, Keep_View != 0, Keep_View == 0 && Anti_Aim_Compute_Base(Local_Player, Local_Origin, Command->Angles[1], &Anti_Aim_Base) == 1))
+			// This reference is held until send. Reuse it between group boundaries
+			// instead of repeating visibility/penetration traces whose result is discarded.
+			const bool Has_Anti_Aim_Base = Keep_View == 0 &&
+				(Anti_Aim_Packet_Base.Read((unsigned int)Command->Command_Number, Choked_Commands,
+					Anti_Aim_Base.Yaw, Anti_Aim_Base.Yaw_Offset) ||
+				 Anti_Aim_Compute_Base(Local_Player, Local_Origin, Command->Angles[1], &Anti_Aim_Base) == 1);
+			if (Combat_Apply_Anti_Aim(false, Keep_View != 0, Has_Anti_Aim_Base))
 			{
 				Anti_Aim_Applied = 1;
                 if (V7_Manual_Direction)
@@ -929,7 +940,7 @@ void __thiscall Redirected_Copy_Command(void* Unknown_Parameter, Command_Structu
 					Send_Packet != 0, Condition, Pattern,
 					New_Pattern_Group ? Anti_Aim_Random_U32() : 0u,
 					New_Pattern_Group ? Anti_Aim_Random_U32() : 0u);
-				Anti_Aim_Base.Yaw_Offset += Anti_Aim_Pattern_State.Yaw_Shift;
+				if (New_Pattern_Group) Anti_Aim_Base.Yaw_Offset += Anti_Aim_Pattern_State.Yaw_Shift;
 				// Hold the desync reference until this packet group is sent.
 				Anti_Aim_Packet_Base.Apply((unsigned int)Command->Command_Number, Choked_Commands,
 					Send_Packet != 0, Anti_Aim_Base.Yaw, Anti_Aim_Base.Yaw_Offset);
@@ -1048,6 +1059,8 @@ void __thiscall Redirected_Copy_Command(void* Unknown_Parameter, Command_Structu
             Statistics_Log("AA SIDE -> opponent #%d | intended signed desync %.1f held for %d choked commands | positive probability %.0f%% | evidence %s | side learn %d (applies in random pose mode)",
                 Anti_Aim_Primary, Anti_Aim_Pattern_State.Held_Desync, Anti_Aim_Pattern_State.Desync_Commands,
                 Positive * 100.f, Side_Ready ? "ready" : "sparse", Interface_Anti_Aim_Side_Learn.Integer);
+            Statistics_Log("AA EXPOSURE -> selected low-speed cap %d (-1 inactive) | eligible below 300 u/s | historical outcome weights; all four caps remain explored",
+                Fakelag_Exposure_Arm >= 0 ? Fakelag_Exposure_Arm + 4 : -1);
 		}
 		Correct_Movement();
 
@@ -1062,7 +1075,6 @@ void __thiscall Redirected_Copy_Command(void* Unknown_Parameter, Command_Structu
 		{
 			Byte_Manager::Copy_Bytes(1, Update_Animation_Angles, sizeof(Update_Animation_Angles), Command->Angles);
 
-			Statistics_On_Send(Local_Origin, Choked_Commands);
             Defense_Context Context;
             Context.Time = Global_Variables->Real_Time;
             Context.Speed = __builtin_hypotf(Velocity[0], Velocity[1]);
@@ -1073,7 +1085,11 @@ void __thiscall Redirected_Copy_Command(void* Unknown_Parameter, Command_Structu
             Context.Condition = Anti_Aim_Applied ? Anti_Aim_Pattern_State.Condition : -1;
             Context.Pattern_Arm = Anti_Aim_Applied ? Anti_Aim_Pattern_State.Adaptive_Arm : -1;
             Context.Choked = Choked_Commands;
+            Context.Desync_Commands = Anti_Aim_Applied && Interface_Desync.Integer == 1 && Move_Type == 2
+                ? Anti_Aim_Pattern_State.Desync_Commands : 0;
+            Context.Exposure_Arm = Fakelag_Exposure_Arm;
             Context.Send_Distance = Statistics_Last_Send_Distance;
+            for (int axis = 0; axis < 3; ++axis) Context.Origin[axis] = Local_Origin[axis];
             Context.On_Ground = *(void**)((unsigned __int32)Local_Player + 456) != INVALID_HANDLE_VALUE;
             Context.Pose_Arm = Pose_Break_Active() ? Pose_Break_Arm : -1;
             if (Anti_Aim_Applied && Interface_Desync.Integer == 1 && Move_Type == 2
@@ -1081,7 +1097,7 @@ void __thiscall Redirected_Copy_Command(void* Unknown_Parameter, Command_Structu
                 && Choked_Commands >= 3 && Anti_Aim_Pattern_State.Desync_Commands >= 3
                 && __builtin_fabsf(Anti_Aim_Pattern_State.Held_Desync) >= 45.f)
                 Context.Desync_Side = Anti_Aim_Pattern_State.Held_Desync > 0.f ? 1 : 0;
-            Defense_Packet_History.Record_Context(Context);
+            Defense_Submissions.Stage((unsigned int)V7_Command.Input, Context);
 		}
 
 		*(__int8*)((unsigned __int32)__builtin_frame_address(0) + 24) = Send_Packet;

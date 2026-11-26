@@ -1,5 +1,170 @@
 # Changes compared to the original code
 
+## V7.6.18 - 1312 feedback audit and submitted defensive state (26 November 2026)
+
+- The new played session is v7.6.16, beginning 18:28:15. Against 1312 it recorded
+  13 outcomes: one head kill, six body contacts, five misses and one unknown;
+  seven deaths to him. Pitch remained predominantly 88.99, and 45-degree head
+  attempts repeatedly reached his arm/chest. Snapshot and rows:
+  `logs/build/V7_6_18_1312_AUDIT.json`.
+- Confirmed body contacts on the newest compatible record can now count as
+  failed head-hypothesis outcomes even when the shot penetrated or used a stale
+  update. Previously wall head successes were accepted, but wall body contacts
+  were censored, preserving optimistic angle estimates. Unconfirmed wall/timing
+  misses, frozen/extrapolated shots, old records and no-choke overrides retain
+  their exclusions. Full-coverage contacts do not discriminate between yaws.
+  Chest/stomach contacts meeting the same constraints can inform pitch recovery.
+  This learns empirical head outcomes, not authoritative server feet yaw.
+  Finalized results are excluded from in-flight reservations before reranking,
+  so a newly learned result is not temporarily counted twice.
+- Side, pattern and exposure history is now published after final-command
+  serialization/submission, instead of the earlier send decision. Pending state
+  is keyed by original input command and expires; missing final commands never
+  borrow an earlier pose. Packet origin deltas use submitted positions, with a
+  fresh origin baseline at map/spawn. Submission remains distinct from a server
+  acknowledgement or proof of execution.
+- Network page adds **Use fast command rate**, also available as
+  `cw_network_fast`. It requests cl_cmdrate at the observed tickrate (bounded
+  20-128), reads back the stored value, and displays it. In this log P requested
+  1 but the engine stored 10 on a 100-tick server. The fast-rate action is manual;
+  P retains its requested cl_cmdrate 1. This addresses command-rate throttling,
+  not physical network propagation latency. No automatic rate override or new
+  firing wait is introduced.
+- Head-only, v7.6.17 computation reductions, native weapon cooldown, movement
+  controls and the v7.6.1 BEST binary are retained. Validation: 53 compile-time
+  assertions, eight compile-only translation units and Release Win32
+  compilation/linking, with zero errors and zero warnings;
+  no gameplay, injection, simulator or regression executable run. Gains unmeasured.
+
+## V7.6.17 - faster scan computation and bounded prediction confirmation (26 November 2026)
+
+- Weapon spread is sampled once per aimbot command and its normalized vector is
+  reused across candidate points. The cache is stack-local to the scan, so it
+  cannot carry spread into another command or weapon. Failed/nonfinite samples
+  reject automated aim without repeated native queries or invalid compensation.
+- Head-only record, predicted-pose and optional spread checks now reject rays
+  that miss every head box before testing body boxes. A head intersection still
+  checks earlier body obstructions and preserves the original hitbox-order rule
+  for exact ties. Full first-hitgroup queries remain available for body callers.
+  Compile-time exhaustive cases compare the new classifier to the old sweep.
+- If the current weapon's cooldown is already observed but prediction has not
+  advanced its last shot, confirmation is capped at that cycle plus the existing
+  margin and one quantization tick. This can only shorten the old RTT-based
+  timeout. Unknown cycles and shift bursts retain the existing fallback. Native
+  player/weapon cooldown and the empirically required one-tick margin remain.
+- A normal scan limit of zero no longer disables the separate 4 ms burst scan
+  budget. Timed scan accounting starts before eye/weapon setup. Budget checks
+  remain cooperative; one native call cannot be preempted at the exact boundary.
+- Head-only targeting and the existing anti-aim exposure/side learners are
+  retained. Optional wait ticks, impact waiting, hide-shot and automatic scope
+  remain off by default; no extra firing hold or heavier animation mode is added.
+- Compatibility reference: Valve's published [animation/bone-cache implementation](https://github.com/ValveSoftware/source-sdk-2013/blob/master/src/game/client/c_baseanimating.cpp)
+  and [lag-compensation implementation](https://github.com/ValveSoftware/source-sdk-2013/blob/master/src/game/server/player_lagcompensation.cpp).
+  These describe shared Source mechanisms, not this v34 binary's layout or proof
+  of CS:GO-specific server support. Existing build-gated offsets are unchanged.
+- Validation: 34 compile-time assertions (including 1,728 classification cases),
+  eight compile-only translation units, and Release Win32 compilation/linking:
+  zero errors and zero warnings.
+  No gameplay, injection, simulator or regression executable run. Runtime timing
+  and accuracy gains remain unmeasured. V7.6.1 BEST remains unchanged.
+
+## V7.6.16 - current-weapon targeting and low-speed exposure (26 November 2026)
+
+- The supplied log still contains v7.6.14 and v7.6.1 BEST; there is no v7.6.15
+  gameplay evidence. All 180 recorded shot submissions across those two runs
+  reported 0 ms of local command delay. This does not establish when the server
+  executed them. Weapon cooldown and rejected geometry/timing explain logged
+  firing waits; making the client submit faster cannot remove network latency.
+- V7.6.14 incoming feedback: 89 booked shots, 87 with matched historical packets;
+  those matched packets were below 300 u/s with intact lag compensation. All 16
+  fatal booked shots had a non-firing packet context. Five deaths followed a
+  recent shot at someone other than the killer. These are estimated contexts,
+  not authoritative server hitbox or causal measurements. Details, per-life
+  incoming damage and weapon-event counts: `logs/build/V7_6_16_CAUSE_REVIEW.json`.
+- Target ranking now reads the existing per-weapon outcome cache. Damage obtained
+  with a rifle no longer inflates a pistol target's rank. Disabled body-shot
+  outcomes and chest damage from head-aimed attempts cannot inflate head-only
+  ranking; confirmed head damage has its own counter and ages with attempts.
+  Within equal explicit player priorities, an opponent who actually damaged me in the last second is scanned
+  first; blocked/invalid candidates still fall through to other targets.
+- At speeds below 300 u/s, the existing 4-7-command choke choices now learn from
+  historical completed packet outcomes per opponent and movement condition.
+  Timing-uncertain shots share their exposure and risk mass across the historical
+  window. Firing, interrupted, broken-lagcomp and mismatched-cap packets do not
+  train this choice. Independent exploration remains; configured caps, faster
+  movement, explicit lag exploit and firing delivery retain their existing paths.
+- Record-point ranking now retains the selected candidate's 1.5-unit head margin
+  even when pitched-down cross-yaw coverage has zero weight. Previously that
+  disabled the useful head-interior margin as well, leaving point-height order
+  to choose between a robust center and a marginal upper point. Existing margin
+  rays are reused; this adds no trace or waiting loop and preserves record age
+  preference and final compensated ray checks.
+- Head-only targeting stays forced, as requested. Recent-contact pitch recovery
+  and bounded probe scheduling from v7.6.15 are retained. Policy logs now report
+  the actual head-only state instead of advertising an inactive body fallback.
+- Validation: 24 compile-time assertions, eight compile-only C++ translation
+  units, and Release Win32 compilation/linking: zero errors and zero warnings. No gameplay,
+  injection, simulator or regression executable run. New gains are unmeasured;
+  v7.6.1 BEST remains unchanged.
+
+## V7.6.15 - latest-log recovery and defensive risk fixes (26 November 2026)
+
+- Reviewed an immutable snapshot of the active v7.6.14 log, separating the subsequent
+  v7.6.1 BEST process session from v7.6.14 and retaining map resets. The played 17:50:40 process session recorded
+  84 outcomes: 8 head, 21 body, 48 misses and 7 unknown; 4 reported kills and
+  16 deaths (11 head, 5 body). Median shot ping was 211 ms. Recovery probes chose
+  -90 on 21 of 37 selections, and no pitch-arm adjustment was logged. This is
+  poor observed performance, not a measured regression relative to a matched run.
+  Snapshot and audit: `logs/runtime/V7_6_14_REVIEW_2026_11_26.txt` and
+  `logs/build/V7_6_15_LOG_REVIEW.json`.
+- Pitch recovery now uses the last six meaningful contacts per raw pitch slot.
+  Old head hits previously accumulated indefinitely and could suppress a change
+  through a later run of chest hits. Three body contacts without a head still
+  trigger the existing alternative-pitch path; a recent head prevents reacting
+  to one body intersection. Misses and penetrated body contacts remain excluded as before. Missing
+  pitch slots and superseded arms now explain rejected feedback in the log.
+- Recovery-probe ranking accounts for the eight latest fired recovery candidates.
+  This bounded scheduling penalty prevents stale/timing outcomes from repeatedly
+  selecting one recovery angle while correctly remaining absent from yaw evidence.
+  Primary angle checks, two-probe scan cap, trace budget and firing holds remain.
+- Defensive learning separates forced head-only targeting from observed server
+  damage rules. After two observed gun-body kills, body damage contributes to
+  defensive risk even with forced head-only aiming. Fatal hits always count as
+  failed defense. Side, pattern, pose and break-lag learning use that outcome;
+  the selected head-only attack behavior remains unchanged.
+- Validation: 16 compile-time assertions, seven compile-only C++ translation
+  units, and Release Win32 compilation/linking: zero errors and zero warnings.
+  No gameplay, injection, simulator or regression executable run. New hit-rate
+  and defense improvements remain unmeasured. v7.6.1 BEST remains unchanged.
+
+## V7.6.14 - compensated shot validation and defensive feedback (26 November 2026)
+
+- Record shots recheck the actual compensated bullet ray against the selected
+  head, every candidate required by strict safe points, and the world penetration
+  path. Damage and coverage logged for the shot now describe that final ray.
+  Point ranking and final validation share the same penetration/damage rules.
+- Immediate resolver recovery requires a matched, unambiguous head hit with a
+  tested angle, current model/angle layout, and matching choke/pitch/movement
+  context and yaw state. Body intersections and no-choke overrides cannot lock
+  the head resolver. No-choke hints also stay out of the angle evidence tables;
+  other historical results still train their original state tables. Miss streaks
+  from an old yaw state cannot clear current-state angle memory.
+- Successful feedback is ordered by shot serial: a delayed older hit cannot
+  replace a newer success. Unregistered-shot rollback requires the exact latest
+  attempt and matching state, rather than an angle index that can repeat.
+- Adaptive yaw learning distributes each shot and its head-hit outcome together
+  across the historical timing window. Firing packets, unknown history and
+  interrupted sequences with fewer than three prepared desync commands contribute
+  no pattern evidence. The log reports known pattern mass.
+- Anti-aim reuses the held base during each uninterrupted packet group, avoiding
+  visibility and cover penetration checks whose result would have been discarded.
+  No-enemy groups use pooled feedback instead of retaining an absent opponent.
+- No new modes, timing holds or packet choke lengths. Head-only selection and
+  movement controls remain as selected. The v7.6.1 BEST binary is retained.
+- Validation: compile-only state/ordering/attribution assertions, affected C++
+  translation units, and Release Win32 compilation/linking. No gameplay, injection,
+  simulator or regression executable run; hit-rate and FPS gains are unmeasured.
+
 ## V7.6.13 - remaining review fixes and latest-log audit (26 November 2026)
 
 - Frozen shots are excluded from the no-feedback resolver rollback. They took

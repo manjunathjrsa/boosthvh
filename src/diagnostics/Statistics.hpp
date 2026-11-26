@@ -4,13 +4,17 @@
 #include "../anti_aim/Defense_Side.hpp"
 
 Anti_Aim_Adaptive Adaptive_Pattern_Learner;
+Anti_Aim_Adaptive Adaptive_Exposure_Learner;
+Combat_Threat_State Combat_Threat;
 Defense_History Defense_Packet_History;
+Defense_Submission_History Defense_Submissions;
 Defense_Side_Learner Defense_Side_Results;
 
 Weapon_Aim_Cache Weapon_Aim_Results;
 std::uintptr_t Current_Weapon_Aim_Key;
 
 Combat_Wait_Budget Combat_Waits[65];
+Combat_Resolver_Feedback Combat_Resolver_Sequences[65];
 Combat_Command_Timing Combat_Current_Timing;
 const char* Combat_Block_Reason = "idle";
 int Combat_Selected_Record_Age = -1;
@@ -73,6 +77,7 @@ struct Statistics_Shot_Structure
 	Combat_Command_Timing Timing;
 	float Record_Simulation_Time;
 	unsigned int Resolver_Revision;
+    bool Resolver_Learned;
 	__int8 Pending;
 
 	__int32 Target;
@@ -889,15 +894,20 @@ __int32 Statistics_Sends;
 
 __int32 Statistics_Sends_Broken;
 
+float Statistics_Submitted_Origin[3]{};
+bool Statistics_Have_Submitted_Origin = false;
+
 void Statistics_On_Send(float* Origin, __int32 Choked)
 {
-	static float Previous_Origin[3];
-
-	Statistics_Last_Send_Distance = __builtin_sqrtf(__builtin_powf(Origin[0] - Previous_Origin[0], 2.f) + __builtin_powf(Origin[1] - Previous_Origin[1], 2.f) + __builtin_powf(Origin[2] - Previous_Origin[2], 2.f));
+	Statistics_Last_Send_Distance = Statistics_Have_Submitted_Origin
+        ? __builtin_sqrtf(__builtin_powf(Origin[0] - Statistics_Submitted_Origin[0], 2.f)
+            + __builtin_powf(Origin[1] - Statistics_Submitted_Origin[1], 2.f)
+            + __builtin_powf(Origin[2] - Statistics_Submitted_Origin[2], 2.f)) : 0.f;
 
 	Statistics_Last_Send_Choked = Choked;
 
-	Byte_Manager::Copy_Bytes(1, Previous_Origin, sizeof(Previous_Origin), Origin);
+	Byte_Manager::Copy_Bytes(1, Statistics_Submitted_Origin, sizeof(Statistics_Submitted_Origin), Origin);
+    Statistics_Have_Submitted_Origin = true;
 
 	Statistics_Sends += 1;
 
@@ -1154,6 +1164,12 @@ __int8 Statistics_Fire_Ready(void* Local_Player, void* Weapon, Global_Variables_
 		float Since = Statistics_Server_Time - Statistics_Last_Shot_Server_Time;
 
 		float Timeout = Combat_Current_Timing.Confirmation_Timeout();
+        const float Observed_Cycle = V7_Weapons[V7_Current_Weapon].Observed_Cycle;
+        const bool Known_Cycle = !V7_Shift.In_Burst && Weapon == Statistics_Last_Shot_Weapon
+            && Prediction_Time_Finite(Observed_Cycle)
+            && Observed_Cycle > Global_Variables->Interval_Per_Tick * .5f && Observed_Cycle < 2.f;
+        Timeout = Combat_Confirmation_Limit(Timeout, Observed_Cycle,
+            Global_Variables->Interval_Per_Tick, Statistics_Fire_Margin_Ticks, Known_Cycle);
 		if (Combat_Wait_For_Prediction(Weapon == Statistics_Last_Shot_Weapon, Since, Next_Weapon,
 			Statistics_Last_Shot_Server_Time, Timeout))
 		{
@@ -1307,24 +1323,38 @@ void Statistics_Finalize_Shot()
 
 	const bool Current_Model = Statistics_Shot.Target > 0 && Statistics_Shot.Target < 65
         && Statistics_Shot.Model_Epoch == V7_Model_Epoch[Statistics_Shot.Target];
-	if (Current_Model && Statistics_Shot.Has_Angle == 1 && Statistics_Shot.Resolver_Revision == Bruteforce_Angles_Revision)
+    const bool Confirmed_Record_Contact = Statistics_Shot.Resolver_Revision == Bruteforce_Angles_Revision
+        && Boost_Combat_Policy::Confirmed_Head_Record_Contact(Statistics_Shot.Record_Path != 0,
+            Statistics_Shot.Record_Age, Statistics_Shot.Extrapolated != 0, Statistics_Shot.Frozen != 0,
+            Statistics_Shot.Override != 0, Statistics_Shot.Damage, Statistics_Shot.Hitgroup);
+	if (Current_Model && Statistics_Shot.Has_Angle == 1 && Statistics_Shot.Override == 0
+        && Statistics_Shot.Resolver_Revision == Bruteforce_Angles_Revision)
 	{
 		if (Statistics_Shot.Impact == 1 || Statistics_Shot.Damage != 0)
 		{
 			__int8 Head_Hit = Statistics_Shot.Damage != 0 && Statistics_Shot.Head == 1;
 
-			// Prediction, stale-record and penetration failures say nothing about his real feet yaw. Previously these
-			// poisoned the resolver table and made a good angle look bad.
+			// Unconfirmed prediction/timing/penetration misses do not identify yaw.
+            // A newest-record body contact is a known failed head outcome.
 			__int8 Resolver_Relevant = Boost_Combat_Policy::Resolver_Feedback_Relevant(
 				Statistics_Shot.Body != 0, Head_Hit != 0, Miss_Reason, Statistics_Shot.Record_Path != 0,
-				Statistics_Shot.Safe_Covered, Statistics_Shot.Safe_Total);
+				Statistics_Shot.Safe_Covered, Statistics_Shot.Safe_Total, Confirmed_Record_Contact);
 
 			if (Resolver_Relevant == 1)
 			{
+                Statistics_Shot.Resolver_Learned = true;
+                if (Confirmed_Record_Contact && !Head_Hit)
+                    Statistics_Log("RESOLVER CONTACT -> #%d | angle %.1f | confirmed body group %d wall %d | negative head outcome, not an unconfirmed timing/penetration miss",
+                        Statistics_Shot.Target, Statistics_Shot.Angle, Statistics_Shot.Hitgroup, Statistics_Shot.Wall);
 				Bruteforce_Learn(Statistics_Shot.Target, Statistics_Shot.Angle, Head_Hit, Statistics_Shot.Target_Choked_Ticks,
 					Statistics_Shot.Target_Pitch, Statistics_Shot.Target_Movement_Context, Statistics_Shot.Target_Yaw_State);
 
-				Bruteforce_On_Result(Statistics_Shot.Target, Head_Hit);
+				const auto& Current = Players_Data[Statistics_Shot.Target];
+				if (Combat_Resolver_Context_Matches(Boost_Combat_Policy::Resolver_Context(
+					Statistics_Shot.Target_Choked_Ticks, Statistics_Shot.Target_Pitch, Statistics_Shot.Target_Movement_Context),
+					Boost_Combat_Policy::Resolver_Context(Current.Choked_Ticks, Current.Network_Pitch, Current.Movement_Context),
+					Statistics_Shot.Target_Yaw_State, Current.Yaw_State))
+					Bruteforce_On_Result(Statistics_Shot.Target, Head_Hit);
 			}
 		}
 	}
@@ -1381,7 +1411,14 @@ void Statistics_Finalize_Shot()
 				{
 					Player_Data_Structure* Rollback_Data = &Players_Data[Statistics_Shot.Target];
 
-					if (Rollback_Data->Memory_Tolerance == 0 && Bruteforce_Shot_Index[Statistics_Shot.Target] == Statistics_Shot.Angle_Index)
+					if (Rollback_Data->Memory_Tolerance == 0
+                        && Combat_Resolver_Sequences[Statistics_Shot.Target].Can_Roll_Back(
+                            (unsigned int)Statistics_Shot.Serial, Statistics_Shot.Model_Epoch, Statistics_Shot.Resolver_Revision)
+                        && Combat_Resolver_Context_Matches(Boost_Combat_Policy::Resolver_Context(
+                            Statistics_Shot.Target_Choked_Ticks, Statistics_Shot.Target_Pitch, Statistics_Shot.Target_Movement_Context),
+                            Boost_Combat_Policy::Resolver_Context(Rollback_Data->Choked_Ticks,
+                                Rollback_Data->Network_Pitch, Rollback_Data->Movement_Context),
+                            Statistics_Shot.Target_Yaw_State, Rollback_Data->Yaw_State))
 					{
 						Rollback_Data->Shots_Fired = Statistics_Shot.Angle_Index % Bruteforce_Angles_Count;
 					}
@@ -1444,7 +1481,7 @@ void Statistics_Finalize_Shot()
 
 			if (Statistics_Shot.Body == 0 && Statistics_Shot.Damage != 0
 				&& Boost_Combat_Policy::Pitch_Feedback_Relevant(Statistics_Shot.Extrapolated != 0,
-					Statistics_Shot.Wall != 0, Statistics_Shot.Hitgroup))
+					Statistics_Shot.Wall != 0, Statistics_Shot.Hitgroup, Confirmed_Record_Contact))
 			{
 				Pitch_Arm_Learn(Statistics_Shot.Target, Statistics_Shot.Target_Pitch, Statistics_Shot.Target_Pitch_Used, Statistics_Shot.Hitgroup);
 			}
@@ -1715,6 +1752,8 @@ Statistics_Shot_Structure* Statistics_Record_Shot(__int32 Target, __int8 Body, _
 	Statistics_Next_Serial += 1;
 
 	Shot->Serial = Statistics_Next_Serial;
+	if (Target > 0 && Target < 65 && Has_Angle && !Body)
+		Combat_Resolver_Sequences[Target].Fired((unsigned int)Shot->Serial, Shot->Model_Epoch, Shot->Resolver_Revision);
 	Shot->Weapon_Aim_Key = Current_Weapon_Aim_Key;
 
 	Shot->Fire_Slack_Ticks = Statistics_Fire_Slack_Ticks;
@@ -1825,7 +1864,7 @@ void Bruteforce_Pending_Counts(__int32 Player_Number, __int32 Context, float* Pe
 	{
 		Statistics_Shot_Structure* Shot = Statistics_Pending_At(Pending);
 
-		if (Shot->Target != Player_Number || Shot->Angle_Index < 0 || Shot->Angle_Index >= Count || Shot->Override == 1
+		if (Shot->Resolver_Learned || Shot->Target != Player_Number || Shot->Angle_Index < 0 || Shot->Angle_Index >= Count || Shot->Override == 1
 			|| Shot->Resolver_Revision != Bruteforce_Angles_Revision || Shot->Model_Epoch != V7_Model_Epoch[Player_Number])
 		{
 			continue;
@@ -1839,8 +1878,10 @@ void Bruteforce_Pending_Counts(__int32 Player_Number, __int32 Context, float* Pe
 		auto Reason = Boost_Combat_Policy::Classify_Miss(Shot->Extrapolated, Shot->Stale,
 			Shot->Record_Age, Shot->Wall, Shot->Record_Path, Shot->Safe_Covered, Shot->Safe_Total,
 			Shot->Target_Update_Distance / (float)max(Shot->Target_Choked_Ticks + 1, 1), Shot->Frozen);
+        const bool Confirmed_Record = Boost_Combat_Policy::Confirmed_Head_Record_Contact(Shot->Record_Path != 0,
+            Shot->Record_Age, Shot->Extrapolated != 0, Shot->Frozen != 0, Shot->Override != 0, Shot->Damage, Shot->Hitgroup);
 		if (!Boost_Combat_Policy::Resolver_Feedback_Relevant(Shot->Body != 0, false, Reason,
-			Shot->Record_Path != 0, Shot->Safe_Covered, Shot->Safe_Total))
+			Shot->Record_Path != 0, Shot->Safe_Covered, Shot->Safe_Total, Confirmed_Record))
 		{
 			continue;
 		}

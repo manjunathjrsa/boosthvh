@@ -92,6 +92,8 @@ struct Player_Data_Structure
 
 	float Pitch_Slot_Bodies[4];
 
+    Combat_Pitch_Evidence Pitch_Slot_Recent[4];
+
 	__int32 Pitch_Slot_Seen[4];
 
 	__int32 Pitch_Slot_Clock;

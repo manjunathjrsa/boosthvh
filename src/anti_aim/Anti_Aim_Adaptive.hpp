@@ -3,6 +3,40 @@
 #include <algorithm>
 #include <cmath>
 
+constexpr bool Anti_Aim_Pattern_Feedback_Eligible(const Defense_Context& context)
+{
+    return context.Anti_Aim && !context.Firing && context.Choked >= 3 && context.Desync_Commands >= 3
+        && context.Condition >= 0 && context.Condition < 4 && context.Pattern_Arm >= 0 && context.Pattern_Arm < 4;
+}
+
+struct Anti_Aim_Pattern_Feedback
+{
+    float Weight[4][4]{};
+    float Known = 0.f;
+    constexpr void Capture(const Defense_History& history, float time)
+    {
+        *this = {};
+        history.Visit(time - .15f, time + .03f, [&](const Defense_Context& context, float weight)
+        {
+            if (!Anti_Aim_Pattern_Feedback_Eligible(context)) return;
+            Weight[context.Condition][context.Pattern_Arm] += weight;
+            Known += weight;
+        });
+        Known = std::clamp(Known, 0.f, 1.f);
+    }
+    constexpr void Capture_Exposure(const Defense_History& history, float time)
+    {
+        *this = {};
+        history.Visit(time - .15f, time + .03f, [&](const Defense_Context& context, float weight)
+        {
+            if (!Defense_Exposure_Eligible(context)) return;
+            Weight[context.Condition][context.Exposure_Arm] += weight;
+            Known += weight;
+        });
+        Known = std::clamp(Known, 0.f, 1.f);
+    }
+};
+
 // Incoming-shot evidence is attributed through the historical packet-group choice.
 struct Anti_Aim_Adaptive
 {
@@ -28,6 +62,25 @@ struct Anti_Aim_Adaptive
             if (total > 64.f)
                 for (auto& option : Results[target][condition]) { option.Shots *= .5f; option.Heads *= .5f; }
         }
+    }
+    constexpr void Observe(int enemy, const Anti_Aim_Pattern_Feedback& feedback, bool head)
+    {
+        if (enemy <= 0 || enemy >= 65) return;
+        for (int target : {0, enemy})
+            for (int condition = 0; condition < 4; ++condition)
+            {
+                float total = 0.f;
+                for (int arm = 0; arm < 4; ++arm)
+                {
+                    auto& row = Results[target][condition][arm];
+                    const float weight = feedback.Weight[condition][arm];
+                    row.Shots += weight;
+                    row.Heads += head ? weight : 0.f;
+                    total += row.Shots;
+                }
+                if (total > 64.f)
+                    for (auto& row : Results[target][condition]) { row.Shots *= .5f; row.Heads *= .5f; }
+            }
     }
     int Select(int enemy, int condition, unsigned int random) const
     {

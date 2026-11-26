@@ -87,6 +87,7 @@ float Lag_Records_Last_Simulation_Time[65];
 
 float Lag_Records_Last_Real_Time[65];
 unsigned int Lag_Records_Probe_Cursor[65];
+Combat_Probe_History Lag_Records_Probe_History[65];
 
 // Self-check, so nothing has to be set by hand: each record shot at his newest update is also traced with the game's
 // own trace, which uses the bones the game has for him now (the resolver's angle). Both must name the head. After 30
@@ -135,6 +136,7 @@ void Lag_Records_Clear()
 
 	__builtin_memset(Lag_Records_Last_Real_Time, 0, sizeof(Lag_Records_Last_Real_Time));
     __builtin_memset(Lag_Records_Probe_Cursor, 0, sizeof(Lag_Records_Probe_Cursor));
+    for (auto& history : Lag_Records_Probe_History) history = {};
 }
 
 void Lag_Records_Reset_Player(int Number)
@@ -145,6 +147,7 @@ void Lag_Records_Reset_Player(int Number)
 	Lag_Records_Last_Simulation_Time[Number] = 0.f;
 	Lag_Records_Last_Real_Time[Number] = 0.f;
     Lag_Records_Probe_Cursor[Number] = 0;
+    Lag_Records_Probe_History[Number] = {};
 }
 
 void* Lag_Records_Animation_State(void* Entity)
@@ -517,6 +520,14 @@ __int32 Lag_Records_First_Group(Lag_Record_Structure* Record, __int32 Candidate,
 	return Group;
 }
 
+bool Lag_Records_Head_First(Lag_Record_Structure* record, int candidate, float* start, float* direction, float* distance)
+{
+    return Combat_Head_First(record->Hitbox_Count,
+        [&](int index) { return record->Group[index]; },
+        [&](int index) { return Lag_Records_Ray_Box(start, direction, record->Matrix[candidate][index],
+            record->Minimum[index], record->Maximum[index]); }, *distance);
+}
+
 // The candidate index the aimbot should aim for on this player (-1: no record scan possible), and whether it came from
 // a hint instead of the bruteforce (Override)
 
@@ -735,6 +746,29 @@ struct Lag_Records_Scan_Diagnostics
     int Budget_Stops = 0;
     int Engine_Disagreements = 0;
 };
+
+// Shared by point ranking and the final compensated ray. Cached point damage
+// cannot establish that the serialized bullet still clears a nearby wall edge.
+bool Lag_Records_Head_Path(float* eye, float* direction, void* local, void* weapon, void* entity,
+    float distance, float& damage, __int8& penetrated, Lag_Records_Scan_Diagnostics* diagnostics)
+{
+    if (!Combat_Angle_Finite(distance) || distance < 0.f) return false;
+    __int32 unused_group = 0;
+    damage = Autowall_Damage(eye, direction, local, weapon, entity, &unused_group, &penetrated, max(distance, 1.f));
+    if (damage <= 0.f || (penetrated == 1 && Interface_Autowall.Integer == 0))
+    {
+        if (diagnostics) ++diagnostics->World_Blocked;
+        return false;
+    }
+    damage = Autowall_Apply_Armor(damage * Autowall_Hitgroup_Multiplier(1), 1, weapon, entity);
+    if (penetrated == 1 && (damage < Autowall_Required_Damage(entity)
+        || Autowall_Wall_Shot_Trusted(damage, distance) == 0))
+    {
+        if (diagnostics) ++diagnostics->Low_Damage;
+        return false;
+    }
+    return true;
+}
 
 // Head scan over his usable records. Points: the head box of the resolver's angle (high center as Aim_Height, center,
 // the 6 faces and 8 corners at Hitscan_Point_Scale). A point counts only if the ray reaches the head first for that
@@ -969,7 +1003,7 @@ template <typename Valid_Type, typename Budget_Type> __int8 Lag_Records_Scan_Hea
 
 					float Distance;
 
-					if (Lag_Records_First_Group(Record, Resolver, Eye_Position, Direction, &Distance) != 1)
+					if (!Lag_Records_Head_First(Record, Resolver, Eye_Position, Direction, &Distance))
 					{
 						continue;
 					}
@@ -1007,6 +1041,7 @@ template <typename Valid_Type, typename Budget_Type> __int8 Lag_Records_Scan_Hea
 					}
 
 					float Expected = 0.f;
+                    float Primary_Margin = 0.f;
 
 					float Weight_Total = 0.f;
 
@@ -1018,7 +1053,7 @@ template <typename Valid_Type, typename Budget_Type> __int8 Lag_Records_Scan_Hea
 
 						float Unused;
 
-						if (Candidate == Resolver || Lag_Records_First_Group(Record, Candidate, Eye_Position, Direction, &Unused) == 1)
+						if (Candidate == Resolver || Lag_Records_Head_First(Record, Candidate, Eye_Position, Direction, &Unused))
 						{
 							Covered += 1;
 
@@ -1041,6 +1076,7 @@ template <typename Valid_Type, typename Budget_Type> __int8 Lag_Records_Scan_Hea
 							}
 
 							Expected += Weight * Inside / 5.f;
+                            if (Candidate == Resolver) Primary_Margin = Inside / 5.f;
 						}
 					}
 
@@ -1064,7 +1100,7 @@ template <typename Valid_Type, typename Budget_Type> __int8 Lag_Records_Scan_Hea
 					// counts by his pitch (Boost_Combat_Policy::Coverage_Weight: not at all looking down, fully level)
 
 					Option->Score = Boost_Combat_Policy::Record_Score_Weighted(Preference, V7_Effective.Coverage == 0 ? 0.f : Expected * Coverage_Weight, Age,
-						Interface_Resolver_On_Shot.Integer == 1 && Record->Shot == 1);
+						Interface_Resolver_On_Shot.Integer == 1 && Record->Shot == 1, Primary_Margin);
 
 					Byte_Manager::Copy_Bytes(1, Option->Point, sizeof(Option->Point), World);
 
@@ -1115,37 +1151,10 @@ template <typename Valid_Type, typename Budget_Type> __int8 Lag_Records_Scan_Hea
 
 		Direction[2] /= Length;
 
-		__int32 Unused_Group;
-
 		__int8 Penetrated;
-
-		float Damage = Autowall_Damage(Eye_Position, Direction, Local_Player, Weapon, Entity, &Unused_Group, &Penetrated, max(Option->Distance, 1.f));
-
-		if (Damage <= 0.f)
-		{
-            if (Diagnostics) ++Diagnostics->World_Blocked;
-			continue;
-		}
-
-		if (Penetrated == 1 && Interface_Autowall.Integer == 0)
-		{
-            if (Diagnostics) ++Diagnostics->World_Blocked;
-			continue;
-		}
-
-		Damage = Autowall_Apply_Armor(Damage * Autowall_Hitgroup_Multiplier(1), 1, Weapon, Entity);
-
-		if (Penetrated == 1 && Damage < Autowall_Required_Damage(Entity))
-		{
-            if (Diagnostics) ++Diagnostics->Low_Damage;
-			continue;
-		}
-
-		if (Penetrated == 1 && Autowall_Wall_Shot_Trusted(Damage, Length) == 0)
-		{
-            if (Diagnostics) ++Diagnostics->Low_Damage;
-			continue;
-		}
+		float Damage;
+        if (!Lag_Records_Head_Path(Eye_Position, Direction, Local_Player, Weapon, Entity,
+            Option->Distance, Damage, Penetrated, Diagnostics)) continue;
 
 		Byte_Manager::Copy_Bytes(1, Result->Point, sizeof(Result->Point), Option->Point);
 
@@ -1175,11 +1184,25 @@ template <typename Valid_Type, typename Budget_Type> __int8 Lag_Records_Scan_Hea
 
 // After the spread compensation: the real bullet direction must still reach the head first on that record
 
-__int8 Lag_Records_Verify(Lag_Records_Aim_Structure* Aim, float* Eye_Position, float* Direction)
+__int8 Lag_Records_Verify(Lag_Records_Aim_Structure* Aim, float* Eye_Position, float* Direction,
+    void* Local_Player, void* Weapon, void* Entity, Lag_Records_Scan_Diagnostics* Diagnostics = nullptr)
 {
 	float Distance;
-
-	return Lag_Records_First_Group(Aim->Record, Aim->Candidate, Eye_Position, Direction, &Distance) == 1;
+    if (!Lag_Records_Head_First(Aim->Record, Aim->Candidate, Eye_Position, Direction, &Distance)) return 0;
+    Aim->Covered = 0;
+    for (int Candidate = 0; Candidate < Aim->Record->Candidate_Count; ++Candidate)
+    {
+        float Unused;
+        Aim->Covered += Candidate == Aim->Candidate ||
+            Lag_Records_Head_First(Aim->Record, Candidate, Eye_Position, Direction, &Unused);
+    }
+    if (V7_Effective.Coverage == 2 && Aim->Covered != Aim->Record->Candidate_Count)
+    {
+        if (Diagnostics) ++Diagnostics->Coverage_Rejections;
+        return 0;
+    }
+    return Lag_Records_Head_Path(Eye_Position, Direction, Local_Player, Weapon, Entity,
+        Distance, Aim->Damage, Aim->Penetrated, Diagnostics);
 }
 
 #include "../prediction/Prediction_Poses.hpp"

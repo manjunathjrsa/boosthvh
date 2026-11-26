@@ -11,7 +11,8 @@ float Update_Animation_Angles[2];
 // chest/stomach hits with under a quarter of the hits on the head. Real pitches change all the time and start
 // over with every new value; four values per player are remembered (a fake pitch comes back after each shot of his,
 // which sends his real pitch), so this only builds up on pitches he returns to. Candidates within 20 degrees of the
-// one tried are skipped.
+// one tried are skipped. v7.6.15 uses the latest six contacts per slot instead of lifetime counts, so a few old
+// head hits cannot suppress adaptation through a later run of chest contacts.
 // ---------------------------------------------------------------------------------------------------------------
 
 // Resolve_Pitch's case: a networked value in (180, 180.5] is the server's +90
@@ -76,6 +77,7 @@ __int32 Pitch_Arm_Slot(Player_Data_Structure* Player_Data, float Network_Pitch, 
 	Player_Data->Pitch_Slot_Heads[Oldest] = 0.f;
 
 	Player_Data->Pitch_Slot_Bodies[Oldest] = 0.f;
+    Player_Data->Pitch_Slot_Recent[Oldest] = {};
 
 	Player_Data->Pitch_Slot_Seen[Oldest] = Player_Data->Pitch_Slot_Clock;
 
@@ -125,6 +127,7 @@ void Pitch_Arm_Learn(__int32 Target, float Network_Pitch, float Used_Pitch, __in
 
 	if (Slot == -1)
 	{
+		Statistics_Log("PITCH FEEDBACK -> #%d | network pitch %.2f | contact ignored: pitch slot expired", Target, Network_Pitch);
 		return;
 	}
 
@@ -132,19 +135,15 @@ void Pitch_Arm_Learn(__int32 Target, float Network_Pitch, float Used_Pitch, __in
 	float Current_Pitch = Pitch_Arm_Candidate(Network_Pitch, Player_Data->Pitch_Slot_Arm[Slot]);
 	if (!Pitch_Feedback_Matches(Used_Pitch, Current_Pitch))
 	{
+		Statistics_Log("PITCH FEEDBACK -> #%d | network pitch %.2f | contact at %.1f ignored: arm is now %.1f", Target, Network_Pitch, Used_Pitch, Current_Pitch);
 		return;
 	}
 
-	if (Hitgroup == 1)
-	{
-		Player_Data->Pitch_Slot_Heads[Slot] += 1.f;
-	}
-	else
-	{
-		Player_Data->Pitch_Slot_Bodies[Slot] += 1.f;
-	}
-
-	if (Player_Data->Pitch_Slot_Bodies[Slot] < 3.f || Player_Data->Pitch_Slot_Heads[Slot] * 3.f >= Player_Data->Pitch_Slot_Bodies[Slot])
+    auto& Recent = Player_Data->Pitch_Slot_Recent[Slot];
+    Recent.Observe(Hitgroup == 1);
+    Player_Data->Pitch_Slot_Heads[Slot] = (float)Recent.Heads();
+    Player_Data->Pitch_Slot_Bodies[Slot] = (float)Recent.Bodies();
+    if (!Recent.Change_Pitch())
 	{
 		return;
 	}
@@ -163,13 +162,14 @@ void Pitch_Arm_Learn(__int32 Target, float Network_Pitch, float Used_Pitch, __in
 		}
 	}
 
-	Statistics_Log("PITCH ARM -> #%d | network pitch %.2f | %.0f head, %.0f chest/stomach hits at %.0f: now trying %.0f", Target, Network_Pitch, Player_Data->Pitch_Slot_Heads[Slot], Player_Data->Pitch_Slot_Bodies[Slot], Tried, Pitch_Arm_Candidate(Network_Pitch, Arm));
+	Statistics_Log("PITCH ARM -> #%d | network pitch %.2f | last %d contacts: %.0f head, %.0f chest/stomach at %.0f: now trying %.0f", Target, Network_Pitch, Recent.Samples, Player_Data->Pitch_Slot_Heads[Slot], Player_Data->Pitch_Slot_Bodies[Slot], Tried, Pitch_Arm_Candidate(Network_Pitch, Arm));
 
 	Player_Data->Pitch_Slot_Arm[Slot] = Arm;
 
 	Player_Data->Pitch_Slot_Heads[Slot] = 0.f;
 
 	Player_Data->Pitch_Slot_Bodies[Slot] = 0.f;
+    Recent = {};
 }
 
 __int8 Update_Animation_Type;
