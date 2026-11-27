@@ -32,6 +32,71 @@ struct Target_Structure
 
 std::vector<Target_Structure> Sorted_Target_List;
 
+struct Aimbot_Prepared_Shot {
+    void* Entity = nullptr; void* Weapon = nullptr;
+    unsigned int Session = 0, Epoch = 0, Build = 0;
+    float Eye[3]{}, Time = 0.f;
+    int Resolver = -1;
+    Lag_Records_Aim_Structure Aim{};
+    bool Matches(void* entity, void* weapon, const float* eye, int number, int resolver, float now) const {
+        return Entity == entity && Weapon == weapon && Session == V7_Session && Epoch == V7_Model_Epoch[number]
+            && Resolver == resolver && Aim.Record && Build == Aim.Record->Build_Serial
+            && Aim.Record->Angles_Revision == Bruteforce_Angles_Revision
+            && (Aim.Record->Candidate_Mask & (1u << Aim.Candidate))
+            && now >= Time && now - Time <= .05f && !__builtin_memcmp(Eye, eye, sizeof(Eye));
+    }
+};
+Aimbot_Prepared_Shot Aimbot_Prepared[65];
+unsigned int Aimbot_Prepared_Uses = 0, Aimbot_Prepared_Builds = 0;
+
+// Work is bounded independently of record maintenance. Prepares on cooldown;
+// firing always revalidates time, model, compensated ray, and current world.
+template <typename Valid>
+void Aimbot_Prepare(void* local, void* weapon, float now, Valid valid) {
+    if (!weapon || V7_Shift.In_Burst || Sorted_Target_List.empty()) return;
+    const double begin = Statistics_Perf_Now();
+    auto budget = [&]() { return Statistics_Perf_Now() - begin >= .35; };
+    float eye[3];
+    using Eye_Type = void(__thiscall*)(void*, float*);
+    Eye_Type(604058320)(local, eye);
+    int visits = 0;
+    for (const auto& target : Sorted_Target_List) {
+        if (!target.Valid) continue;
+        if (visits++ >= 3 || budget()) break;
+        const int number = *(int*)((unsigned int)target.Self + 80);
+        __int8 override_pose = 0;
+        const int resolver = Lag_Records_Resolver_Index(target.Self, number, &override_pose);
+        if (resolver < 0 || override_pose) continue;
+        auto& prepared = Aimbot_Prepared[number];
+        if (prepared.Matches(target.Self, weapon, eye, number, resolver, now) && valid(prepared.Aim.Simulation_Time)) continue;
+        Lag_Records_Aim_Structure best{}; bool found = false;
+        // Primary first, then one evidence-supported cached alternative.
+        for (int pass = 0; pass < 2 && !budget(); ++pass) {
+            int candidate = resolver;
+            if (pass) {
+                const auto& r = Lag_Records[number][Lag_Records_Newest[number]];
+                float highest = -1.f; candidate = -1;
+                const int context = Boost_Combat_Policy::Resolver_Context(r.Choked_Ticks, r.Network_Pitch, r.Movement_Context);
+                for (int c = 0; c < r.Candidate_Count; ++c) if (c != resolver && (r.Candidate_Mask & (1u << c))) {
+                    const float mean = Bruteforce_Resolver_Mean(number, context, r.Yaw_State, c, r.Aim_Pitch);
+                    if (mean > highest) { highest = mean; candidate = c; }
+                }
+            }
+            if (candidate < 0) continue;
+            Lag_Records_Aim_Structure aim{};
+            if (Lag_Records_Scan_Head(target.Self, number, eye, local, weapon, candidate, valid, &aim, budget, nullptr, 2)
+                && (!found || aim.Utility > best.Utility)) { best = aim; found = true; }
+        }
+        prepared = {};
+        if (found) {
+            prepared.Entity = target.Self; prepared.Weapon = weapon; prepared.Session = V7_Session;
+            prepared.Epoch = V7_Model_Epoch[number]; prepared.Build = best.Record->Build_Serial;
+            prepared.Time = now; prepared.Resolver = resolver; prepared.Aim = best;
+            __builtin_memcpy(prepared.Eye, eye, sizeof(eye)); ++Aimbot_Prepared_Builds;
+        }
+    }
+}
+
 void Aimbot_Scan_And_Fire(Command_Structure* Command, void* Local_Player, void* Weapon, Global_Variables_Structure* Global_Variables, float* Local_Origin, float Latency, float Interpolation_Time, float Lead_Air_Accelerate, __int8 Records_Enabled, __int8 Hide_Shot_Active, float* Previous_Networked_Origin, __int8& Send_Packet, __int8& Force_Send_Packet, __int8& In_Attack, auto& Angle_Vectors, auto& Vector_Normalize, auto& Compress_Angle, auto& Record_Valid, auto& Record_Tick)
 {
 	double Scan_Start = Statistics_Perf_Now();
@@ -153,6 +218,23 @@ void Aimbot_Scan_And_Fire(Command_Structure* Command, void* Local_Player, void* 
             Interface_Hitscan_Time_Limit.Floating_Point, V7_Shift.In_Burst,
             V7_Shift.In_Burst ? V7_Now_Ms() - V7_Shift.Scan_Start : 0.);
 	};
+
+    // Compare prepared useful damage across targets in the same user priority.
+    // Health risk breaks close choices; never erase explicit target priority.
+    if (Records_Enabled && Headshot_Only_Active()) {
+        auto utility = [&](const Target_Structure& t) {
+            const int n = *(int*)((unsigned int)t.Self + 80); __int8 over = 0;
+            const int resolver = Lag_Records_Resolver_Index(t.Self, n, &over);
+            auto& p = Aimbot_Prepared[n];
+            if (!t.Valid || over || resolver < 0 || !p.Matches(t.Self, Weapon, Eye_Position, n, resolver, Global_Variables->Real_Time)
+                || !Record_Valid(p.Aim.Simulation_Time)) return -1e20f;
+            return p.Aim.Utility + (t.Threat ? 4.f : 0.f);
+        };
+        std::stable_sort(Sorted_Target_List.begin(), Sorted_Target_List.end(), [&](const auto& a, const auto& b) {
+            if (a.Priority != b.Priority) return a.Priority > b.Priority;
+            return utility(a) > utility(b);
+        });
+    }
 
 	Traverse_Sorted_Target_List_Label:
 	{
@@ -471,7 +553,7 @@ void Aimbot_Scan_And_Fire(Command_Structure* Command, void* Local_Player, void* 
 
 					__int8 Head_Disallowed = 0;
 
-					Lag_Records_Aim_Structure Record_Aim;
+					Lag_Records_Aim_Structure Record_Aim{};
 
 					__int32 Record_Number = *(__int32*)((unsigned __int32)Target->Self + 80);
 
@@ -482,13 +564,27 @@ void Aimbot_Scan_And_Fire(Command_Structure* Command, void* Local_Player, void* 
                         {
                             auto Try_Record_Pose = [&](int Candidate_Index, int Point_Limit) -> bool
                             {
-                                if (Lag_Records_Auto_Off || !Lag_Records_Scan_Head(Target->Self, Record_Number,
+                                if (Lag_Records_Auto_Off) return false;
+                                auto& Prepared = Aimbot_Prepared[Record_Number];
+                                const bool Use_Prepared = Prepared.Aim.Candidate == Candidate_Index
+                                    && Prepared.Matches(Target->Self, Weapon, Eye_Position, Record_Number, Record_Resolver, Global_Variables->Real_Time)
+                                    && Record_Valid(Prepared.Aim.Simulation_Time);
+                                bool Prepared_Clear = false;
+                                if (Use_Prepared) {
+                                    Record_Aim = Prepared.Aim;
+                                    float ray[3] = {Record_Aim.Point[0] - Eye_Position[0], Record_Aim.Point[1] - Eye_Position[1], Record_Aim.Point[2] - Eye_Position[2]};
+                                    Vector_Normalize(ray);
+                                    Prepared_Clear = Lag_Records_Verify(&Record_Aim, Eye_Position, ray, Local_Player, Weapon, Target->Self, &Record_Diagnostics) != 0;
+                                    if (Prepared_Clear) ++Aimbot_Prepared_Uses;
+                                }
+                                if (!Prepared_Clear && !Lag_Records_Scan_Head(Target->Self, Record_Number,
                                     Eye_Position, Local_Player, Weapon, Candidate_Index, Record_Valid,
                                     &Record_Aim, Scan_Over_Limit, &Record_Diagnostics, Point_Limit)) return false;
 
                                 if (Record_Aim.Age == 0 && Record_Override == 0)
                                 {
                                     const bool Alternative = Candidate_Index != Record_Resolver;
+                                    Lag_Records_Pose_Guard Pose_Guard(Target->Self);
                                     void* State = Lag_Records_Animation_State(Target->Self);
                                     bool Pose_Ready = !Alternative || State != nullptr;
                                     if (Alternative && State)
@@ -509,8 +605,7 @@ void Aimbot_Scan_And_Fire(Command_Structure* Command, void* Local_Player, void* 
                                     // on every exit, including failed bone/trace checks.
                                     if (Alternative && State)
                                     {
-                                        Redirected_Compute_Torso_Rotation(State);
-                                        Lag_Records_Force_Bones(Target->Self);
+                                        Pose_Guard.Restore();
                                     }
                                     if (Check_Damage > 0.f)
                                     {
@@ -526,11 +621,18 @@ void Aimbot_Scan_And_Fire(Command_Structure* Command, void* Local_Player, void* 
                                 }
                                 return true;
                             };
-                            Record_Found = Try_Record_Pose(Record_Resolver, 16);
+                            Record_Found = Try_Record_Pose(Record_Resolver, 6);
+                            Lag_Records_Aim_Structure Best_Aim = Record_Aim;
+                            auto Compare_Pose = [&](int candidate) {
+                                if (Try_Record_Pose(candidate, 2)) {
+                                    if (!Record_Found || Record_Aim.Utility > Best_Aim.Utility) Best_Aim = Record_Aim;
+                                    Record_Found = 1;
+                                }
+                            };
                             // One evidence-ranked alternative, then one rotating probe.
                             // Reserve in-flight attempts so latency cannot spend both
                             // probes repeatedly on the same unconfirmed hypothesis.
-                            if (!Record_Found && !Record_Override && Lag_Records_Resolved(Target->Self, Record_Number))
+                            if (!Record_Override && Lag_Records_Resolved(Target->Self, Record_Number))
                             {
                                 const int Count = min(Bruteforce_Angles_Count, Lag_Records_Maximum_Candidates);
                                 const int Context = Boost_Combat_Policy::Resolver_Context(Aim_Player_Data->Choked_Ticks,
@@ -542,7 +644,7 @@ void Aimbot_Scan_And_Fire(Command_Structure* Command, void* Local_Player, void* 
                                 for (int Offset = 0; Offset < Count; ++Offset)
                                 {
                                     const int Candidate = (Lag_Records_Probe_Cursor[Record_Number] + Offset) % Count;
-                                    if (Candidate == Record_Resolver) continue;
+                                    if (Candidate == Record_Resolver || !(Lag_Records[Record_Number][Lag_Records_Newest[Record_Number]].Candidate_Mask & (1u << Candidate))) continue;
                                     const float Score = Lag_Records_Probe_History[Record_Number].Score(
                                         Bruteforce_Resolver_Mean(Record_Number, Context, Aim_Player_Data->Yaw_State, Candidate),
                                         Pending[Candidate], Context_Pending[Candidate], Candidate);
@@ -550,18 +652,19 @@ void Aimbot_Scan_And_Fire(Command_Structure* Command, void* Local_Player, void* 
                                 }
                                 int Probes = 0;
                                 if (Best >= 0 && !Scan_Over_Limit())
-                                { ++Probes; Record_Found = Try_Record_Pose(Best, 2); }
-                                for (int Attempt = 0; !Record_Found && Attempt < Count && Probes < 2 && !Scan_Over_Limit(); ++Attempt)
+                                { ++Probes; Compare_Pose(Best); }
+                                for (int Attempt = 0; Attempt < Count && Probes < 2 && !Scan_Over_Limit(); ++Attempt)
                                 {
                                     const int Alternative = Lag_Records_Probe_Cursor[Record_Number]++ % Count;
-                                    if (Alternative == Record_Resolver || Alternative == Best) continue;
+                                    if (Alternative == Record_Resolver || Alternative == Best
+                                        || !(Lag_Records[Record_Number][Lag_Records_Newest[Record_Number]].Candidate_Mask & (1u << Alternative))) continue;
                                     ++Probes;
-                                    Record_Found = Try_Record_Pose(Alternative, 2);
-                                    if (Record_Found) break;
+                                    Compare_Pose(Alternative);
                                 }
                             }
                             if (Record_Found)
                             {
+                                Record_Aim = Best_Aim;
                                 Recovery_Probe = Record_Aim.Candidate != Record_Resolver;
                                 Byte_Manager::Copy_Bytes(1, Target_Origin, sizeof(Target_Origin), Record_Aim.Point);
                             }
@@ -996,6 +1099,15 @@ void Aimbot_Scan_And_Fire(Command_Structure* Command, void* Local_Player, void* 
 							if (Record_Found == 1)
 							{
 								Recorded_Shot->Record_Path = 1;
+                                Recorded_Shot->Pose_Group_Count = Record_Aim.Record->Candidate_Count;
+                                for (int c = 0; c < Recorded_Shot->Pose_Group_Count; ++c) {
+                                    float ignored = 0.f;
+                                    Recorded_Shot->Pose_Groups[c] = (signed char)Lag_Records_First_Group(
+                                        Record_Aim.Record, c, Eye_Position, Direction, &ignored);
+                                    // A tested ray missing this pose is known empty geometry (0).
+                                    if ((Record_Aim.Record->Candidate_Mask & (1u << c)) && Recorded_Shot->Pose_Groups[c] < 0)
+                                        Recorded_Shot->Pose_Groups[c] = 0;
+                                }
 								Recorded_Shot->Record_Simulation_Time = Record_Aim.Simulation_Time;
                                 Combat_Selected_Record_Age = Record_Aim.Age;
                                 Combat_Selected_Context = Boost_Combat_Policy::Resolver_Context(

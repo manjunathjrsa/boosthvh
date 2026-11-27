@@ -2,17 +2,28 @@
 
 Builds as `Release/Compitator_Ware.cpl` from `Compitator_Ware.vcxproj`. Based on Segregation by qwertyuiop3; its original branches are listed below.
 
-Current release: **v7.6.24**. The aimed target (the first valid one the aimbot
-scans) has its lag records built first under `Record_Budget_Ms`; the rest follow
-longest waiting first. A target whose new update has waited 2 commands takes the
-first build when the aimed one was built last command, so one build that overruns
-the budget cannot starve the others. An untried resolver angle starts at the opponent's pooled head rate (0.5
-with no data). A new pitch value no longer replaces a pitch slot holding a learned
-arm while an unlearned slot exists. `ENEMY FIRE CADENCE` is one summary per enemy
-per 10 s. Telemetry is centred at the top, wraps long rows, and shows submitted
-AA estimates. On narrow screens the watermark sits below the telemetry.
-Tickbase-only differences retain yaw tracking. Movement corrections, command gaps
-and failed serialization still reset its estimate.
+Current release: **v7.6.25**. Record maintenance keeps the aimed target and
+waiting targets responsive under `Record_Budget_Ms`. Each record builds three
+selected yaw candidates by default; `Safe_Point 2` builds all eight. Candidate
+animation inputs are restored before each build and afterward. The existing
+pitch-arm trial remains responsible for choosing the applied pitch.
+
+Head scans rank up to 12 valid records and inspect three, without crossing a
+teleport/discontinuity. They compare health-capped damage, pose coverage, head
+margin, record age and penetration uncertainty. Head-only mode prepares choices
+during weapon cooldown with a .35 ms cooperative budget. Final firing still
+checks native readiness, record timing and the compensated bullet ray.
+
+`Yaw_Pattern 11` combines learned profile outcomes with a two-threat, five-model
+risk estimate at packet-group boundaries (.60 ms cooperative budget). The
+estimate uses local model centers and approximate rotation, not authoritative
+server hitboxes. Incomplete calculations keep the learned choice. Packet caps,
+manual movement, cover overrides and head-only aiming retain their controls.
+
+`Hud 1` shows the top-right watermark and compact COMBAT, SHOTS and DEFENSE
+cards below it. Detailed diagnostics stay in the log, including `COMBAT PLANNER`
+(preparation reuse, defense fallbacks, trace-cache hits) and `POSE LIKELIHOOD`.
+The cards wrap long result text. Dead players show spectating/idle status.
 
 The default resolver list is `0, 90, 45, -90, 135, -45, -135, 180`. Appending
 angles preserves compatible saved history. Recent yaw outcomes are separated
@@ -152,6 +163,7 @@ bind space +conditional_jump
 |`Body_Aim_Misses`|Head misses before switching to the body in `Body_Aim 2`.|[0, 2147483647]|
 |`Body_Aim_Lethal`|Aim at the body (stomach or chest, whichever does the most damage) if the predicted damage (`Autowall` with armor, as for `Autowall_Minimum_Damage`) is at least the target's remaining health.<br>Health and armor come from `player_hurt` and reset on `player_spawn`; unknown health counts as 100.|[0, 1]|
 |`Autowall`|Shooting through obstacles: a copy of the game's penetration loop `CCSPlayer::FireBullet` (materials, thickness, the round's penetration power and range, damage falloff with distance) along the real bullet path, spread included.|[0, 1]|
+|`Autowall_Strict`|1 requires a complete path through known materials, with valid entrance/exit traces. High damage or long distance alone is not a rejection. Unknown surfaces remain conservative. World-only entry and exit filters agree; trace reuse lasts one command.|[0, 1]|
 |`Autowall_Minimum_Damage`|Minimum predicted damage for a shot through an obstacle (with the hitgroup multiplier and armor as in `CCSPlayer::OnTakeDamage`: the weapon's armor ratio, a helmet for the head; armor from `player_hurt`, unknown counts as 100 with a helmet; never more than the target's remaining health). Shots without obstacles aren't limited.|[0.0, 3.4028235e38]|
 |`Hitscan`|If the chosen point can't be reached even through obstacles (needs `Autowall`), the stomach, chest and legs are tried, and the one with the most predicted damage is taken.|[0, 1]|
 |`Hitscan_Time_Limit`|Time limit (ms) for the aimbot's target scan per command: after it, the remaining targets only get their main point tested (one trace), without `Body_Aim_Lethal` and the `Hitscan` points (up to 20 traces per target). 0 - no limit. Scan time is written to the `PERF`/`SPIKE` lines (`aim scan`).|[0.0, 3.4028235e38]|
@@ -172,7 +184,7 @@ bind space +conditional_jump
 |`Second_Choked_Angle_Y`|Second choked yaw of the body relative to the target, used to keep up the [standing difference](https://github.com/rom4s/hl2sdk-ep1c/blob/game-cstrike-1/game/shared/base_playeranimstate.cpp#L840-L849) ([`m_flLastTurnTime`](https://github.com/rom4s/hl2sdk-ep1c/blob/game-cstrike-1/game/shared/base_playeranimstate.cpp#L833-L837)) while choking.|[-180.0, 180.0]|
 |`Angle_Y`|The fake yaw of the body relative to the target, which the receiver uses to [compute](https://github.com/rom4s/hl2sdk-ep1c/blob/game-cstrike-1/game/shared/base_playeranimstate.cpp#L854-L860) `m_flGoalFeetYaw`. The visible part (the desync) can be seen with `thirdperson;sv_showhitboxes N`, where `N` is the local index, or `sv_showanimstate N`, where `body_yaw` shows the offset.|[-180.0, 180.0]|
 |`ESP`|A box on enemies (red - visible, yellow - behind a wall), a health bar (from `player_hurt`), name, health and distance in meters, and a head dot (where the resolver places it). Drawn together with the crosshair. Matrix: `WorldToScreenMatrix` (index 38 of the engine client table).|[0, 1]|
-|`Hud`|A watermark in the top right (name, frames per second, latency, tickrate) and a panel on the left: number of enemies, choked commands of the last packet, aimbot shot results, the last shot, and the current `Bruteforce` angle for the last target.|[0, 1]|
+|`Hud`|Top-right watermark (version, FPS, latency, tickrate), with compact combat readiness, shot results and defense cards underneath. Full diagnostics remain in the log.|[0, 1]|
 |`Player_Chams`|Enemy team player models (`models/player/`) are drawn through walls (`MATERIAL_VAR_IGNOREZ`) and tinted: T - orange, CT - blue. My own team (including my own model) is unchanged: the material is shared by the whole team, and `IGNOREZ` makes the model look semi-transparent. Applied immediately and on team change.|[0, 1]|
 |`Wall_Alpha`|Opacity of world textures (default 1, opaque; was 0.6, and a fixed 0.25 originally). Under 1 every world surface is drawn in the engine's translucent pass, which costs frame rate. Applied immediately.|[0.0, 1.0]|
 |`Wall_Tint`|Color of world textures `"R G B"` (was `1 0.5 0.5`). Applied immediately.|[0.0, 1.0][3]|

@@ -21,6 +21,7 @@
 
 #include "Anti_Aim_Patterns.hpp"
 #include "../prediction/Source_Animation_Model.hpp"
+#include "Defense_Planner.hpp"
 
 Anti_Aim_Patterns Anti_Aim_Pattern_State;
 double Anti_Aim_Guide_Total_Ms = 0., Anti_Aim_Guide_Max_Ms = 0.;
@@ -91,6 +92,7 @@ __int8 Anti_Aim_Compute_Base(void* Local_Player, float* Local_Origin, float View
 {
 	Global_Variables_Structure* Global_Variables = *(Global_Variables_Structure**)607726732;
 
+	Defense_Planner_Threat_Count = 0;
 	float My_Head[3] = { Local_Origin[0], Local_Origin[1], Local_Origin[2] + 64.f };
 
 	float Sum[2] = { 0.f, 0.f };
@@ -163,7 +165,8 @@ __int8 Anti_Aim_Compute_Base(void* Local_Player, float* Local_Origin, float View
 			Weight *= 3.f;
 		}
 
-		Sum[0] += Direction[0] / Distance * Weight;
+		Defense_Planner_Add(Enemy, Weight / (1.f + Distance / 2000.f));
+        Sum[0] += Direction[0] / Distance * Weight;
 
 		Sum[1] += Direction[1] / Distance * Weight;
 

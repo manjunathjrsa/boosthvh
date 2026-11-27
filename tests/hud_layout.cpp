@@ -40,5 +40,17 @@ int main()
         Check(layout.Y + layout.Height < 480, "sample fits minimum game resolution");
     }
     Check(Hud_Layout_Top(lines, 4, 0, measure).Rows.empty(), "unavailable screen dimensions skipped");
+    for (int width : {320, 640, 800, 1280, 1920, 3840}) {
+        int y = 42;
+        for (int card = 0; card < 3; ++card) {
+            const wchar_t rows[][160] = {L"COMBAT / HEAD ONLY", L"UNKNOWN (manual shot fired before the result arrived)"};
+            auto layout = Hud_Layout_Card(rows, 2, width, y, measure);
+            Check(layout.X >= 12 && layout.X + layout.Width == width - 12, "card aligned to right edge");
+            Check(layout.Y >= 42, "card below watermark");
+            for (const auto& row : layout.Rows) Check(measure(row.c_str()) <= layout.Width - 24, "card text fits");
+            y = layout.Y + layout.Height + 6;
+        }
+        Check(y <= 480, "three cards fit at minimum screen height");
+    }
     std::puts("PASS HUD top placement, long-word wrapping, complete content and five screen widths");
 }

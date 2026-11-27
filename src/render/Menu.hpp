@@ -872,8 +872,7 @@ void Menu_Draw()
 
 #include "Hud_Layout.hpp"
 
-// The telemetry is centered at the top, with complete wrapped rows. The
-// watermark moves below it on narrow screens. Both use the global paint hook.
+// Status cards share the top-right watermark anchor; detailed telemetry is logged.
 
 void Menu_Draw_Hud()
 {
@@ -963,112 +962,52 @@ void Menu_Draw_Hud()
     static float Next_Watermark = -100.f;
     if (Global_Variables->Real_Time >= Next_Watermark || Global_Variables->Real_Time < Next_Watermark - .1f)
     {
-        swprintf_s(Line, L"COMPITATOR V7.6.24 |   %.0f fps   |   %.0f ms   |   %.0f tick", Frame_Time > 0.f ? 1.f / Frame_Time : 0.f, Latency * 1000.f, 1.f / Global_Variables->Interval_Per_Tick);
+        swprintf_s(Line, L"COMPITATOR V7.6.25 |   %.0f fps   |   %.0f ms   |   %.0f tick", Frame_Time > 0.f ? 1.f / Frame_Time : 0.f, Latency * 1000.f, 1.f / Global_Variables->Interval_Per_Tick);
         Wide = Text_Width(Line);
         Next_Watermark = Global_Variables->Real_Time + .05f;
     }
 
-	// Telemetry
-
-    constexpr int Hud_Lines = 10;
-    static wchar_t Lines[Hud_Lines][160]{};
-    static char Cached_Result[96]{};
-    static int Last_Serial = -1, Last_Screen_Width = 0;
-    static Hud_Telemetry_Layout Telemetry;
+    // Compact cards under the watermark. Diagnostic detail stays in the log.
+    static Hud_Telemetry_Layout Cards[3];
+    static float Next_Cards = -100.f;
+    static int Last_Width = 0, Last_Serial = -1;
     static unsigned int Last_Session = 0;
-    static float Next_Telemetry = -100.f;
+    static char Last_Result[96]{};
     const float Now = Global_Variables->Real_Time;
-    if (Now >= Next_Telemetry || Now < Next_Telemetry - .2f || Last_Serial != Statistics_Next_Serial
-        || Last_Session != V7_Session || Last_Screen_Width != Screen_Width || strcmp(Cached_Result, Statistics_Last_Result))
+    if (Now >= Next_Cards || Now < Next_Cards - .2f || Last_Width != Screen_Width
+        || Last_Serial != Statistics_Next_Serial || Last_Session != V7_Session || strcmp(Last_Result, Statistics_Last_Result))
     {
-        Next_Telemetry = Now + .1f; Last_Serial = Statistics_Next_Serial; Last_Session = V7_Session;
-        strcpy_s(Cached_Result, Statistics_Last_Result);
-	__int32 Enemies = 0;
-
-	for (__int32 Number = 1; Number <= Global_Variables->Maximum_Clients; Number += 1)
-	{
-		void* Entity = *(void**)((unsigned __int32)607973860 + ((Number - 4097) << 4));
-
-		if (Entity != nullptr && Entity != Local_Player)
-		{
-			if (*(__int8*)((unsigned __int32)Entity + 135) == 0 && *(__int8*)((unsigned __int32)Entity + 320) == 0)
-			{
-				Enemies += *(__int32*)((unsigned __int32)Entity + 144) != *(__int32*)((unsigned __int32)Local_Player + 144);
-			}
-		}
-	}
-
-	__int32 Shots = 0;
-
-	__int32 Hits = 0;
-
-	__int32 Unregistered = 0;
-
-	for (__int32 Index = 0; Index != Statistics_Resolver_Count; Index += 1)
-	{
-		Shots += Statistics_Resolver[Index].Shots;
-
-		Hits += Statistics_Resolver[Index].Head_Hits + Statistics_Resolver[Index].Body_Hits;
-
-		Unregistered += Statistics_Resolver[Index].Unregistered;
-	}
-
-
-    swprintf(Lines[0], 160, L"Resolver & Telemetry  |  V7.6.24");
-
-	swprintf(Lines[1], 160, L"Enemies: %d   |   my choke: %d ticks   |   %ls", Enemies, Statistics_Last_Send_Choked, Headshot_Only_Active() == 1 ? L"headshot only" : L"body counts");
-
-	swprintf(Lines[2], 160, L"Shots: %d   |   hit %d (%.0f%%)   |   unconfirmed %d", Shots, Hits, Shots == 0 ? 0.f : Hits * 100.f / Shots, Unregistered);
-
-	swprintf(Lines[3], 160, L"Last shot: %hs", Statistics_Last_Result);
-
-	__int32 Target = Statistics_Shot.Target;
-
-	if (Target > 0 && Target < 65 && Bruteforce_Angles_Count != 0)
-	{
-		Player_Data_Structure* Player_Data = &Players_Data[Target];
-
-		if (Player_Data->Memory_Tolerance != 0)
-		{
-			swprintf(Lines[4], 160, L"Target #%d: angle %.0f memorized (%d shots left)", Target, Player_Data->Memorized_Y, Player_Data->Memory_Tolerance);
-		}
-		else
-		{
-			swprintf(Lines[4], 160, L"Target #%d: next angle %.0f   |   his choke %d", Target, Bruteforce_Angles[Player_Data->Shots_Fired % Bruteforce_Angles_Count], Player_Data->Choked_Ticks);
-		}
-	}
-	else
-	{
-		swprintf(Lines[4], 160, L"Target: none yet");
-	}
-
-    swprintf(Lines[5], 160, L"Record: %d back | context %d | clock %ls", Combat_Selected_Record_Age,
-        Combat_Selected_Context, Combat_Current_Timing.Server_Clock ? L"tickbase" : L"fallback");
-    swprintf(Lines[6], 160, L"Shot state: %hs | out %.0f / in %.0f ms", Combat_Block_Reason,
-        Combat_Current_Timing.Outgoing * 1000.f, Combat_Current_Timing.Incoming * 1000.f);
-    swprintf(Lines[7], 160, L"Timing: jitter %.0f ms | event delay %.0f ms | samples %u", V7_Network.Jitter * 1000.f,
-        Statistics_Event_Delay * 1000.f, V7_Network.Count);
-    swprintf(Lines[8], 160, L"Shift: %hs | charge %d | observed cap %d", V7_Shift.Status(), V7_Shift.Charge, V7_Shift.Verified);
-    const auto& Submitted = Statistics_Last_Defense_Context;
-    if (Statistics_Have_Submitted_Origin && Submitted.Anti_Aim && Submitted.Animation_Valid)
-        swprintf(Lines[9], 160, L"AA sent: profile %d | desired %.0f / modeled %.0f | guided %d",
-            Submitted.Pattern_Arm, Submitted.Desired_Desync, Submitted.Modeled_Desync, Submitted.Animation_Guided);
-    else swprintf(Lines[9], 160, L"AA sent: animation estimate unavailable");
-    Telemetry = Hud_Layout_Top(Lines, Hud_Lines, Screen_Width, Text_Width);
-    Last_Screen_Width = Screen_Width;
-
+        Next_Cards = Now + .1f; Last_Width = Screen_Width; Last_Serial = Statistics_Next_Serial;
+        Last_Session = V7_Session; strcpy_s(Last_Result, Statistics_Last_Result);
+        int Shots = 0, Hits = 0, Heads = 0, Unknown = 0;
+        for (int i = 0; i < Statistics_Resolver_Count; ++i) {
+            Shots += Statistics_Resolver[i].Shots;
+            Heads += Statistics_Resolver[i].Head_Hits;
+            Hits += Statistics_Resolver[i].Head_Hits + Statistics_Resolver[i].Body_Hits;
+            Unknown += Statistics_Resolver[i].Unregistered;
+        }
+        wchar_t Rows[3][160]{};
+        swprintf_s(Rows[0], L"COMBAT  /  %ls", Headshot_Only_Active() ? L"HEAD ONLY" : L"BODY ENABLED");
+        const bool Alive = *(unsigned char*)((unsigned int)Local_Player + 320) == 0;
+        swprintf_s(Rows[1], L"%hs", Alive ? Combat_Block_Reason : "spectating");
+        Cards[0] = Hud_Layout_Card(Rows, 2, Screen_Width, 42, Text_Width);
+        swprintf_s(Rows[0], L"SHOTS  /  %d hits, %d head, %d total", Hits, Heads, Shots);
+        swprintf_s(Rows[1], L"%hs", Statistics_Last_Result);
+        swprintf_s(Rows[2], L"%d unconfirmed", Unknown);
+        Cards[1] = Hud_Layout_Card(Rows, 3, Screen_Width, Cards[0].Y + Cards[0].Height + 6, Text_Width);
+        const auto& Sent = Statistics_Last_Defense_Context;
+        swprintf_s(Rows[0], L"DEFENSE  /  %ls", Alive && Statistics_Have_Submitted_Origin && Sent.Anti_Aim && Now >= Sent.Time && Now - Sent.Time < 1.f ? L"ACTIVE" : L"IDLE");
+        swprintf_s(Rows[1], L"Choke %d  |  Shift %hs", Statistics_Last_Send_Choked, V7_Shift.Status());
+        Cards[2] = Hud_Layout_Card(Rows, 2, Screen_Width, Cards[1].Y + Cards[1].Height + 6, Text_Width);
     }
-
-    if (Telemetry.Width <= 0) return;
-    const int X = Telemetry.X, Y = Telemetry.Y;
-	Panel(X, Y, X + Telemetry.Width, Y + Telemetry.Height);
-
-	for (size_t Index = 0; Index < Telemetry.Rows.size(); ++Index)
-	{
-		Text(Telemetry.Rows[Index].c_str(), X + 12, Y + 7 + static_cast<int>(Index) * 17, Index == 0 ? 151 : 147, Index == 0 ? 163 : 154, Index == 0 ? 255 : 173);
-	}
-    const int Watermark_X = Screen_Width - Wide - 34;
-    const int Watermark_Y = Watermark_X < X + Telemetry.Width + 8 ? Y + Telemetry.Height + 8 : 12;
-    Panel(Watermark_X, Watermark_Y, Screen_Width - 12, Watermark_Y + 24);
-    Text(Line, Watermark_X + 11, Watermark_Y + 5, 234, 237, 245);
+    const int Watermark_X = (std::max)(12, Screen_Width - Wide - 34);
+    Panel(Watermark_X, 12, Screen_Width - 12, 36);
+    Text(Line, Watermark_X + 11, 17, 234, 237, 245);
+    for (const auto& Card : Cards) {
+        if (Card.Width <= 0 || Card.Y + Card.Height > Screen_Height - 12) continue;
+        Panel(Card.X, Card.Y, Card.X + Card.Width, Card.Y + Card.Height);
+        for (size_t row = 0; row < Card.Rows.size(); ++row)
+            Text(Card.Rows[row].c_str(), Card.X + 12, Card.Y + 7 + (int)row * 17,
+                row ? 170 : 151, row ? 178 : 163, row ? 195 : 255);
+    }
 }

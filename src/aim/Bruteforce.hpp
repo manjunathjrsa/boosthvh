@@ -1,5 +1,8 @@
 #include "Offline_Resolver_Policy.hpp"
 #include "Resolver_Pose_Evidence.hpp"
+#include "Combat_Inference.hpp"
+Combat_Inference::Pose_Belief Bruteforce_Geometry_Belief[65];
+Combat_Inference::Yaw_Track Bruteforce_Yaw_Track[65];
 void Statistics_Log(const char* Format, ...);
 int Pitch_Arm_Current(Player_Data_Structure* Player_Data);
 float Pitch_Arm_Candidate(float Network_Pitch, int Arm);
@@ -132,7 +135,9 @@ float Bruteforce_Resolver_Mean(int Number, int Context, int State, int Index, fl
             / (Bruteforce_Yaw_Shots[Number][State][Index] + 4.f);
     if (Applied_Pitch == 1000.f)
         Applied_Pitch = Pitch_Arm_Candidate(Players_Data[Number].Network_Pitch, Pitch_Arm_Current(&Players_Data[Number]));
-    return Bruteforce_Pose_Evidence[Number].Mean(Applied_Pitch, Context, Index, Prior);
+    return std::clamp(Bruteforce_Pose_Evidence[Number].Mean(Applied_Pitch, Context, Index, Prior)
+        * Bruteforce_Geometry_Belief[Number].Factor(Applied_Pitch, Context, Index,
+            (*(Global_Variables_Structure**)607726732)->Real_Time), .01f, .99f);
 }
 
 
@@ -145,6 +150,8 @@ char Bruteforce_Slot_Name[65][32];
 void Bruteforce_Forget()
 {
     for (auto& evidence : Bruteforce_Pose_Evidence) evidence.Reset();
+    for (auto& belief : Bruteforce_Geometry_Belief) belief.Reset();
+    for (auto& track : Bruteforce_Yaw_Track) track = {};
     __builtin_memset(Bruteforce_Yaw_Shots, 0, sizeof(Bruteforce_Yaw_Shots));
     __builtin_memset(Bruteforce_Yaw_Hits, 0, sizeof(Bruteforce_Yaw_Hits));
     __builtin_memset(Bruteforce_Yaw_Failures, 0, sizeof(Bruteforce_Yaw_Failures));
@@ -576,6 +583,8 @@ void Bruteforce_Reset_Player_History(int Number)
 {
 	if (Number <= 0 || Number >= 65) return;
     Bruteforce_Pose_Evidence[Number].Reset();
+    Bruteforce_Geometry_Belief[Number].Reset();
+    Bruteforce_Yaw_Track[Number] = {};
 	__builtin_memset(Bruteforce_Context_Failures[Number], 0, sizeof(Bruteforce_Context_Failures[Number]));
     __builtin_memset(Bruteforce_Yaw_Shots[Number], 0, sizeof(Bruteforce_Yaw_Shots[Number]));
     __builtin_memset(Bruteforce_Yaw_Hits[Number], 0, sizeof(Bruteforce_Yaw_Hits[Number]));
@@ -625,6 +634,8 @@ void Bruteforce_Bind_Name(__int32 Player_Number)
 	Bruteforce_Memory_Store(Player_Number);
 
     Bruteforce_Pose_Evidence[Player_Number].Reset();
+    Bruteforce_Geometry_Belief[Player_Number].Reset();
+    Bruteforce_Yaw_Track[Player_Number] = {};
 	__builtin_memset(Bruteforce_Slot_Name[Player_Number], 0, sizeof(Bruteforce_Slot_Name[Player_Number]));
 
 	__builtin_strncpy(Bruteforce_Slot_Name[Player_Number], Information, 31);

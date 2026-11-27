@@ -1,13 +1,14 @@
 # COMPITATOR WARE
 
-Counter-Strike: Source v34 application. Current retained build: **v7.6.24**.
+Counter-Strike: Source v34 application. Current retained build: **v7.6.25**.
 
-This release builds the aimed (first valid) target's lag records first without
-starving the others when one build overruns the budget, starts
-untried resolver angles at each opponent's pooled head rate instead of 0.5,
-keeps pitch slots that hold a learned arm, and summarizes enemy fire events
-per 10 s. The v7.6.23 eight-angle resolver, defense profiles and top-centre
-telemetry remain. See [changes](CHANGES.md). Gameplay gains are unmeasured.
+This release isolates animation inputs between candidate poses, builds three
+selected yaw poses by default, ranks usable record history, and compares useful
+damage across points and poses. It adds confirmed-contact geometry evidence,
+cooldown preparation, a bounded defensive risk planner, and consistent wall
+tracing with a command-local cache. Three compact status cards replace the large
+telemetry panel, below the top-right watermark. See [changes and validation](CHANGES.md).
+Gameplay gains are unmeasured; old logs do not contain alternative shot outcomes.
 
 ## Layout
 
@@ -32,7 +33,7 @@ Release/        The two retained application binaries and runtime data
 
 ## Retained builds
 
-- [Current application (v7.6.24)](Release/Compitator_Ware.cpl)
+- [Current application (v7.6.25)](Release/Compitator_Ware.cpl)
 - [Best baseline (v7.6.1)](Release/Compitator_Ware_v7_6_1_BEST.cpl)
 
 Keep these two `.cpl` files. The main filename is the current build; build directly
@@ -54,6 +55,12 @@ PowerShell:
 
 ```powershell
 & 'C:/Program Files/Microsoft Visual Studio/2022/Community/MSBuild/Current/Bin/MSBuild.exe' Compitator_Ware.vcxproj /t:Build /m /p:Configuration=Release /p:Platform=Win32
+```
+
+Run regression checks and the deduplicated historical audit with:
+
+```powershell
+./tests/run_checks.ps1 -Replay
 ```
 
 Restart an already injected game before loading a different build.

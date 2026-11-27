@@ -257,5 +257,17 @@
     <ClInclude Include="third_party\Redirection_Manager\Redirection_Manager.hpp">
       <Filter>third_party\Redirection_Manager</Filter>
     </ClInclude>
+    <ClInclude Include="src\aim\Combat_Inference.hpp">
+      <Filter>src\aim</Filter>
+    </ClInclude>
+    <ClInclude Include="src\aim\Penetration_Math.hpp">
+      <Filter>src\aim</Filter>
+    </ClInclude>
+    <ClInclude Include="src\anti_aim\Defense_Planner.hpp">
+      <Filter>src\anti_aim</Filter>
+    </ClInclude>
+    <ClInclude Include="src\prediction\Animation_Snapshot.hpp">
+      <Filter>src\prediction</Filter>
+    </ClInclude>
   </ItemGroup>
 </Project>

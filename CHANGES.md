@@ -1,5 +1,68 @@
 # Changes compared to the original code
 
+
+## V7.6.25 - bounded combat planning and compact HUD (27 November 2026)
+
+- Animation candidates now restore verified v34 pose parameters, eye angles,
+  sequence, playback rate and feet yaw before every build and on every exit.
+  Default records build three selected yaw poses (current/memorized, strongest
+  alternative, rotating probe); strict safe-point mode still builds all eight.
+  Missing poses are explicitly marked and never read as initialized geometry.
+- Confirmed newest-record contacts update competing pose likelihoods when their
+  predicted hitgroups differ. Misses, absent geometry and outcomes explained by
+  no candidate abstain. Evidence is pitch/context specific, capped, and fades
+  over 30 seconds. A four-model yaw track supplies history confidence. Existing
+  pitch trials and pending-shot attribution remain in use.
+- Rank all 12 available records cheaply, then inspect three informative valid
+  records. Chronological discontinuities and the server timing window remain
+  hard boundaries. Weapon-fire arrival identifies an interval with confidence;
+  choked or delayed arrivals do not get a full on-shot bonus.
+- Compare points and up to three built poses by useful damage capped at health,
+  head coverage/margin, age and wall uncertainty. Margin rays now require the
+  head to be the first hitgroup too. Cooldown preparation (.35 ms budget) can
+  rank targets within user priority; cached choices require identical eye
+  position and matching model/build/session, and are re-traced before firing.
+- Preserve the installed v34 client's cumulative per-segment range falloff
+  (confirmed at client `0x241CF3CF` through `0x241CF3FF`). Test material and armor
+  math independently. World-only entrance and exit traces now both exclude
+  players while retaining the native retry for intervening props. Exact trace
+  reuse includes the excluded prop and expires each command. Strict wall shots
+  require known materials and valid traces instead of blanket distance/100+
+  damage rejection; flesh on the actual target is not treated as an unknown wall.
+- Adaptive defense mode 11 compares two threats and five opponent assumptions:
+  last network position, linear movement, choke-cycle movement, opposite-side
+  guess and body aim. It uses native local model centers with approximate pose
+  rotation and both possible sides. A mixed near-minimax choice preserves
+  learned outcomes and falls back if its .60 ms budget or model data is missing.
+  These budgets are cooperative; a native call itself cannot be preempted.
+- Replace the large telemetry panel with three wrapped cards below the top-right
+  FPS/ping watermark: COMBAT, SHOTS, DEFENSE. No resolver internals cover the
+  center/radar. Spectating status does not claim active defense. Full details
+  stay in `ANIMATION WORK`, `COMBAT PLANNER` and `POSE LIKELIHOOD` logs.
+
+Validation: Release/Win32 ClangCL build; 14 C++ regression executables plus one
+compile-only check; 6 Python tests. New cases cover 1,500 candidate selections,
+4,096 adversarial policy draws, pose restoration/order independence, uncertainty
+and clock-reset handling, record/shot ranking, material/armor math, exact cache
+keys and command invalidation, and card layout at six widths. The normal
+8-to-3 pose schedule removes 62.5% of candidate rebuild slots; that is not a
+measured FPS gain. The v7.6.1 BEST binary and learned resolver file are preserved.
+
+Historical audit: 113 unique sessions from 14 files, with 38 copied sessions
+omitted. Training precedes each of the last three holdouts. Historical angle
+policies match only a fraction of their recorded actions (latest: 0/21 pooled,
+6/21 personal, 4/21 recent-personal), with zero head contacts on those matches.
+They do not establish an improvement for the new geometry planner. The latest
+played session remains 27 outcomes: 1 head, 9 body, 13 misses, 4 unknown, and
+7 body deaths. Complete candidate bones, world traces and alternative outcomes
+are absent; an honest v7.6.25 win-rate/damage-avoidance estimate is unavailable.
+The game was not launched for validation. No server timing, command acceptance,
+or damage-immunity claim is made. Head-only remains the default.
+
+Reproduce with `./tests/run_checks.ps1 -Replay`. Reports:
+`logs/build/V7_6_25_CHECKS.log`, `V7_6_25_BUILD.log`, `V7_6_25_REPLAY.json`.
+
+
 ## V7.6.24 - record order, pooled resolver prior and kept pitch slots (27 November 2026)
 
 - Reviewed the played v7.6.23 session, 23:32:56-23:40:42 (snapshot

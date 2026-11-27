@@ -27,11 +27,13 @@ constexpr __int32 Lag_Records_Maximum_Candidates = 8;
 
 constexpr __int32 Lag_Records_Maximum_Hitboxes = 24;
 
+unsigned int Lag_Records_Build_Serial = 0;
 unsigned int Lag_Records_Builds, Lag_Records_Bone_Calls, Lag_Records_Bone_Failures;
 
 struct Lag_Record_Structure
 {
-	unsigned int Angles_Revision;
+	unsigned int Build_Serial;
+    unsigned int Angles_Revision;
     unsigned int Model_Header;
     int Model_Set;
 	float Simulation_Time;
@@ -71,6 +73,9 @@ struct Lag_Record_Structure
 	// 1 when the resolver is off for him: the pose the game shows, no angle
 
 	__int32 Candidate_Count;
+    unsigned int Candidate_Mask;
+    float Shot_Confidence;
+    float Behavior_Confidence;
 
 	float Candidate_Angle[Lag_Records_Maximum_Candidates];
 
@@ -181,6 +186,11 @@ void Lag_Records_Force_Bones(void* Entity)
 	*(__int32*)((unsigned __int32)Entity + 4 + 0x4A8) = 0;
 }
 
+#include "../prediction/Animation_Snapshot.hpp"
+struct Lag_Records_Pose_Guard : Animation_Pose_Snapshot {
+    explicit Lag_Records_Pose_Guard(void* entity) : Animation_Pose_Snapshot(entity, Lag_Records_Animation_State(entity)) {}
+};
+
 __int8 Lag_Records_Setup_Bones(void* Entity, float (*Bones)[3][4])
 {
 	Lag_Records_Force_Bones(Entity);
@@ -198,6 +208,13 @@ __int8 Lag_Records_Setup_Bones(void* Entity, float (*Bones)[3][4])
 __int8 Lag_Records_Resolved(void* Entity, __int32 Number)
 {
 	return Interface_Bruteforce.Integer == 1 && Players_Data[Number].Priority != -2 && *(void**)Entity == (void*)607350148 && Lag_Records_Animation_State(Entity) != nullptr;
+}
+
+int Lag_Records_Build_Primary(int number, int count) {
+    const auto& player = Players_Data[number];
+    if (player.Memory_Tolerance)
+        for (int c = 0; c < count; ++c) if (Bruteforce_Angles[c] == player.Memorized_Y) return c;
+    return std::clamp(player.Shots_Fired, 0, count - 1);
 }
 
 // Store his latest update if it is new. Called each command for every enemy that is sent to me.
@@ -232,7 +249,9 @@ void Lag_Records_Store(void* Entity, __int32 Number)
         const int Expected_Count = Lag_Records_Resolved(Entity, Number) ? min(Bruteforce_Angles_Count, Lag_Records_Maximum_Candidates) : 1;
         if (Latest.Model_Header == Model.Header && Latest.Model_Set == Model.Set_Index
             && Latest.Angles_Revision == Bruteforce_Angles_Revision && Latest.Candidate_Count == Expected_Count
-            && __builtin_fabsf(Latest.Aim_Pitch - Wanted) < .01f) return;
+            && __builtin_fabsf(Latest.Aim_Pitch - Wanted) < .01f
+            && (Latest.Candidate_Mask & (1u << Lag_Records_Build_Primary(Number, Expected_Count)))
+            && (V7_Effective.Coverage != 2 || Latest.Candidate_Mask == ((1u << Expected_Count) - 1u))) return;
         if (__builtin_fabsf(Latest.Aim_Pitch - Wanted) >= .01f
             && !Pitch_Feedback_Matches(*(float*)((unsigned int)Entity + 4124), Pitch_Arm_Pitch(Player_Data, 0))) return;
     }
@@ -292,13 +311,29 @@ void Lag_Records_Store(void* Entity, __int32 Number)
 
 	Record->Candidate_Count = Resolved == 1 ? min(Bruteforce_Angles_Count, Lag_Records_Maximum_Candidates) : 1;
 
-	static float Bones[128][3][4];
+	const int Primary = Resolved ? Lag_Records_Build_Primary(Number, Record->Candidate_Count) : 0;
+    const int Context = Boost_Combat_Policy::Resolver_Context(Player_Data->Choked_Ticks,
+        Player_Data->Network_Pitch, Player_Data->Movement_Context);
+    int Best = -1; float Best_Mean = -1.f;
+    for (int c = 0; c < Record->Candidate_Count; ++c) if (c != Primary) {
+        const float mean = Bruteforce_Resolver_Mean(Number, Context, Player_Data->Yaw_State, c);
+        if (mean > Best_Mean) { Best_Mean = mean; Best = c; }
+    }
+    if (Interface_Resolver_No_Choke.Integer && Player_Data->No_Choke_Streak >=
+        Boost_Combat_Policy::No_Choke_Commands_Needed((*(Global_Variables_Structure**)607726732)->Interval_Per_Tick))
+        for (int c = 0; c < Record->Candidate_Count; ++c) if (Bruteforce_Angles[c] == 0.f) { Best = c; break; }
+    Record->Candidate_Mask = Combat_Inference::Candidate_Mask(Record->Candidate_Count, Primary, Best,
+        (Lag_Records_Newest[Number] + Number) % Record->Candidate_Count, V7_Effective.Coverage == 2);
+    Lag_Records_Pose_Guard Pose_Guard(Entity);
+    static float Bones[128][3][4];
 
 	__int8 Complete = 1;
 
 	for (__int32 Candidate = 0; Candidate != Record->Candidate_Count; Candidate += 1)
 	{
-		Record->Candidate_Angle[Candidate] = 0.f;
+		Record->Candidate_Angle[Candidate] = Resolved ? Bruteforce_Angles[Candidate] : 0.f;
+        if (!(Record->Candidate_Mask & (1u << Candidate))) continue;
+        Pose_Guard.Restore();
 
 		if (Resolved == 1)
 		{
@@ -326,10 +361,7 @@ void Lag_Records_Store(void* Entity, __int32 Number)
 	// Back to the angle the resolver picked (the call doesn't come from the animation, so it only applies the angle),
 	// and let the next SetupBones build the bones for it
 
-	if (Resolved == 1)
-	{
-		Redirected_Compute_Torso_Rotation(State);
-	}
+	Pose_Guard.Restore();
 
 	Lag_Records_Force_Bones(Entity);
 
@@ -338,7 +370,8 @@ void Lag_Records_Store(void* Entity, __int32 Number)
 		return;
 	}
 
-	Record->Model_Header = Model.Header;
+	Record->Build_Serial = ++Lag_Records_Build_Serial;
+    Record->Model_Header = Model.Header;
     Record->Model_Set = Model.Set_Index;
 	Record->Simulation_Time = Player_Data->Update_Simulation_Time;
 	Record->Angles_Revision = Bruteforce_Angles_Revision;
@@ -349,6 +382,8 @@ void Lag_Records_Store(void* Entity, __int32 Number)
     Record->Choked_Ticks = Player_Data->Choked_Ticks;
     Record->Movement_Context = Player_Data->Movement_Context;
     Record->Yaw_State = Player_Data->Yaw_State;
+    if (!Refresh) Bruteforce_Yaw_Track[Number].Observe(Player_Data->Observed_Yaw, Player_Data->Update_Simulation_Time);
+    Record->Behavior_Confidence = Bruteforce_Yaw_Track[Number].Confidence();
     Record->Update_Distance = Player_Data->Update_Distance;
     Record->Velocity_Similarity = Player_Data->Velocity_Similarity;
 
@@ -363,12 +398,18 @@ void Lag_Records_Store(void* Entity, __int32 Number)
 	// His weapon_fire came after the record before this one, and only just now: it came with this update
 
 	Record->Shot = Refresh ? Lag_Records[Number][Index].Shot : 0;
+    Record->Shot_Confidence = Refresh ? Lag_Records[Number][Index].Shot_Confidence : 0.f;
 
 	if (!Refresh && Player_Data->Fire_Real_Time > Lag_Records_Last_Real_Time[Number])
 	{
-		if (Real_Time - Player_Data->Fire_Real_Time < 0.1f)
+		if (Real_Time >= Player_Data->Fire_Real_Time && Real_Time - Player_Data->Fire_Real_Time < 0.1f)
 		{
 			Record->Shot = 1;
+            // Arrival identifies an interval, not an exact simulated firing pose.
+            const float interval = (*(Global_Variables_Structure**)607726732)->Interval_Per_Tick;
+            Record->Shot_Confidence = Player_Data->Choked_Ticks == 0
+                && Real_Time - Lag_Records_Last_Real_Time[Number] <= interval * 2.f
+                && Real_Time - Player_Data->Fire_Real_Time <= interval ? .8f : .35f;
 		}
 	}
 
@@ -501,6 +542,7 @@ float Lag_Records_Ray_Box(float* Start, float* Direction, float (*Matrix)[4], fl
 
 __int32 Lag_Records_First_Group(Lag_Record_Structure* Record, __int32 Candidate, float* Start, float* Direction, float* Distance)
 {
+	if (Candidate < 0 || Candidate >= Record->Candidate_Count || !(Record->Candidate_Mask & (1u << Candidate))) return -1;
 	float Best = 1e30f;
 
 	__int32 Group = -1;
@@ -537,6 +579,7 @@ bool Lag_Records_Pending(__int32 Number)
 
 bool Lag_Records_Head_First(Lag_Record_Structure* record, int candidate, float* start, float* direction, float* distance)
 {
+    if (candidate < 0 || candidate >= record->Candidate_Count || !(record->Candidate_Mask & (1u << candidate))) return false;
     return Combat_Head_First(record->Hitbox_Count,
         [&](int index) { return record->Group[index]; },
         [&](int index) { return Lag_Records_Ray_Box(start, direction, record->Matrix[candidate][index],
@@ -640,7 +683,7 @@ __int8 Lag_Records_Newest_Head_Offset(void* Entity, __int32 Number, float* Offse
 		Resolver = 0;
 	}
 
-	if (Resolver >= Record->Candidate_Count || !Boost_Combat_Policy::Record_Layout_Compatible(Record->Angles_Revision, Bruteforce_Angles_Revision, Resolver, Record->Candidate_Count))
+	if (Resolver >= Record->Candidate_Count || !(Record->Candidate_Mask & (1u << Resolver)) || !Boost_Combat_Policy::Record_Layout_Compatible(Record->Angles_Revision, Bruteforce_Angles_Revision, Resolver, Record->Candidate_Count))
 	{
 		return 0;
 	}
@@ -724,6 +767,7 @@ __int8 Lag_Records_Newest_Head_Offset(void* Entity, __int32 Number, float* Offse
 
 struct Lag_Records_Aim_Structure
 {
+    float Utility;
 	float Point[3];
 
 	float Simulation_Time;
@@ -807,6 +851,7 @@ template <typename Valid_Type, typename Budget_Type> __int8 Lag_Records_Scan_Hea
 	struct Option_Structure
 	{
 		float Score;
+        float Coverage, Margin;
 
 		float Point[3];
 
@@ -819,10 +864,8 @@ template <typename Valid_Type, typename Budget_Type> __int8 Lag_Records_Scan_Hea
 		Lag_Record_Structure* Record;
 	};
 
-	// Full-log audit at roughly 200 ms: newest records registered 386/789 hits,
-	// one-back 45/107, and two-back only 4/14. Keep the useful high-ping window
-	// while excluding the sparse, materially weaker third record.
-	constexpr __int32 Maximum_Records = 2;
+	// Search three informative records from the valid history, never across a break.
+	constexpr __int32 Maximum_Records = 3;
 
 	constexpr __int32 Points = 16;
 
@@ -846,9 +889,26 @@ template <typename Valid_Type, typename Budget_Type> __int8 Lag_Records_Scan_Hea
 
 	constexpr float Margin_Offset = 1.5f;
 
-	for (__int32 Age = 0; Age != Count && Records_Used != Maximum_Records; Age += 1)
+	// Cheap pass across every valid record; keep newest plus informative history.
+    struct Ranked { int Age; float Score; } Ranked_Records[Lag_Records_Maximum];
+    int Ranked_Count = 0;
+    for (int age = 0; age < Count; ++age) {
+        auto& r = Lag_Records[Number][(Lag_Records_Newest[Number] - age + Lag_Records_Maximum) % Lag_Records_Maximum];
+        if (age && !Interface_Backtrack.Integer) break;
+        if (r.Model_Header == Current_Model.Header && r.Model_Set == Current_Model.Set_Index
+            && Boost_Combat_Policy::Record_Layout_Compatible(r.Angles_Revision, Bruteforce_Angles_Revision, Resolver, r.Candidate_Count)
+            && (r.Candidate_Mask & (1u << Resolver)) && Valid(r.Simulation_Time))
+            Ranked_Records[Ranked_Count++] = {age, Combat_Inference::Record_Rank(age,
+                Interface_Resolver_On_Shot.Integer && r.Shot, r.Shot_Confidence, r.Velocity_Similarity,
+                r.Choked_Ticks, r.Behavior_Confidence)};
+        if (r.Break) break;
+    }
+    std::sort(Ranked_Records, Ranked_Records + Ranked_Count, [](const Ranked& a, const Ranked& b) { return a.Score > b.Score; });
+    for (int ranked = 0; ranked < Ranked_Count && Records_Used < Maximum_Records; ++ranked)
+
 	{
-		Lag_Record_Structure* Record = &Lag_Records[Number][(Lag_Records_Newest[Number] - Age + Lag_Records_Maximum) % Lag_Records_Maximum];
+		const int Age = Ranked_Records[ranked].Age;
+        Lag_Record_Structure* Record = &Lag_Records[Number][(Lag_Records_Newest[Number] - Age + Lag_Records_Maximum) % Lag_Records_Maximum];
 
 		// Backtrack 0: his newest update only
 
@@ -1068,7 +1128,8 @@ template <typename Valid_Type, typename Budget_Type> __int8 Lag_Records_Scan_Hea
 
 						float Unused;
 
-						if (Candidate == Resolver || Lag_Records_Head_First(Record, Candidate, Eye_Position, Direction, &Unused))
+						if ((Record->Candidate_Mask & (1u << Candidate))
+                            && (Candidate == Resolver || Lag_Records_Head_First(Record, Candidate, Eye_Position, Direction, &Unused)))
 						{
 							Covered += 1;
 
@@ -1087,7 +1148,7 @@ template <typename Valid_Type, typename Budget_Type> __int8 Lag_Records_Scan_Hea
 									Eye_Position[2] + Across[Ray / 2][2] * Sign
 								};
 
-								Inside += Lag_Records_Ray_Box(Shifted, Direction, Record->Matrix[Candidate][Head], Minimum, Maximum) >= 0.f;
+								Inside += Lag_Records_Head_First(Record, Candidate, Shifted, Direction, &Unused);
 							}
 
 							Expected += Weight * Inside / 5.f;
@@ -1114,8 +1175,9 @@ template <typename Valid_Type, typename Budget_Type> __int8 Lag_Records_Scan_Hea
 					// Safe_Point 0: the points in order, as before (no coverage term). Forty-fourth round: the coverage
 					// counts by his pitch (Boost_Combat_Policy::Coverage_Weight: not at all looking down, fully level)
 
-					Option->Score = Boost_Combat_Policy::Record_Score_Weighted(Preference, V7_Effective.Coverage == 0 ? 0.f : Expected * Coverage_Weight, Age,
-						Interface_Resolver_On_Shot.Integer == 1 && Record->Shot == 1, Primary_Margin);
+					Option->Coverage = Expected; Option->Margin = Primary_Margin;
+                    Option->Score = Boost_Combat_Policy::Record_Score_Weighted(Preference, V7_Effective.Coverage == 0 ? 0.f : Expected * Coverage_Weight, Age,
+						Interface_Resolver_On_Shot.Integer == 1 && Record->Shot == 1 && Record->Shot_Confidence >= .75f, Primary_Margin);
 
 					Byte_Manager::Copy_Bytes(1, Option->Point, sizeof(Option->Point), World);
 
@@ -1130,12 +1192,7 @@ template <typename Valid_Type, typename Budget_Type> __int8 Lag_Records_Scan_Hea
 			}
 		}
 
-		// Older records lie beyond this update's jump of over 64 units
-
-		if (Record->Break == 1)
-		{
-			break;
-		}
+		// Discontinuities were applied before ranking, in chronological order.
 	}
 
 	if (Option_Count == 0)
@@ -1145,7 +1202,9 @@ template <typename Valid_Type, typename Budget_Type> __int8 Lag_Records_Scan_Hea
 
 	std::sort(Options, &Options[Option_Count], [](Option_Structure& X, Option_Structure& Y) -> bool { return X.Score > Y.Score; });
 
-	// Walls: from the best option down, at most 8 penetration checks
+	bool Found = false;
+    Result->Utility = -1e30f;
+    // Walls: from the best option down, at most 8 penetration checks
 
 	for (__int32 Option_Number = 0; Option_Number != min(Option_Count, 8); Option_Number += 1)
 	{
@@ -1170,6 +1229,10 @@ template <typename Valid_Type, typename Budget_Type> __int8 Lag_Records_Scan_Hea
 		float Damage;
         if (!Lag_Records_Head_Path(Eye_Position, Direction, Local_Player, Weapon, Entity,
             Option->Distance, Damage, Penetrated, Diagnostics)) continue;
+        const float Utility = Combat_Inference::Shot_Utility(Damage, Players_Data[Number].Health > 0 ? (float)Players_Data[Number].Health : 100.f,
+            V7_Effective.Coverage ? Option->Coverage : 1.f, Option->Margin, Option->Age, Penetrated != 0);
+        if (Found && Utility <= Result->Utility) continue;
+        Found = true; Result->Utility = Utility;
 
 		Byte_Manager::Copy_Bytes(1, Result->Point, sizeof(Result->Point), Option->Point);
 
@@ -1190,11 +1253,9 @@ template <typename Valid_Type, typename Budget_Type> __int8 Lag_Records_Scan_Hea
 		Result->Record = Option->Record;
 
 		Result->Candidate = Resolver;
-
-		return 1;
 	}
 
-	return 0;
+	return Found;
 }
 
 // After the spread compensation: the real bullet direction must still reach the head first on that record

@@ -39,6 +39,7 @@ void* Original_Copy_Command_Caller;
 
 void __thiscall Redirected_Copy_Command(void* Unknown_Parameter, Command_Structure* Command)
 {
+    Autowall_Begin_Command();
     V7_Command_Start = V7_Now_Ms();
     V7_Command = {Command->Command_Number, V7_Shift.In_Burst ? V7_Shift.Id : 0,
         V7_Shift.In_Burst ? V7_Shift.Ordinal : 0, 0, V7_Shift.In_Burst};
@@ -781,6 +782,11 @@ void __thiscall Redirected_Copy_Command(void* Unknown_Parameter, Command_Structu
             Lag_Records_Builds = Lag_Records_Bone_Calls = Lag_Records_Bone_Failures = 0;
             Record_Deferred = Record_Passes = Record_Waiting_First = Record_Wait_Max = 0;
             Record_Total_Ms = Record_Max_Ms = 0.;
+            Statistics_Log("COMBAT PLANNER -> prepared %u reused %u | defense complete %u budget/state fallback %u | world traces %u cache hits %u | cooperative prepare/defense budgets .35/.60 ms | estimates, not server hitboxes",
+                Aimbot_Prepared_Builds, Aimbot_Prepared_Uses, Defense_Planner_Complete, Defense_Planner_Abstain,
+                Autowall_Trace_Calls, Autowall_Trace_Cache_Hits);
+            Aimbot_Prepared_Builds = Aimbot_Prepared_Uses = Defense_Planner_Complete = Defense_Planner_Abstain = 0;
+            Autowall_Trace_Calls = Autowall_Trace_Cache_Hits = 0;
             Record_Log_Time = Global_Variables->Real_Time + 10.f;
         }
 
@@ -795,6 +801,16 @@ void __thiscall Redirected_Copy_Command(void* Unknown_Parameter, Command_Structu
 		{
 			return (__int32)((Simulation_Time + Interpolation_Time) / Global_Variables->Interval_Per_Tick + 0.5f);
 		};
+
+        if (Records_Enabled && Headshot_Only_Active() && !V7_Shift.In_Burst) {
+            using Prepare_Weapon_Type = void*(__thiscall*)(void*);
+            void* prepare_weapon = Prepare_Weapon_Type(604036352)(Local_Player);
+            // The native next-primary-attack clock is read only; no readiness learner side effects.
+            if (prepare_weapon && *(int*)((unsigned int)prepare_weapon + 1780) != -1
+                && *(int*)((unsigned int)prepare_weapon + 1788) > 0
+                && *(float*)((unsigned int)prepare_weapon + 1720) > Statistics_Server_Time)
+                Aimbot_Prepare(Local_Player, prepare_weapon, Global_Variables->Real_Time, Record_Valid);
+        }
 
 		auto Compress_Angle = [](float Value, __int32 Shift) -> float
 		{
@@ -1008,7 +1024,10 @@ void __thiscall Redirected_Copy_Command(void* Unknown_Parameter, Command_Structu
                     }
                     else if (Pattern.Yaw_Mode == 11)
                     {
-                        const int Arm = Adaptive_Defense_Learner.Select(Anti_Aim_Primary, Condition, Anti_Aim_Random_U32());
+                        const int Learned = Adaptive_Defense_Learner.Select(Anti_Aim_Primary, Condition, Anti_Aim_Random_U32());
+                        const int Arm = Defense_Planner_Select(Local_Player, Local_Origin, Velocity,
+                            Anti_Aim_Base.Yaw + Anti_Aim_Base.Yaw_Offset, Pattern, Condition, Learned,
+                            Anti_Aim_Random_U32(), Global_Variables->Interval_Per_Tick);
                         Anti_Aim_Pattern_State.Adaptive_Arm = Arm;
                         Anti_Aim_Pattern_State.Adaptive_Family = 11;
                         Anti_Aim_Defense_Profile(Pattern, Arm, Global_Variables->Interval_Per_Tick);

@@ -1,0 +1,99 @@
+#pragma once
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+
+// Bounded, engine-independent decisions. These are beliefs, not server state.
+namespace Combat_Inference {
+inline float Clamp(float v, float a, float b) { return (std::max)(a, (std::min)(v, b)); }
+inline int Band(float pitch) { return pitch < -45.f ? 0 : pitch > 45.f ? 2 : 1; }
+
+struct Pose_Belief {
+    struct Row { float Evidence[8]{}; float Time = 0.f; } Rows[3][27];
+    void Reset() { *this = {}; }
+    float Factor(float pitch, int context, int candidate, float now) const {
+        if (context < 0 || context >= 27 || candidate < 0 || candidate >= 8) return 1.f;
+        const auto& r = Rows[Band(pitch)][context];
+        const float fade = now < r.Time ? 0.f : Clamp(1.f - (now - r.Time) / 30.f, 0.f, 1.f);
+        return std::exp(Clamp(r.Evidence[candidate] * fade, -.7f, .7f));
+    }
+    // Only a differential, confirmed hitgroup can distinguish competing poses.
+    // Missing geometry (-1), misses, and an outcome explained by no pose abstain.
+    bool Contact(float pitch, int context, const signed char* groups, int count, int actual, float now) {
+        if (context < 0 || context >= 27 || actual <= 0 || actual > 7) return false;
+        count = (std::min)(count, 8);
+        int matches = 0, known = 0;
+        for (int i = 0; i < count; ++i) if (groups[i] >= 0) { ++known; matches += groups[i] == actual; }
+        if (!matches || matches == known) return false;
+        auto& r = Rows[Band(pitch)][context];
+        const float fade = now < r.Time ? 0.f : Clamp(1.f - (now - r.Time) / 30.f, 0.f, 1.f);
+        for (int i = 0; i < 8; ++i) {
+            r.Evidence[i] *= fade * .85f;
+            if (i < count && groups[i] >= 0)
+                r.Evidence[i] = Clamp(r.Evidence[i] + (groups[i] == actual ? .24f : -.16f), -.7f, .7f);
+        }
+        r.Time = now;
+        return true;
+    }
+};
+
+struct Yaw_Track {
+    float Error[4]{}, Last = 0.f, Delta = 0.f, Time = 0.f;
+    int Count = 0;
+    void Observe(float yaw, float time) {
+        if (!Count || time <= Time || time - Time > 1.f) { *this = {}; Last = yaw; Time = time; Count = 1; return; }
+        const float delta = std::remainder(yaw - Last, 360.f);
+        // steady, alternating, rotating, irregular; the latter remains a hedge.
+        const float prediction[4] = {0.f, -Delta, Delta, 0.f};
+        for (int i = 0; i < 4; ++i)
+            Error[i] = .8f * Error[i] + .2f * (i == 3 ? 45.f : std::fabs(std::remainder(delta - prediction[i], 360.f)));
+        Last = yaw; Delta = delta; Time = time; Count = (std::min)(Count + 1, 1000);
+    }
+    float Confidence() const {
+        if (Count < 3) return .25f;
+        return Clamp(1.f - *(std::min_element)(Error, Error + 4) / 90.f, .25f, .9f);
+    }
+};
+
+inline unsigned Candidate_Mask(int count, int primary, int best, int probe, bool all) {
+    count = (std::max)(0, (std::min)(count, 8));
+    if (!count) return 0;
+    if (all) return (1u << count) - 1u;
+    unsigned mask = 1u << (std::max)(0, (std::min)(primary, count - 1));
+    if (best >= 0 && best < count) mask |= 1u << best;
+    for (int i = 0; i < count && i < 8; ++i) {
+        const int c = (probe + i) % count;
+        if (!(mask & (1u << c))) { mask |= 1u << c; break; }
+    }
+    return mask;
+}
+
+inline float Record_Rank(int age, bool shot, float shot_confidence, float motion_similarity, int choke, float behavior) {
+    return (age == 0 ? 4.f : 0.f) + (shot ? 2.f * shot_confidence : 0.f)
+        + Clamp(motion_similarity, 0.f, 1.f) + behavior * .4f - age * .18f - (std::min)(choke, 16) * .025f;
+}
+inline float Shot_Utility(float damage, float health, float coverage, float margin, int age, bool wall) {
+    const float useful = (std::min)((std::max)(damage, 0.f), Clamp(health, 1.f, 500.f));
+    return useful * Clamp(.25f + .75f * coverage, 0.f, 1.f) * Clamp(.5f + .5f * margin, 0.f, 1.f)
+        - age * 1.5f - (wall ? 4.f : 0.f);
+}
+
+// Sample a mixture over near-minimax actions. No predictable alternating side,
+// and no exploration of an action whose worst-case damage is much higher.
+inline int Robust_Action(const float risk[4][5], unsigned random, int fallback) {
+    float score[4]{}, best = 1e9f, weight[4]{}, total = 0.f;
+    for (int a = 0; a < 4; ++a) {
+        float worst = 0.f, average = 0.f;
+        for (int m = 0; m < 5; ++m) { worst = (std::max)(worst, risk[a][m]); average += risk[a][m] / 5.f; }
+        score[a] = .75f * worst + .25f * average;
+        best = (std::min)(best, score[a]);
+    }
+    for (int a = 0; a < 4; ++a) {
+        if (score[a] - best <= 8.f) weight[a] = std::exp(-(score[a] - best) / 3.f) * (a == fallback ? 1.15f : 1.f);
+        total += weight[a];
+    }
+    float draw = (random & 0xffffffu) / 16777216.f * total;
+    for (int a = 0; a < 4; ++a) { draw -= weight[a]; if (draw < 0.f) return a; }
+    return fallback;
+}
+}

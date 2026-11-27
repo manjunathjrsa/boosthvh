@@ -80,6 +80,8 @@ struct Statistics_Shot_Structure
 {
 	Combat_Command_Timing Timing;
 	float Record_Simulation_Time;
+    signed char Pose_Groups[8];
+    int Pose_Group_Count;
 	unsigned int Resolver_Revision;
     bool Resolver_Learned;
 	__int8 Pending;
@@ -1351,6 +1353,16 @@ void Statistics_Finalize_Shot()
 			if (Resolver_Relevant == 1)
 			{
                 Statistics_Shot.Resolver_Learned = true;
+                if (Statistics_Shot.Record_Path && Statistics_Shot.Record_Age == 0
+                    && !Statistics_Shot.Extrapolated && !Statistics_Shot.Frozen && Statistics_Shot.Damage > 0
+                    && Statistics_Shot.Pose_Group_Count > 0
+                    && Bruteforce_Geometry_Belief[Statistics_Shot.Target].Contact(Statistics_Shot.Target_Pitch_Used,
+                        Boost_Combat_Policy::Resolver_Context(Statistics_Shot.Target_Choked_Ticks,
+                            Statistics_Shot.Target_Pitch, Statistics_Shot.Target_Movement_Context),
+                        Statistics_Shot.Pose_Groups, Statistics_Shot.Pose_Group_Count, Statistics_Shot.Hitgroup,
+                        (*(Global_Variables_Structure**)607726732)->Real_Time))
+                    Statistics_Log("POSE LIKELIHOOD -> #%d | confirmed group %d | differential geometry update over %d hypotheses",
+                        Statistics_Shot.Target, Statistics_Shot.Hitgroup, Statistics_Shot.Pose_Group_Count);
                 if (Confirmed_Record_Contact && !Head_Hit)
                     Statistics_Log("RESOLVER CONTACT -> #%d | angle %.1f | confirmed body group %d wall %d | negative head outcome, not an unconfirmed timing/penetration miss",
                         Statistics_Shot.Target, Statistics_Shot.Angle, Statistics_Shot.Hitgroup, Statistics_Shot.Wall);

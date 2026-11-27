@@ -10,13 +10,13 @@ struct Hud_Telemetry_Layout
 };
 
 template <typename Measure>
-Hud_Telemetry_Layout Hud_Layout_Top(const wchar_t (*lines)[160], int count, int screen_width, Measure measure)
+Hud_Telemetry_Layout Hud_Layout_Top(const wchar_t (*lines)[160], int count, int screen_width, Measure measure, int minimum_width = 480)
 {
     Hud_Telemetry_Layout layout;
     if (screen_width <= 48) return layout;
     int widest = 0;
     for (int row = 0; row < count; ++row) widest = (std::max)(widest, measure(lines[row]));
-    layout.Width = (std::min)(screen_width - 24, (std::max)(480, widest + 32));
+    layout.Width = (std::min)(screen_width - 24, (std::max)(minimum_width, widest + 32));
     layout.X = (screen_width - layout.Width) / 2;
     const int text_width = layout.Width - 24;
     for (int row = 0; row < count; ++row)
@@ -42,4 +42,13 @@ Hud_Telemetry_Layout Hud_Layout_Top(const wchar_t (*lines)[160], int count, int 
     }
     layout.Height = 14 + static_cast<int>(layout.Rows.size()) * 17;
     return layout;
+}
+
+template <typename Measure>
+Hud_Telemetry_Layout Hud_Layout_Card(const wchar_t (*lines)[160], int count, int screen_width, int y, Measure measure)
+{
+    auto result = Hud_Layout_Top(lines, count, (std::min)(screen_width, 304), measure, 240);
+    result.X = (std::max)(12, screen_width - result.Width - 12);
+    result.Y = y;
+    return result;
 }
