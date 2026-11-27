@@ -1,6 +1,13 @@
 # COMPITATOR WARE
 
-Counter-Strike: Source v34 application. Current retained build: **v7.6.35**.
+Counter-Strike: Source v34 application. Current retained build: **v7.6.36**.
+
+v7.6.36 removes the additional accuracy-recovery delay, adjacent-input delay and
+automatic precision/slow-weapon forecast floors. Only the explicit forecast
+minimum remains (default 4%), with native readiness and head-first/world checks.
+The optional forecast range cap now defaults to zero; predicted points are still
+checked against the native weapon range. Firing blockers now identify forecast
+confidence, range, timing and motion instead of masking them as record validity.
 
 v7.6.35 adds precision single-shot firing: native-ready attack pulses, at most
 six additional ready ticks for worsening measured spread, and a 25% modeled
@@ -68,7 +75,7 @@ Release/        The two retained application binaries and runtime data
 
 ## Retained builds
 
-- [Current application (v7.6.35)](Release/Compitator_Ware.cpl)
+- [Current application (v7.6.36)](Release/Compitator_Ware.cpl)
 - [Best baseline (v7.6.1)](Release/Compitator_Ware_v7_6_1_BEST.cpl)
 
 Keep these two `.cpl` files. The main filename is the current build; build directly

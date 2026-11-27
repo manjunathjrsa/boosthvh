@@ -800,16 +800,19 @@ void __thiscall Redirected_Copy_Command(void* Unknown_Parameter, Command_Structu
             Aimbot_Prepared_Builds = Aimbot_Prepared_Uses = Defense_Planner_Complete = Defense_Planner_Abstain = 0;
             Aimbot_Prepared_Offered = Aimbot_Prepared_Stale = Aimbot_Prepared_Failed_Check = 0;
             Defense_Planner_No_Threat = Defense_Planner_Over_Budget = 0;
-            Statistics_Log("FORECAST POLICY -> low-confidence declines %u | last modeled chance %.1f%% minimum %.1f%% | known slow-cycle head forecasts need 20-30%%; direct records keep native firing gates",
+            Statistics_Log("FORECAST POLICY -> low-confidence declines %u | last modeled chance %.1f%% minimum %.1f%% | configured minimum only; no precision or weapon-cycle floor; direct records keep native firing gates",
                 Aimbot_Forecast_Declines,Aimbot_Last_Forecast_Chance*100.f,Aimbot_Last_Forecast_Minimum*100.f);
             Aimbot_Forecast_Declines = 0;
             Statistics_Log("FORECAST GEOMETRY -> compensated head-first rejects %u | active even with spread minimum 0 | forecast uses its source record/live pose translated to estimated feet; server pose unverified",
                 Aimbot_Forecast_Geometry_Rejects);
             Aimbot_Forecast_Geometry_Rejects=0;
-            Statistics_Log("PRECISION TAP -> enabled %d | attacks %u recovery-held commands %u release-held commands %u | recovery limit %d ticks | forecast floor %.0f%% | native readiness unchanged, one attack per burst",
-                Interface_One_Tap.Integer, Precision_Tap_Attacks, Precision_Tap_Recovery_Holds, Precision_Tap_Release_Holds,
-                std::clamp(Interface_One_Tap_Recovery_Ticks.Integer,0,12),Interface_One_Tap_Forecast_Minimum.Floating_Point*100.f);
-            Precision_Tap_Attacks=Precision_Tap_Recovery_Holds=Precision_Tap_Release_Holds=0;
+            Statistics_Log("FORECAST LIMITS -> configured range-rejected candidate checks %u (cap %.0f units, 0 no extra cap) | native weapon-range rejects %u | clock-rejected candidate checks %u (gap cap %.0f ms) | no added cooldown",
+                Aimbot_Forecast_Range_Rejects, Interface_Extrapolate_Maximum_Distance.Floating_Point,
+                Aimbot_Forecast_Weapon_Range_Rejects, Aimbot_Forecast_Clock_Rejects, Interface_Extrapolate_Clock_Gap.Floating_Point);
+            Aimbot_Forecast_Range_Rejects=Aimbot_Forecast_Weapon_Range_Rejects=Aimbot_Forecast_Clock_Rejects=0;
+            Statistics_Log("PRECISION TAP -> enabled %d | attacks %u duplicate input checks blocked %u | no recovery wait, no adjacent-input delay, no automatic confidence floor | native readiness, one attack per burst",
+                Interface_One_Tap.Integer, Precision_Tap_Attacks, Precision_Tap_Duplicates);
+            Precision_Tap_Attacks=Precision_Tap_Duplicates=0;
             Autowall_Trace_Calls = 0;
             Statistics_Log("COMBAT WORK -> native bone builds %u reused %u | optional work skipped %u pose sets trimmed %u | shared optional budget 2.0 ms of command-hook time per rendered frame | cache expires each command",
                 Combat_Bone_Misses, Combat_Bone_Reused, Combat_Optional_Skips, Combat_Bone_Trims);

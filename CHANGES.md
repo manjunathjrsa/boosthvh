@@ -1,5 +1,42 @@
 # Changes compared to the original code
 
+## V7.6.36 - remove added firing delays and forecast starvation (27 November 2026)
+
+Built forward from user commit 8b7c9f4. Reviewed the v7.6.35 session
+21:28:46-21:38:16 in `logs/runtime/V7_6_36_REVIEW_2026_11_27.txt` (SHA-256
+a300693d9bbefb11c20e02d1b3c24d14b27096360bd70c0127fa92f98ebc3e69).
+There are 32 attributed outcomes and only one forecast shot. Against the fast
+lag-breaking target, ready scans repeatedly declined modeled chances around
+4-6% against the added 25% precision floor (30% on a slow weapon). Completed windows recorded 1,253 confidence declines, 84 recovery-held commands
+and 17 wait windows containing the range limiter. Recovery itself was not reached
+in many of those scans (`spread sampled 0`), so it cannot explain every idle
+window. The user explicitly requested removal of the extra cooldown.
+
+- Removed accuracy-recovery timing and adjacent-input pauses. Only duplicate
+  processing of an identical input is rejected; a new native-ready input can
+  attack immediately. One attack per generated burst remains. Removed recovery
+  and precision-threshold controls are ignored if present in older profiles.
+- Removed automatic 25% precision and 20-30% slow-weapon forecast floors.
+  Forecasts use `Extrapolate_Minimum_Hit` directly (default 4%). This removes an
+  indefinite software veto; it does not establish that weak forecasts will hit.
+  Native readiness, final obstruction/head-first geometry and explicit user
+  confidence requirements still apply. Optional forecast waits default to zero.
+- Removed the arbitrary 1,000-unit default forecast cap. An explicit user cap
+  remains available; the new default 0 uses the native weapon range. The final
+  predicted point is checked in three dimensions before the sight trace.
+- HUD rejection priority now surfaces forecast confidence, range, timing,
+  motion and obstruction instead of always showing record validity when a
+  target breaks lag compensation. `FORECAST LIMITS` separately counts the
+  configured and native range limits and clock rejections. `PRECISION TAP`
+  explicitly logs that no added cooldown is active.
+
+Regression coverage includes 1,000 adjacent native-ready inputs with no client
+pause, duplicate input handling, the logged 5.6% forecast against the explicit
+4% minimum, retained explicit higher confidence settings, and long-range/native
+range boundary fixtures. Existing AA, arrival calibration, optimized probability
+kernel, backtrack validation and ESP changes remain. No live firing gain can be
+proven before loading this build in a match.
+
 ## V7.6.35 - precision taps, guarded timing extensions and AA diversity (27 November 2026)
 
 Built forward from user commit cb1a4b6, keeping the phase-split scan, bounded

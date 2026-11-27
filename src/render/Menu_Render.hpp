@@ -24,9 +24,7 @@ const wchar_t* Menu_Description(const Menu_Item_Structure& item)
     if (item.Interface == &Interface_Prediction_Poses) return L"Experimental translated head/body geometry scoring.";
     if (item.Interface == &Interface_Anti_Aim_Side_Learn) return L"Learn matched sides; adaptive defense chooses profile and side together.";
     if (item.Interface == &Interface_AA_Exposure_Guard) return L"Shorten low-speed groups under visible, incoming or post-shot pressure.";
-    if (item.Interface == &Interface_One_Tap) return L"Single attack pulses with bounded measured-spread recovery. Native cooldowns apply.";
-    if (item.Interface == &Interface_One_Tap_Recovery_Ticks) return L"Maximum extra ready ticks to recover worsening spread; zero disables recovery holds.";
-    if (item.Interface == &Interface_One_Tap_Forecast_Minimum) return L"Minimum modeled head chance for speculative precision shots; records keep their checks.";
+    if (item.Interface == &Interface_One_Tap) return L"One attack per generated burst. No extra client cooldown or automatic forecast floor.";
     if (item.Interface == &Interface_AA_Safe_Diversity) return L"Mix near-equal modeled risks to reduce repeated profiles; server pose is unknown.";
     if (item.Interface == &Interface_ESP_Weapon) return L"Show the last received active weapon below enemy labels.";
     if (item.Interface == &Interface_ESP_Offscreen) return L"Show edge markers for known enemies outside the camera.";
@@ -94,7 +92,7 @@ void Menu_Render(int page, const int* items, int count, int selected, int x, int
     ui.Glass(x,y,right,bottom,14);
     ui.Round(x+8,y+8,x+Menu_Side-1,bottom-8,10,{13,17,27,220});
     ui.Label(L"COMPITATOR",x+20,y+20,Midnight::Text,3);
-    ui.Label(L"V7.6.35  /  MIDNIGHT",x+20,y+47,Midnight::Muted,1);
+    ui.Label(L"V7.6.36  /  MIDNIGHT",x+20,y+47,Midnight::Muted,1);
     for (int i=0;i<8;++i)
     {
         const int top=y+88+i*Menu_Nav_Height;

@@ -32,12 +32,19 @@ inline bool Prepared_View_Valid(const float* captured, const float* current, flo
     return squared <= 64.f;
 }
 
-// A long-cycle weapon spends much longer unable to use the next reliable
-// record after a speculative shot. Unknown/fast cycles retain the user's gate.
-inline float Extrapolation_Minimum(float configured, float cycle, bool head) {
-    configured = Combat_Angle_Finite(configured) ? Clamp(configured, 0.f, 1.f) : .04f;
-    if (!head || !Combat_Angle_Finite(cycle) || cycle < .5f || cycle > 2.f) return configured;
-    return (std::max)(configured, .2f + .1f * Clamp((cycle-.5f)/.75f, 0.f, 1.f));
+// Explicit confidence remains a firing requirement. Precision mode and native
+// weapon cycle no longer silently raise it or add an accuracy-recovery wait.
+inline float Configured_Forecast_Minimum(float configured) {
+    return Combat_Angle_Finite(configured) ? Clamp(configured, 0.f, 1.f) : .04f;
+}
+inline bool Forecast_Within_Weapon_Range(const float* eye, const float* point, float range) {
+    if (!Combat_Angle_Finite(range) || range <= 0.f) return false;
+    float distance_squared = 0.f;
+    for (int axis = 0; axis < 3; ++axis) {
+        if (!Combat_Angle_Finite(eye[axis]) || !Combat_Angle_Finite(point[axis])) return false;
+        const float delta = point[axis]-eye[axis]; distance_squared += delta*delta;
+    }
+    return Combat_Angle_Finite(distance_squared) && distance_squared <= range*range;
 }
 
 // Only records still in the reachable history can supply a prepared point.

@@ -22,7 +22,7 @@ Interface_Structure Interface_V7_Damage_Key, Interface_V7_Body_Key, Interface_V7
 Interface_Structure Interface_V7_Left_Key, Interface_V7_Right_Key, Interface_V7_Back_Key, Interface_V7_Invert_Key;
 Interface_Structure Interface_V7_Bind_Toggle, Interface_V7_Weapon_Edit, Interface_V7_Spread_Minimum;
 Interface_Structure Interface_V7_Shift_Mode, Interface_V7_Shift_Maximum, Interface_V7_Network_Auto;
-Interface_Structure Interface_One_Tap, Interface_One_Tap_Recovery_Ticks, Interface_One_Tap_Forecast_Minimum;
+Interface_Structure Interface_One_Tap;
 Interface_Structure Interface_AA_Safe_Diversity;
 Interface_Structure Interface_Utility_Third_Person, Interface_Utility_Command_Rate;
 Interface_Structure Interface_Utility_Network_Fast;
@@ -319,8 +319,6 @@ void Implement_Extended_Interface()
     Create_Interface(Pointer_Name(Interface_V7_Spread_Minimum), (char*)"0", nullptr);
     Create_Interface(Pointer_Name(Interface_V7_Shift_Mode), (char*)"3", nullptr);
     Create_Interface(Pointer_Name(Interface_One_Tap), (char*)"1", nullptr);
-    Create_Interface(Pointer_Name(Interface_One_Tap_Recovery_Ticks), (char*)"6", nullptr);
-    Create_Interface(Pointer_Name(Interface_One_Tap_Forecast_Minimum), (char*)"0.25", nullptr);
     Create_Interface(Pointer_Name(Interface_AA_Safe_Diversity), (char*)"1", nullptr);
     Create_Interface(Pointer_Name(Interface_V7_Shift_Maximum), (char*)"21", nullptr);
     Create_Interface(Pointer_Name(Interface_V7_Network_Auto), (char*)"1", nullptr);
@@ -544,10 +542,9 @@ void Implement_Extended_Interface()
 	// Shared optional-wait budget across single-phase, mixture and synchronization holds.
 	Create_Interface(Pointer_Name(Interface_Extrapolate_Wait_Ticks), (char*)"0", nullptr);
 
-	// Headshot-only: no led head shot past this many units (0 = no limit). Whole log to 2026-11-16 21:19: led head
-	// shots hit the head 19 of 1279 under 1000 units and 1 of 368 beyond (record shots beyond 1000: 45 of 269), so
-	// the far ones only emptied the magazine before a closer fight.
-	Create_Interface(Pointer_Name(Interface_Extrapolate_Maximum_Distance), (char*)"1000", nullptr);
+	// Optional user range cap. The native weapon range and final geometry still
+    // apply when this is zero; no arbitrary 1000-unit default engagement cutoff.
+	Create_Interface(Pointer_Name(Interface_Extrapolate_Maximum_Distance), (char*)"0", nullptr);
 
 	Create_Interface(Pointer_Name(Interface_Cover_Lag), (char*)"1", nullptr);
 
@@ -618,7 +615,7 @@ void Implement_Extended_Interface()
 
 	Create_Interface(Pointer_Name(Interface_Hit_Marker_Time), (char*)"1.5", nullptr);
 
-	Statistics_Log("COMPITATOR v7.6.35 -> precision single-shot firing | guarded arrival boundary hypotheses | safe AA diversity | full-window Auto correction guard | mandatory forecast head-first geometry | pressure-aware low-speed packet groups | weapon/distant/offscreen/last-seen ESP | auto combat clock rejection guard | learned packet-arrival shift | combat shift ladder and movement strikes | phase-split aimbot scan | uncached world traces | command-hook frame budget | preparation through the fire margin | observed shot conversion | pitch/yaw-scoped wall yield | body-health AA cost | moving-view preparation | slow-cycle forecast gate | learned AA profile retained on flat risk | ballistic-only AA feedback | client-only HvH | joint profile/side selection | overlapping-ray and historical-head estimates | planned-command forecasts | empirical defensive risk | observed-hit diagnostics | evidence-weighted resolver | shared frame budget and native bone reuse | compact status cards | animation guide %d | record budget %.2f ms | send after shot %d | break-lag jitter %d | compiled %s %s", Interface_Animation_Desync.Integer, Interface_Record_Budget_Ms.Floating_Point, Interface_Send_After_Shot.Integer, Interface_Break_Lag_Jitter.Integer, __DATE__, __TIME__);
+	Statistics_Log("COMPITATOR v7.6.36 -> no client recovery delay | configured forecast threshold only | actionable firing blockers | precision single-shot firing | guarded arrival boundary hypotheses | safe AA diversity | full-window Auto correction guard | mandatory forecast head-first geometry | pressure-aware low-speed packet groups | weapon/distant/offscreen/last-seen ESP | auto combat clock rejection guard | learned packet-arrival shift | combat shift ladder and movement strikes | phase-split aimbot scan | uncached world traces | command-hook frame budget | preparation through the fire margin | observed shot conversion | pitch/yaw-scoped wall yield | body-health AA cost | moving-view preparation | learned AA profile retained on flat risk | ballistic-only AA feedback | client-only HvH | joint profile/side selection | overlapping-ray and historical-head estimates | planned-command forecasts | empirical defensive risk | observed-hit diagnostics | evidence-weighted resolver | shared frame budget and native bone reuse | compact status cards | animation guide %d | record budget %.2f ms | send after shot %d | break-lag jitter %d | compiled %s %s", Interface_Animation_Desync.Integer, Interface_Record_Budget_Ms.Floating_Point, Interface_Send_After_Shot.Integer, Interface_Break_Lag_Jitter.Integer, __DATE__, __TIME__);
     Statistics_Log("V7 DEFAULTS -> shift mode %d maximum %d (local validation plus idle trials required; server effects unconfirmed) | spread minimum %.2f (private RNG verification required) | grounded stop %d scope %d peek key %d | jitter adaptation %d | session %u",
         Interface_V7_Shift_Mode.Integer, Interface_V7_Shift_Maximum.Integer, Interface_V7_Spread_Minimum.Floating_Point,
         Interface_V7_Auto_Stop.Integer, Interface_V7_Auto_Scope.Integer, Interface_V7_Auto_Peek_Key.Integer,

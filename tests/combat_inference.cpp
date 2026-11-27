@@ -39,13 +39,16 @@ int main() {
     const float refreshed=Prepared_Utility(5,80,1,1,1,2,1,2,true);
     assert(refreshed<0 && refreshed<Shot_Utility(40,80,1,1,0,false));
     assert(Prepared_Utility(100,10,1,1,.5f,1,1,0,false)==5.f); // current health and learned quality
-    assert(Extrapolation_Minimum(.04f,0.f,true)==.04f); // unknown native cycle
-    assert(Extrapolation_Minimum(.04f,.215f,true)==.04f); // deagle retains configured minimum
-    const float scout_min=Extrapolation_Minimum(.04f,1.24f,true);
-    assert(scout_min>.29f && scout_min<=.3f);
-    for(float chance : {.101f,.065f,.116f,.146f}) assert(chance<scout_min);
-    assert(.745f>=scout_min); // zero-packet forecast remains eligible
-    assert(Extrapolation_Minimum(.8f,1.24f,true)==.8f && Extrapolation_Minimum(.04f,1.24f,false)==.04f);
+    const float configured_min=Configured_Forecast_Minimum(.04f);
+    for(float chance : {.056f,.101f,.065f,.116f,.146f}) assert(chance>=configured_min);
+    assert(.036f<configured_min); // The user's explicit requirement remains.
+    assert(Configured_Forecast_Minimum(.8f)==.8f && .745f<Configured_Forecast_Minimum(.8f));
+    assert(Configured_Forecast_Minimum(-1.f)==0.f && Configured_Forecast_Minimum(2.f)==1.f);
+    float range_eye[3]{0,0,0},range_point[3]{2500,0,0};
+    assert(Forecast_Within_Weapon_Range(range_eye,range_point,8192.f)); // No old 1000-unit cutoff.
+    range_point[0]=9000;assert(!Forecast_Within_Weapon_Range(range_eye,range_point,8192.f));
+    range_point[0]=3;range_point[1]=4;assert(Forecast_Within_Weapon_Range(range_eye,range_point,5.f));
+    assert(!Forecast_Within_Weapon_Range(range_eye,range_point,4.99f)&&!Forecast_Within_Weapon_Range(range_eye,range_point,0.f));
     // Saved record moves from newest to two-back, then is made unreachable by
     // a teleport or reset. The cache must not keep claiming it is current.
     int saved = 7, newest = 7, count = 1, break_at = -1;

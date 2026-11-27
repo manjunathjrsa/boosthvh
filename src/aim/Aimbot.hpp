@@ -8,7 +8,7 @@
 
 #include "Precision_Tap.hpp"
 Precision_Tap Precision_Taps[32];
-unsigned int Precision_Tap_Recovery_Holds = 0, Precision_Tap_Release_Holds = 0, Precision_Tap_Attacks = 0;
+unsigned int Precision_Tap_Duplicates = 0, Precision_Tap_Attacks = 0;
 
 struct Target_Structure
 {
@@ -59,6 +59,8 @@ unsigned int Aimbot_Prepared_Uses = 0, Aimbot_Prepared_Builds = 0;
 unsigned int Aimbot_Prepared_Offered = 0, Aimbot_Prepared_Stale = 0, Aimbot_Prepared_Failed_Check = 0;
 unsigned int Aimbot_Forecast_Declines = 0;
 unsigned int Aimbot_Forecast_Geometry_Rejects=0;
+unsigned int Aimbot_Forecast_Range_Rejects=0, Aimbot_Forecast_Clock_Rejects=0;
+unsigned int Aimbot_Forecast_Weapon_Range_Rejects=0;
 float Aimbot_Last_Forecast_Chance = 0.f, Aimbot_Last_Forecast_Minimum = 0.f;
 
 // Work is bounded independently of record maintenance. Prepares on cooldown;
@@ -148,13 +150,11 @@ struct Aimbot_Scan
         if (!Interface_One_Tap.Integer) return true;
         if (!Tap_Checked) {
             Tap_Checked = true;
-            const auto decision = Tap_State().Check((unsigned int)V7_Command.Input, V7_Command.Execution_Tick,
-                Statistics_Server_Time, V7_Spread_Amount, Interface_One_Tap_Recovery_Ticks.Integer);
+            const auto decision = Tap_State().Check((unsigned int)V7_Command.Input, Statistics_Server_Time);
             Tap_Allowed = decision == Precision_Tap::Decision::Fire;
-            Precision_Tap_Recovery_Holds += decision == Precision_Tap::Decision::Recover;
-            Precision_Tap_Release_Holds += decision == Precision_Tap::Decision::Release;
+            Precision_Tap_Duplicates += decision == Precision_Tap::Decision::Duplicate;
         }
-        if (!Tap_Allowed) { Rejected |= 4096; Combat_Block_Reason = "precision tap recovery"; }
+        if (!Tap_Allowed) { Rejected |= 4096; Combat_Block_Reason = "duplicate or invalid shot input"; }
         return Tap_Allowed;
     }
 
@@ -1348,6 +1348,7 @@ struct Aimbot_Scan
 			if (__builtin_powf(Candidate_Data->Update_Origin[0] - Local_Origin[0], 2.f) + __builtin_powf(Candidate_Data->Update_Origin[1] - Local_Origin[1], 2.f) + __builtin_powf(Candidate_Data->Update_Origin[2] - Local_Origin[2], 2.f) > Far * Far)
 			{
 				Rejected |= 1024;
+                ++Aimbot_Forecast_Range_Rejects;
 				return false;
 			}
 		}
@@ -1407,7 +1408,7 @@ struct Aimbot_Scan
 
 		auto Timing = Prediction_Timing(Age, Elapsed_Server, Elapsed_Latency, Combat_Current_Timing.Server_Clock,
             std::hypot(Boost_Combat_Policy::Packet_Sigma_Net(Interval), Combat_Current_Timing.Jitter));
-		if (!Timing.Valid) { Rejected |= 128; return false; }
+		if (!Timing.Valid) { ++Aimbot_Forecast_Clock_Rejects; Rejected |= 128; return false; }
 		__int8 Server_Clock = Timing.Server_Clock;
 
 		float Elapsed = Timing.Elapsed;
@@ -1420,6 +1421,7 @@ struct Aimbot_Scan
 		if (Server_Clock == 1 && Interface_Extrapolate_Clock_Gap.Floating_Point > 0.f
 			&& (Elapsed_Server - Elapsed_Latency) * 1000.f >= Interface_Extrapolate_Clock_Gap.Floating_Point)
 		{
+            ++Aimbot_Forecast_Clock_Rejects;
 			Rejected |= 128;
 			return false;
 		}
@@ -1433,10 +1435,7 @@ float Temporal_Speed = __builtin_sqrtf(Speed * Speed + Candidate_Data->Update_Ve
 float Lead_Calibration_Ticks = Candidate_Data->Prediction_Lead_Calibration.Applied_Ticks();
 
 __int8 Lead_Head = Prefer_Body(Candidate_Number) ? 0 : 1;
-		const float Forecast_Minimum = Precision_Forecast_Minimum(Combat_Inference::Extrapolation_Minimum(
-            Interface_Extrapolate_Minimum_Hit.Floating_Point,
-            V7_Current_Weapon ? V7_Weapons[V7_Current_Weapon].Observed_Cycle : 0.f, Lead_Head != 0),
-            Interface_One_Tap.Integer != 0 && Lead_Head != 0, Interface_One_Tap_Forecast_Minimum.Floating_Point);
+		const float Forecast_Minimum = Combat_Inference::Configured_Forecast_Minimum(Interface_Extrapolate_Minimum_Hit.Floating_Point);
         auto Forecast_Declined = [&](float chance) {
             ++Aimbot_Forecast_Declines; Aimbot_Last_Forecast_Chance = chance; Aimbot_Last_Forecast_Minimum = Forecast_Minimum;
         };
@@ -1910,6 +1909,9 @@ __int8 Lead_Head = Prefer_Body(Candidate_Number) ? 0 : 1;
 		}
 
 		// Line of fire: nothing in the way, or only his own model where I still see it
+        if (!Combat_Inference::Forecast_Within_Weapon_Range(Eye_Position, Predicted, Weapon_Range)) {
+            ++Aimbot_Forecast_Weapon_Range_Rejects; Rejected |= 1024; return false;
+        }
 
 		Autowall_Trace_Structure Sight_Trace;
 
@@ -2065,9 +2067,11 @@ Recorded_Shot->Extrapolation_Similarity = Candidate_Data->Velocity_Similarity;
 
 		if (In_Attack == 0 && Sorted_Target_List.empty() == 0)
 		{
-	        Combat_Block_Reason = (Rejected & 4096) ? "precision tap recovery" : (Rejected & 1) ? "record validity" : (Rejected & 16) ? "prediction confidence"
-	            : (Rejected & 1024) ? "prediction distance" : (Rejected & 128) ? "prediction timing"
-	            : (Rejected & 2048) ? "packet rhythm" : (Rejected & 32) ? "optional wait" : "geometry";
+	        Combat_Block_Reason = (Rejected & 4096) ? "duplicate or invalid shot input" : (Rejected & 16) ? "prediction confidence"
+	            : (Rejected & 1024) ? "forecast range limit" : (Rejected & 128) ? "prediction timing"
+	            : (Rejected & 2048) ? "packet rhythm" : (Rejected & 256) ? "prediction motion"
+                : (Rejected & 32) ? "optional wait" : (Rejected & 64) ? "forecast obstruction"
+                : (Rejected & 1) ? "record validity" : "geometry";
 			Aim_Wait_Mask |= Rejected;
 
 			Aim_Wait_Scans += 1;
@@ -2090,7 +2094,7 @@ Recorded_Shot->Extrapolation_Similarity = Candidate_Data->Velocity_Similarity;
 				Valid += Candidate.Valid != 0;
 		Breaking += Players_Data[Number].Will_Break != 0;
 			}
-	Statistics_Log("AIM WAIT -> weapon ready | candidates %d | valid records %d | predicted breaks %d | extrapolate %d | record checks disabled %d | rejection mask %u over %u scans (1 record, 2 point, 4 ray, 8 no extrapolation, 16 confidence, 32 optional wait, 64 obstruction, 128 timing, 256 motion, 512 bones, 1024 range, 2048 rhythm, 4096 precision recovery) | no accepted aim point", (int)Sorted_Target_List.size(), Valid, Breaking, Interface_Extrapolate.Integer, Lag_Records_Auto_Off, Rejected_Since, Scans_Since);
+	Statistics_Log("AIM WAIT -> weapon ready | candidates %d | valid records %d | predicted breaks %d | extrapolate %d | record checks disabled %d | rejection mask %u over %u scans (1 record, 2 point, 4 ray, 8 no extrapolation, 16 confidence, 32 optional wait, 64 obstruction, 128 timing, 256 motion, 512 bones, 1024 range, 2048 rhythm, 4096 duplicate/invalid input) | no accepted aim point", (int)Sorted_Target_List.size(), Valid, Breaking, Interface_Extrapolate.Integer, Lag_Records_Auto_Off, Rejected_Since, Scans_Since);
 	        Statistics_Log("AIM DETAIL -> last scan | poses searched %d | valid record visits %d | incompatible visits %d | geometric points %d | blocked world checks %d | low wall damage %d | full-coverage rejects %d | budget stops %d | engine check rejects %d | live point rejects %d | spread sampled %d valid %d | yield rejects %d",
 	            Record_Diagnostics.Pose_Searches, Record_Diagnostics.Valid_Records, Record_Diagnostics.Incompatible_Records,
 	            Record_Diagnostics.Geometry_Options, Record_Diagnostics.World_Blocked, Record_Diagnostics.Low_Damage,
@@ -2131,7 +2135,7 @@ Recorded_Shot->Extrapolation_Similarity = Candidate_Data->Velocity_Similarity;
 
 			In_Attack = 1;
             if (Interface_One_Tap.Integer) {
-                Tap_State().Commit((unsigned int)V7_Command.Input, Statistics_Server_Time, V7_Spread_Amount);
+                Tap_State().Commit((unsigned int)V7_Command.Input, Statistics_Server_Time);
                 ++Precision_Tap_Attacks;
             }
 

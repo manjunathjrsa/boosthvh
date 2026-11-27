@@ -47,8 +47,6 @@ Menu_Item_Structure Menu_Items[] =
     {0,L"Body override key",&Interface_V7_Body_Key,5,0,255,1,nullptr},
     {0,L"Spread sampling minimum",&Interface_V7_Spread_Minimum,1,0,1,.05f,nullptr},
     {0,L"Precision single-shot firing",&Interface_One_Tap,0,0,1,1,nullptr},
-    {0,L"Tap recovery limit (ticks)",&Interface_One_Tap_Recovery_Ticks,1,0,12,1,nullptr},
-    {0,L"Tap forecast minimum",&Interface_One_Tap_Forecast_Minimum,1,.04f,1,.01f,nullptr},
     {0,L"Weapon editor",&Interface_V7_Weapon_Edit,4,0,31,1,nullptr},
     {0,L"Enable weapon overrides",&V7_Weapons[0].Enabled,0,0,1,1,nullptr,0,1},
     {0,L"Weapon wall damage",&V7_Weapons[0].Damage,1,-1,200,1,nullptr,0,2},
@@ -970,7 +968,7 @@ void Menu_Draw_Hud()
     static float Next_Watermark = -100.f;
     if (Global_Variables->Real_Time >= Next_Watermark || Global_Variables->Real_Time < Next_Watermark - .1f)
     {
-        swprintf_s(Line, L"COMPITATOR V7.6.35 |   %.0f fps   |   %.0f ms   |   %.0f tick", Frame_Time > 0.f ? 1.f / Frame_Time : 0.f, Latency * 1000.f, 1.f / Global_Variables->Interval_Per_Tick);
+        swprintf_s(Line, L"COMPITATOR V7.6.36 |   %.0f fps   |   %.0f ms   |   %.0f tick", Frame_Time > 0.f ? 1.f / Frame_Time : 0.f, Latency * 1000.f, 1.f / Global_Variables->Interval_Per_Tick);
         Wide = Text_Width(Line);
         Next_Watermark = Global_Variables->Real_Time + .05f;
     }

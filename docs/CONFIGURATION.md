@@ -2,7 +2,7 @@
 
 Builds as `Release/Compitator_Ware.cpl` from `Compitator_Ware.vcxproj`. Based on Segregation by qwertyuiop3; its original branches are listed below.
 
-Current release: **v7.6.35**. Record maintenance keeps the aimed target and
+Current release: **v7.6.36**. Record maintenance keeps the aimed target and
 waiting targets responsive under `Record_Budget_Ms`. Each record builds three
 selected yaw candidates by default; `Safe_Point 2` builds all eight. The current
 pose builds first. On a busy frame, optional candidates are trimmed and remain
@@ -51,37 +51,31 @@ Reused choices rank current verified wall damage, current target health, age,
 penetration and learned pose quality. Captured geometric hints cannot gain
 coverage merely because a later verification covers more candidates.
 
-For speculative head forecasts, a known native weapon cycle of 0.5..2 seconds
-sets a modeled hit-confidence floor of 20..30%, combined with the higher of
-`Extrapolate_Minimum_Hit` and that floor. The floor reaches 30% at 1.25 seconds.
-Unknown/invalid cycles, fast weapons and body forecasts retain the configured
-minimum. Direct record shots keep their native readiness/timing checks. This
-can wait for a better opportunity when the only available forecast is weak;
-the model confidence is not a measured server hit probability. `FORECAST POLICY`
-reports candidate declines and the last applied threshold.
+Forecasts use the explicit `Extrapolate_Minimum_Hit` requirement (default 0.04).
+Precision mode and a long native weapon cycle no longer raise it automatically.
+The model confidence is not a measured server hit probability. `FORECAST POLICY`
+reports candidate declines and the applied threshold. Native readiness, timing,
+current-world obstruction and compensated head-first geometry remain required.
 
 Forecast head rays must now pass head-first geometry after compensation even
 when spread sampling is disabled. A saved pose is translated from its own
 origin to the predicted feet; live geometry uses the render origin. The same
 geometry supplies spread samples. `FORECAST GEOMETRY` counts these rejections.
 
-`One_Tap 1` (default) enables precision attack pulses. The native player/weapon
-ready gates still run first. Consecutive input commands cannot both attack;
-generated bursts carry at most one attack. The already-captured native spread
-sample can hold a ready shot when it worsens by more than 20% plus 0.0001 from
-the previous shot. `One_Tap_Recovery_Ticks 6` bounds that extra hold to six ready
-ticks (60 ms at 100 tick); zero disables recovery holds. A spent deadline is
-kept until a shot commits or accuracy recovers, so rejected geometry cannot
-restart the same hold forever. Weapon/session/model identity and clock rewind
-invalidate recovery. This uses no additional native weapon calls or world traces.
-It is a bounded recovery policy, not a promise of full first-shot accuracy.
+`One_Tap 1` (default) keeps one attack per generated burst and rejects duplicate
+processing of the same input. It adds no recovery cooldown or adjacent-input
+pause. The native player/weapon ready gates still own fire cadence. Removed
+`One_Tap_Recovery_Ticks` and `One_Tap_Forecast_Minimum` controls are no longer
+registered or read from old profiles. `PRECISION TAP` logs attacks and duplicate
+input checks; it explicitly states that no recovery wait is applied.
 
-`One_Tap_Forecast_Minimum 0.25` raises weaker modeled head-forecast thresholds.
-The native-cycle floor and explicit higher thresholds still win. Direct records
-retain their readiness, current-wall and compensated head-first checks. The
-score estimates conditional client geometry, not actual server hit probability.
-`PRECISION TAP` logs attack, recovery and release counts. Disable `One_Tap` to
-restore the configured forecast policy and multi-attack burst allowance.
+`Extrapolate_Maximum_Distance` now defaults to 0 (no extra user range cap).
+Forecast points must still lie within the verified weapon-data range read by
+the existing aimbot. Explicit nonzero user caps remain available. `FORECAST
+LIMITS` separates configured-range, native weapon-range and clock rejections.
+The HUD gives these forecast causes priority over the failed record scan when
+an enemy has broken lag compensation. `Extrapolate_Wait_Ticks 0` remains the
+default, so optional forecast/synchronization holds do not delay firing.
 
 `Yaw_Pattern 11` combines learned profile outcomes with a two-threat risk
 estimate at packet-group boundaries (.60 ms cooperative budget). With
@@ -371,7 +365,7 @@ bind space +conditional_jump
 |`Extrapolate_Mode`|How a target who breaks lag compensation is led. `2` (default since the forty-third round): his last 32 packet groups (every length, 1-2 tick packets included) give the chance of every tick his last packet before my shot can come on; his path is simulated tick by tick, each tick is a head point with the measured path spread (along his motion 11%, sideways 20% of the distance covered, up 3 units); the aim point with the best head chance over all of them is taken, and a shot can wait up to 6 ticks for a clearly better moment. Needs 8 of his groups, the old guess runs before that. `1`: the old single guess (`Extrapolate_Minimum_Confidence`). The log line is `PREDICT -> ... distribution ... aim chance`. Since v7.6.33 the model's elapsed time is shifted by 0-4 ticks per opponent: every forecast shot is graded on the packet count his next updates show, and the shift with the best recent log score is used from the third graded shot on (the model under-counted: 2.69 predicted against 3.09 observed over 3,826 graded shots). `PREDICT` and `PREDICT CHECK` lines show `arrival shift`.|[1, 2]|
 |`Extrapolate_Minimum_Hit`|`Extrapolate_Mode 2`: fire only when the aim point's head chance is at least this (it is the expected head hit rate per shot). Default `0.04`. Against a random 1-22 tick choke at 870 u/s and ~200 ms the test (`tests/distribution_prediction.cpp`) gets 5.7% per shot at 0.05 (expected 6.1%), firing at 79% of the moments; at 0.08 only 2% of moments qualify.|[0, 1]|
 |`Extrapolate_Sync`|`Extrapolate_Mode 2`: hold a shot at a lag-compensation breaker for his next update when his packet groups are long enough that a shot fired the moment that update arrives most likely still finds him on it (the server keeps him there until his next packet). Holds while that is 50%+ likely and twice the chance of firing now, at most his mean group + 5 ticks (0.35 s). Against short groups (shorter than my round trip) it never holds. Default `1`. In the log: `sync: N% still at his next update[, held N ms for it]` on PREDICT lines.|[0, 1]|
-|`Extrapolate_Maximum_Distance`|Headshot-only servers only: led head shots aren't fired at targets farther than this (units). Over the whole log up to 16.11 21:19: closer than 1000 - 19 head hits out of 1279, farther - 1 out of 368 (record shots beyond 1000: 45 out of 269). 0 - no limit. Default 1000.|[0, 8192]|
+|`Extrapolate_Maximum_Distance`|Optional head-forecast range cap in units. Default 0 removes the extra cap; the final predicted point must still be within the native weapon range. Explicit positive caps remain enforced.|[0, 8192]|
 |`Hitscan_Point_Scale`|How far from the head's center towards the faces (6 points) and corners (8 points) of its box the `Hitscan` points sit, as a fraction.|[0.0, 1.0]|
 |`Adaptive_Point_Scale`|Automatically pulls multipoints towards the center when the packet carried a large move, the choke is long, the velocity is unstable or the record is old; on a stable fresh record `Hitscan_Point_Scale` is left as it is.|[0, 1]|
 |`Resolve_Pitch`|Fixes an enemy's fake pitch: the server clamps 180 to +90 (down), but the client receives ~180.09 and clamps it to -90 (up). A networked value in (180, 180.5] is replaced with 90 before animation. The original value is written to the log (`his pitch`). Since 20 Nov there are also pitch arms: for a pitch he holds still, if my head-aimed shots keep hitting his chest or stomach (3 body hits, under a quarter on the head), the next possible server pitch is tried (as received, -90, +90). A fake like -298.8 arrives as 61.2 but the server puts him at -90. It is logged as `PITCH ARM`, and the shot lines show `pitch arm: aimed as ...`.|[0, 1]|

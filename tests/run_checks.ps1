@@ -1,4 +1,4 @@
-param([switch]$Replay, [string]$ReportVersion = 'V7_6_35')
+param([switch]$Replay, [string]$ReportVersion = 'V7_6_36')
 $ErrorActionPreference = 'Stop'
 Set-Location (Split-Path $PSScriptRoot -Parent)
 New-Item -ItemType Directory -Force build/review, logs/build | Out-Null
