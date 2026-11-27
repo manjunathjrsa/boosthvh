@@ -64,10 +64,15 @@ def load(paths):
                 history[update["seq"]] = update
                 # Grade open shots at him once an update past their server time is here
                 for shot in pending:
-                    if shot["target"] == n and shot["truth"] is None and not shot.get('invalidated') and update["sim"] > shot["server"]:
+                    if shot['target'] == n and shot['truth'] is None and not shot.get('invalidated'):
+                        if shot['last_sim'] < update['sim'] <= shot['server'] + .0005:
+                            shot['packet_count'] += 1
+                            shot['last_sim'] = update['sim']
+                    if shot["target"] == n and shot["truth"] is None and not shot.get('invalidated') and update["sim"] > shot["server"] + .0005:
                         # Missing updates cannot establish a bracketing position.
                         if previous and previous['sim'] <= shot['server'] and previous['sim'] < update['sim']:
                             shot['truth'] = previous['pos']
+                            shot['grade_real'] = update['real']
                 continue
             match = SHOT.search(line)
             if match and session is not None:
@@ -77,6 +82,8 @@ def load(paths):
                         "interval": float(match[5]), "latency": float(match[6]), "eye": vec(match[7]), "dir": vec(match[8]),
                         "aim": vec(match[9]), "feet": vec(match[10]), "lead": float(match[11]), "mode": int(match[12]),
                         "chance": float(match[13]), "history": [u for u in history if u["real"] <= float(match[4]) + 1e-4][-32:], "truth": None}
+                shot['packet_count'] = 0
+                shot['last_sim'] = shot['history'][-1]['sim'] if shot['history'] else shot['server']
                 pending.append(shot)
         shots.extend(s for s in pending if s["truth"] is not None)
     return shots

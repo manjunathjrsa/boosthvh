@@ -226,6 +226,7 @@ int Defense_Planner_Select(void* local, float* origin, const float* velocity, fl
         if (!policy.Valid || over()) return abstain();
         const auto learned = Defense_Game::Learned_Policy(game_loss,game_rows,fallback,positive);
         if (Defense_Game::Prefer_Learned(policy,learned)) { policy = learned; ++Defense_Game_Learned_Kept; }
+        if (Interface_AA_Safe_Diversity.Integer) policy = Defense_Game::Safe_Diversity(policy, game_loss, game_rows);
         const int action = Defense_Game::Sample(policy, random);
         Defense_Game_Last_Worst = policy.Worst_Loss; Defense_Game_Last_Cover = 0.f;
         for (int r = 0; r < game_rows; ++r) {

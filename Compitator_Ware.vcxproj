@@ -100,6 +100,7 @@
     <ClInclude Include="src\aim\Offline_Resolver_Policy.hpp" />
     <ClInclude Include="src\aim\Resolver_Pose_Evidence.hpp" />
     <ClInclude Include="src\aim\V7_Spread.hpp" />
+    <ClInclude Include="src\aim\Precision_Tap.hpp" />
     <ClInclude Include="src\aim\Weapon_Aim_Policy.hpp" />
     <ClInclude Include="src\aim\Weapon_Spread.hpp" />
     <ClInclude Include="src\anti_aim\Anti_Aim.hpp" />

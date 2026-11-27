@@ -6,6 +6,10 @@
 
 // The enemies Copy_Command sorted for this command (was a struct and a static vector inside Copy_Command)
 
+#include "Precision_Tap.hpp"
+Precision_Tap Precision_Taps[32];
+unsigned int Precision_Tap_Recovery_Holds = 0, Precision_Tap_Release_Holds = 0, Precision_Tap_Attacks = 0;
+
 struct Target_Structure
 {
 	__int32 Priority;
@@ -131,7 +135,28 @@ struct Aimbot_Scan
 	float Cached_Spread_Vector[3]{};
 	float Cached_Spread_Length = 0.f;
 	bool Spread_Vector_Ready = false;
+	bool Tap_Checked = false, Tap_Allowed = true;
 	float Weapon_Range = 0.f;
+
+    Precision_Tap& Tap_State() {
+        auto& state = Precision_Taps[std::clamp(V7_Current_Weapon, 0, 31)];
+        const int number = *(int*)((unsigned int)Local_Player + 80);
+        state.Bind(Current_Weapon_Aim_Key, V7_Session, number > 0 && number < 65 ? V7_Model_Epoch[number] : 0);
+        return state;
+    }
+    bool Tap_Ready() {
+        if (!Interface_One_Tap.Integer) return true;
+        if (!Tap_Checked) {
+            Tap_Checked = true;
+            const auto decision = Tap_State().Check((unsigned int)V7_Command.Input, V7_Command.Execution_Tick,
+                Statistics_Server_Time, V7_Spread_Amount, Interface_One_Tap_Recovery_Ticks.Integer);
+            Tap_Allowed = decision == Precision_Tap::Decision::Fire;
+            Precision_Tap_Recovery_Holds += decision == Precision_Tap::Decision::Recover;
+            Precision_Tap_Release_Holds += decision == Precision_Tap::Decision::Release;
+        }
+        if (!Tap_Allowed) { Rejected |= 4096; Combat_Block_Reason = "precision tap recovery"; }
+        return Tap_Allowed;
+    }
 
 	// The command angles that put the real bullet (spread and recoil) on Angles; Direction gets that bullet's path
 	bool Compensate_Angles(float* Angles, float* Direction)
@@ -150,6 +175,7 @@ struct Aimbot_Scan
             Combat_Block_Reason = "spread sample unavailable";
             return false;
         }
+        if (Direction && !Tap_Ready()) return false;
 
         if (!Spread_Vector_Ready)
         {
@@ -1407,9 +1433,10 @@ float Temporal_Speed = __builtin_sqrtf(Speed * Speed + Candidate_Data->Update_Ve
 float Lead_Calibration_Ticks = Candidate_Data->Prediction_Lead_Calibration.Applied_Ticks();
 
 __int8 Lead_Head = Prefer_Body(Candidate_Number) ? 0 : 1;
-        const float Forecast_Minimum = Combat_Inference::Extrapolation_Minimum(
+		const float Forecast_Minimum = Precision_Forecast_Minimum(Combat_Inference::Extrapolation_Minimum(
             Interface_Extrapolate_Minimum_Hit.Floating_Point,
-            V7_Current_Weapon ? V7_Weapons[V7_Current_Weapon].Observed_Cycle : 0.f, Lead_Head != 0);
+            V7_Current_Weapon ? V7_Weapons[V7_Current_Weapon].Observed_Cycle : 0.f, Lead_Head != 0),
+            Interface_One_Tap.Integer != 0 && Lead_Head != 0, Interface_One_Tap_Forecast_Minimum.Floating_Point);
         auto Forecast_Declined = [&](float chance) {
             ++Aimbot_Forecast_Declines; Aimbot_Last_Forecast_Chance = chance; Aimbot_Last_Forecast_Minimum = Forecast_Minimum;
         };
@@ -2038,7 +2065,7 @@ Recorded_Shot->Extrapolation_Similarity = Candidate_Data->Velocity_Similarity;
 
 		if (In_Attack == 0 && Sorted_Target_List.empty() == 0)
 		{
-	        Combat_Block_Reason = (Rejected & 1) ? "record validity" : (Rejected & 16) ? "prediction confidence"
+	        Combat_Block_Reason = (Rejected & 4096) ? "precision tap recovery" : (Rejected & 1) ? "record validity" : (Rejected & 16) ? "prediction confidence"
 	            : (Rejected & 1024) ? "prediction distance" : (Rejected & 128) ? "prediction timing"
 	            : (Rejected & 2048) ? "packet rhythm" : (Rejected & 32) ? "optional wait" : "geometry";
 			Aim_Wait_Mask |= Rejected;
@@ -2063,7 +2090,7 @@ Recorded_Shot->Extrapolation_Similarity = Candidate_Data->Velocity_Similarity;
 				Valid += Candidate.Valid != 0;
 		Breaking += Players_Data[Number].Will_Break != 0;
 			}
-	Statistics_Log("AIM WAIT -> weapon ready | candidates %d | valid records %d | predicted breaks %d | extrapolate %d | record checks disabled %d | rejection mask %u over %u scans (1 record, 2 point, 4 ray, 8 no extrapolation, 16 confidence, 32 optional wait, 64 obstruction, 128 timing, 256 motion, 512 bones, 1024 range, 2048 rhythm) | no accepted aim point", (int)Sorted_Target_List.size(), Valid, Breaking, Interface_Extrapolate.Integer, Lag_Records_Auto_Off, Rejected_Since, Scans_Since);
+	Statistics_Log("AIM WAIT -> weapon ready | candidates %d | valid records %d | predicted breaks %d | extrapolate %d | record checks disabled %d | rejection mask %u over %u scans (1 record, 2 point, 4 ray, 8 no extrapolation, 16 confidence, 32 optional wait, 64 obstruction, 128 timing, 256 motion, 512 bones, 1024 range, 2048 rhythm, 4096 precision recovery) | no accepted aim point", (int)Sorted_Target_List.size(), Valid, Breaking, Interface_Extrapolate.Integer, Lag_Records_Auto_Off, Rejected_Since, Scans_Since);
 	        Statistics_Log("AIM DETAIL -> last scan | poses searched %d | valid record visits %d | incompatible visits %d | geometric points %d | blocked world checks %d | low wall damage %d | full-coverage rejects %d | budget stops %d | engine check rejects %d | live point rejects %d | spread sampled %d valid %d | yield rejects %d",
 	            Record_Diagnostics.Pose_Searches, Record_Diagnostics.Valid_Records, Record_Diagnostics.Incompatible_Records,
 	            Record_Diagnostics.Geometry_Options, Record_Diagnostics.World_Blocked, Record_Diagnostics.Low_Damage,
@@ -2079,6 +2106,14 @@ Recorded_Shot->Extrapolation_Similarity = Candidate_Data->Velocity_Similarity;
 	{
 		if ((Command->Buttons & 1) == 1)
 	    {
+            if (In_Attack == 0) {
+                float saved[3]; __builtin_memcpy(saved, Command->Angles, sizeof(saved));
+                if (!Compensate_Angles(Command->Angles, nullptr) || !Tap_Ready()) {
+                    __builtin_memcpy(Command->Angles, saved, sizeof(saved));
+                    Command->Buttons &= ~1; return;
+                }
+                Statistics_On_Manual_Shot(Global_Variables->Time);
+            }
 	        Combat_Block_Reason = "attack created";
 			if (In_Attack != 0 && Statistics_Pending_Count() > 0)
 			{
@@ -2094,14 +2129,11 @@ Recorded_Shot->Extrapolation_Similarity = Candidate_Data->Velocity_Similarity;
 
 			Command->Command_Number = -2076434770;
 
-			if (In_Attack == 0)
-			{
-				Compensate_Angles(Command->Angles, nullptr);
-
-				Statistics_On_Manual_Shot(Global_Variables->Time);
-			}
-
 			In_Attack = 1;
+            if (Interface_One_Tap.Integer) {
+                Tap_State().Commit((unsigned int)V7_Command.Input, Statistics_Server_Time, V7_Spread_Amount);
+                ++Precision_Tap_Attacks;
+            }
 
 			Send_Packet = Interface_Alternative.Integer * 2;
 

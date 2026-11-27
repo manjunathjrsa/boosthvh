@@ -806,6 +806,10 @@ void __thiscall Redirected_Copy_Command(void* Unknown_Parameter, Command_Structu
             Statistics_Log("FORECAST GEOMETRY -> compensated head-first rejects %u | active even with spread minimum 0 | forecast uses its source record/live pose translated to estimated feet; server pose unverified",
                 Aimbot_Forecast_Geometry_Rejects);
             Aimbot_Forecast_Geometry_Rejects=0;
+            Statistics_Log("PRECISION TAP -> enabled %d | attacks %u recovery-held commands %u release-held commands %u | recovery limit %d ticks | forecast floor %.0f%% | native readiness unchanged, one attack per burst",
+                Interface_One_Tap.Integer, Precision_Tap_Attacks, Precision_Tap_Recovery_Holds, Precision_Tap_Release_Holds,
+                std::clamp(Interface_One_Tap_Recovery_Ticks.Integer,0,12),Interface_One_Tap_Forecast_Minimum.Floating_Point*100.f);
+            Precision_Tap_Attacks=Precision_Tap_Recovery_Holds=Precision_Tap_Release_Holds=0;
             Autowall_Trace_Calls = 0;
             Statistics_Log("COMBAT WORK -> native bone builds %u reused %u | optional work skipped %u pose sets trimmed %u | shared optional budget 2.0 ms of command-hook time per rendered frame | cache expires each command",
                 Combat_Bone_Misses, Combat_Bone_Reused, Combat_Optional_Skips, Combat_Bone_Trims);
@@ -953,6 +957,7 @@ void __thiscall Redirected_Copy_Command(void* Unknown_Parameter, Command_Structu
                 if (Statistics_Pending_Count() > 0)
                 { auto* shot = Statistics_Pending_At(Statistics_Pending_Count() - 1); shot->Shift_Id = V7_Shift.Id; shot->Shift_Ordinal = 0; }
             }
+            if (Interface_One_Tap.Integer && V7_Shift.In_Burst) V7_Shift.Shot_Limit = 1;
             if (V7_Shift.In_Burst) ++V7_Shift.Burst_Shots;
         }
         if (V7_Shift.In_Burst)
@@ -1212,6 +1217,8 @@ void __thiscall Redirected_Copy_Command(void* Unknown_Parameter, Command_Structu
                 Defense_Game_Choices[4], Defense_Game_Choices[5], Defense_Game_Choices[6], Defense_Game_Choices[7],
                 Defense_Game_Last_Worst, Defense_Game_Last_Cover * 100.f, Statistics_Last_Defense_Context.Estimated_Head_Valid,
                 Global_Variables->Interval_Per_Tick * 1000.f, Headshot_Only_Body_Kills,Defense_Game_Learned_Kept);
+            Statistics_Log("AA SAFE DIVERSITY -> enabled %d | 15%% independent mixture only among near-equal actions | modeled worst-loss increase bounded to .30; no server-hitbox guarantee",
+                Interface_AA_Safe_Diversity.Integer);
             for (auto& count : Defense_Game_Choices) count = 0;
             Defense_Game_Learned_Kept = 0;
 			Defense_Log_Time = Global_Variables->Real_Time + 5.f;

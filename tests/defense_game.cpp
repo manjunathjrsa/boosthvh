@@ -65,10 +65,16 @@ int main() {
     Check(positive_draws>6800 && positive_draws<7200,"retaining a profile keeps its learned side prior");
     auto tiny_improvement=learned_flat; tiny_improvement.Worst_Loss-=1.9f;
     Check(Prefer_Learned(tiny_improvement,learned_flat),"model needs at least two damage units of improvement");
+    const auto varied_flat=Safe_Diversity(learned_flat,loss,2);
+    float varied_mass=0.f;
+    for(int a=0;a<8;++a){Check(varied_flat.Probability[a]>0.f,"equally safe profiles retain independent probability");varied_mass+=varied_flat.Probability[a];}
+    Check(std::fabs(varied_mass-1.f)<.0001f&&varied_flat.Worst_Loss<=learned_flat.Worst_Loss+.301f,"safe variation is normalized and obeys its modeled risk bound");
     for(int a=0;a<8;++a) loss[0][a]=a<2?10.f:100.f;
     const auto safe=Solve(loss,1,prior,repeat);
     Check(safe.Valid && safe.Probability[0]>0.f && safe.Probability[1]>0.f,"safe actions available");
     for(int a=2;a<8;++a) Check(safe.Probability[a]==0.f,"diversity cannot choose a substantially worse action");
+    const auto varied_safe=Safe_Diversity(safe,loss,1);
+    for(int a=2;a<8;++a)Check(varied_safe.Probability[a]==0.f,"safe variation excludes known harmful alternatives");
     repeat[0]=4.f;
     const auto novel=Solve(loss,1,prior,repeat);
     Check(novel.Probability[1]>safe.Probability[1],"equal-risk repeated geometry gives way to an alternative");

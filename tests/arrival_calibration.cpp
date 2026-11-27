@@ -99,5 +99,14 @@ int main()
 		Check(Grader.Open() == Arrival_Grader::Capacity, "the ring keeps the newest shots");
 	}
 
-	std::puts("PASS arrival calibration: no shift before three graded shots, learned under-count shift, recovery, invalid inputs, per-shot grading");
+    Arrival_Calibration boundary;boundary.Checks=6;
+    boundary.Score[0]=-10;boundary.Score[1]=boundary.Score[2]=boundary.Score[3]=-9;
+    boundary.Score[4]=-6;boundary.Score[5]=-2;boundary.Score[6]=-3;
+    boundary.Boundary_Under_History=3;
+    Check(boundary.Shift()==4,"extended timing requires three of four boundary under-counts");
+    boundary.Boundary_Under_History=7;
+    Check(boundary.Shift()==8&&boundary.Margin()==8.f,"saturated and corroborated bank maps the eight-tick hypothesis correctly");
+    boundary.Score[0]=-1;
+    Check(boundary.Shift()==0,"extension cannot bypass an ordinary winning hypothesis");
+	std::puts("PASS arrival calibration: delayed confidence, guarded boundary extension, recovery, invalid inputs, per-shot grading");
 }

@@ -23,10 +23,67 @@
 // of the 3,826) reached log loss 1.42-1.45 and left the likeliest count at 50.9-52.1%. This calibrates the client's model
 // against the client's own grading (simulation times against my tickbase); it is not a server measurement, and
 // a better packet count does not by itself mean more head hits.
+// v7.6.35 adds guarded +8/+12 boundary hypotheses. Replay now delays learning
+// until the grading update actually arrived; see arrival_feedback_replay.cpp.
+
+// All elapsed hypotheses share the same renewal process. Build it once per
+// graded shot, then query packet counts at each elapsed time. This is not a
+// world-trace cache; it avoids repeating identical probability convolutions.
+struct Arrival_Count_Kernel {
+    static constexpr int Maximum = Boost_Combat_Policy::Arrival_Maximum_Ticks;
+    static constexpr int Cycle = Boost_Combat_Policy::Arrival_Maximum_Cycle;
+    float First[Cycle + 1]{}, Survive[Maximum + 1]{}, Arrival[9][Maximum + 1]{};
+    int Extent = 0;
+    Arrival_Count_Kernel(const float* cycle, float age, float sigma, int extent) {
+        Extent = std::clamp(extent, 0, Maximum);
+        sigma = (std::max)(sigma, .25f);
+        float total = 0.f;
+        for (int length = 1; length <= Cycle; ++length) {
+            First[length] = cycle[length] * Boost_Combat_Policy::Normal_Cdf((length-age)/sigma);
+            total += First[length];
+        }
+        if (total <= 1e-9f) {
+            for (int length = 1; length <= Cycle; ++length) First[length] = 1.f/Cycle;
+            total = 1.f;
+        }
+        for (int length = 1; length <= Cycle; ++length) First[length] /= total;
+        for (int age_tick = 0; age_tick <= Extent; ++age_tick)
+            for (int length = age_tick+1; length <= Cycle; ++length) Survive[age_tick] += cycle[length];
+        for (int tick = 1; tick <= Extent && tick <= Cycle; ++tick) Arrival[1][tick] = First[tick];
+        for (int row = 2; row <= 8; ++row) {
+            for (int tick = 1; tick <= Extent; ++tick)
+                for (int length = 1; length <= Cycle && length < tick; ++length)
+                    Arrival[row][tick] += Arrival[row-1][tick-length] * cycle[length];
+            if (row == 8)
+                for (int tick = 1; tick <= Extent; ++tick) {
+                    float sum = 0.f;
+                    for (int length = 1; length <= Cycle && length < tick; ++length)
+                        sum += Arrival[8][tick-length] * cycle[length];
+                    Arrival[8][tick] += sum;
+                }
+        }
+    }
+    void Counts(int elapsed, float* counts) const {
+        const int end = std::clamp(elapsed, 0, Extent);
+        for (int row = 0; row < 9; ++row) counts[row] = 0.f;
+        for (int length = end+1; length <= Cycle; ++length) counts[0] += First[length];
+        float total = counts[0];
+        for (int tick = 1; tick <= end; ++tick) {
+            float sum = 0.f;
+            for (int row = 1; row <= 8; ++row) {
+                const float part = Arrival[row][tick] * Survive[end-tick];
+                counts[row] += part; sum += part;
+            }
+            total += sum;
+        }
+        if (total > 1e-9f) for (int row = 0; row < 9; ++row) counts[row] /= total;
+    }
+};
 
 struct Arrival_Calibration
 {
-	static constexpr int Shifts = 5;
+	static constexpr int Shifts = 7;
+    static constexpr int Offset[Shifts] = {0, 1, 2, 3, 4, 8, 12};
 
 	static constexpr float Decay = 0.8f;
 
@@ -35,6 +92,7 @@ struct Arrival_Calibration
 	float Score[Shifts] = {};
 
 	int Checks = 0;
+    unsigned int Boundary_Under_History = 0;
 
 	void Reset()
 	{
@@ -50,7 +108,7 @@ struct Arrival_Calibration
 
 		int Best = 0;
 
-		for (int Index = 1; Index < Shifts; Index += 1)
+		for (int Index = 1; Index < 5; Index += 1)
 		{
 			if (Score[Index] > Score[Best])
 			{
@@ -58,13 +116,24 @@ struct Arrival_Calibration
 			}
 		}
 
-		return Best;
+        // Extend only after the ordinary bank repeatedly saturates at +4.
+        // Two distant hypotheses cost less than a dense twelve-tick search.
+        if (Best == 4 && Checks >= 6 && Score[4] - Score[0] > 2.f
+            && __builtin_popcount(Boundary_Under_History & 15u) >= 3) {
+            for (int Index = 5; Index < Shifts; ++Index) {
+                if (Score[Index] > Score[Best] + 1.f) Best = Index;
+            }
+        }
+        return Offset[Best];
 	}
 
 	// Log-score lead of the applied shift over no shift (0 when none is applied)
 	float Margin() const
 	{
-		return Score[Shift()] - Score[0];
+        const int shift = Shift();
+        for (int index = 0; index < Shifts; ++index)
+            if (Offset[index] == shift) return Score[index] - Score[0];
+        return 0.f;
 	}
 
 	// The chance of exactly Packets of his packets (8 = 8 or more) under the model at Elapsed_Ticks
@@ -89,9 +158,18 @@ struct Arrival_Calibration
 			return;
 		}
 
+        const Arrival_Count_Kernel kernel(Cycle_Chance, Age_Ticks, Sigma_Ticks, Elapsed_Ticks + Offset[Shifts-1]);
 		for (int Index = 0; Index < Shifts; Index += 1)
 		{
-			const float Chance = Packet_Chance(Cycle_Chance, Age_Ticks, Sigma_Ticks, Elapsed_Ticks + Index, Real_Packets);
+            float counts[9]; kernel.Counts(Elapsed_Ticks + Offset[Index], counts);
+            const float Chance = counts[(std::min)(Real_Packets,8)];
+            if (Index == 4) {
+                int boundary_mode = 0;
+                for (int count = 1; count < 9; ++count)
+                    if (counts[count] > counts[boundary_mode]) boundary_mode = count;
+                Boundary_Under_History = ((Boundary_Under_History << 1)
+                    | ((std::min)(Real_Packets,8) > boundary_mode ? 1u : 0u)) & 15u;
+            }
 
 			Score[Index] = Score[Index] * Decay + std::log((std::max)(Chance, 1e-4f));
 		}

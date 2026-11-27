@@ -2,7 +2,7 @@
 
 Builds as `Release/Compitator_Ware.cpl` from `Compitator_Ware.vcxproj`. Based on Segregation by qwertyuiop3; its original branches are listed below.
 
-Current release: **v7.6.34**. Record maintenance keeps the aimed target and
+Current release: **v7.6.35**. Record maintenance keeps the aimed target and
 waiting targets responsive under `Record_Budget_Ms`. Each record builds three
 selected yaw candidates by default; `Safe_Point 2` builds all eight. The current
 pose builds first. On a busy frame, optional candidates are trimmed and remain
@@ -64,6 +64,24 @@ Forecast head rays must now pass head-first geometry after compensation even
 when spread sampling is disabled. A saved pose is translated from its own
 origin to the predicted feet; live geometry uses the render origin. The same
 geometry supplies spread samples. `FORECAST GEOMETRY` counts these rejections.
+
+`One_Tap 1` (default) enables precision attack pulses. The native player/weapon
+ready gates still run first. Consecutive input commands cannot both attack;
+generated bursts carry at most one attack. The already-captured native spread
+sample can hold a ready shot when it worsens by more than 20% plus 0.0001 from
+the previous shot. `One_Tap_Recovery_Ticks 6` bounds that extra hold to six ready
+ticks (60 ms at 100 tick); zero disables recovery holds. A spent deadline is
+kept until a shot commits or accuracy recovers, so rejected geometry cannot
+restart the same hold forever. Weapon/session/model identity and clock rewind
+invalidate recovery. This uses no additional native weapon calls or world traces.
+It is a bounded recovery policy, not a promise of full first-shot accuracy.
+
+`One_Tap_Forecast_Minimum 0.25` raises weaker modeled head-forecast thresholds.
+The native-cycle floor and explicit higher thresholds still win. Direct records
+retain their readiness, current-wall and compensated head-first checks. The
+score estimates conditional client geometry, not actual server hit probability.
+`PRECISION TAP` logs attack, recovery and release counts. Disable `One_Tap` to
+restore the configured forecast policy and multi-attack burst allowance.
 
 `Yaw_Pattern 11` combines learned profile outcomes with a two-threat risk
 estimate at packet-group boundaries (.60 ms cooperative budget). With
@@ -183,6 +201,31 @@ The latest four-extra burst was corrected by seven ticks; the later three-extra
 retry was corrected by six. Idle trials and ordinary commands remain available;
 explicit manual mode retains the ladder. This avoids repeating a rejected
 clock window and does not establish faster server firing.
+
+v7.6.35 also recognizes corrections exactly equal to the extra window: the
+latest eight-extra/-8 and seven-extra/-7 failures were missed by the older
+extra-plus-two rule. Auto stops further combat retries after full absorption;
+manual mode and clean ladder progression remain.
+
+Arrival calibration retains the ordinary 0..4 hypotheses. It may select +8 or
++12 only after six graded shots, an ordinary winner at +4 with a log-score lead
+above two over zero, under-counts at that boundary in three of four recent
+grades, and a distant hypothesis beating the current best by more than one log
+score unit. These are model adjustments, not changes to server time. The two
+additional scores update only when feedback arrives; no larger hot scan bank
+or extra path search is added. One shared renewal kernel supplies all seven
+grading queries, instead of rebuilding that probability process for each.
+`PREDICT` and `PREDICT CHECK` log the selected
+shift. Historical replay must defer learning until `grade_real`; see
+`tests/arrival_feedback_rows.py` and `tests/arrival_feedback_replay.cpp`.
+
+`AA_Safe_Diversity 1` adds a 15% independent mixture among pure actions whose
+worst modeled loss is within two damage units of the current policy. This
+preserves 85% of the selected policy and bounds the modeled increase to 0.30.
+When fewer than two alternatives qualify, it leaves the policy intact. It uses
+the planner's existing loss matrix, with no extra traces or animation builds.
+`AA SAFE DIVERSITY` records enablement. The bound concerns the client model;
+server hitboxes and incoming damage remain unverified by it.
 
 `AA_Exposure_Guard 1` (default) limits requested low-speed packet groups to a
 stable per-group cap of four or five commands under recently visible pressure

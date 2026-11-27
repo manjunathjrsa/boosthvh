@@ -59,7 +59,7 @@ int main()
     Check(shift.Request_Shot(input, 300, 0, 23) && shift.Extra == 4, "second combat burst uses the next stage");
     for (int ordinal = 0; ordinal <= shift.Extra; ++ordinal) { shift.Ordinal = ordinal; shift.Command(input + ordinal, 300 + ordinal); }
     shift.Serialized(input, input + 4, 3.f); shift.In_Burst = false;
-    shift.Observe_Ack(input + 4); shift.Observe_Prediction(300, 3.2f);
+    shift.Observe_Ack(input + 4); shift.Observe_Prediction(301, 3.2f);
     Check(!shift.Faulted && !shift.Waiting && shift.Combat_Ceiling == 3 && shift.Combat_Failures == 1,
         "rejected combat burst lowers the ceiling below its size without disabling shifting");
     Check(shift.Combat_Cap() == 3, "next combat cap stays under the ceiling");
@@ -103,5 +103,7 @@ int main()
     Check(shift.Combat_Ceiling==0&&!shift.Request_Shot(501,500,0,23), "same connection cannot re-arm the rejected auto window");
     shift.Reset();shift.Local_Ready=true;shift.Mode=2;shift.Extra=4;shift.Combat_Rejected(-7);
     Check(shift.Combat_Ceiling==3, "explicit manual mode retains its observed combat ladder");
+    shift.Reset();shift.Local_Ready=true;shift.Mode=3;shift.Extra=8;shift.Combat_Rejected(-8);
+    Check(shift.Combat_Ceiling==0, "an exactly absorbed eight-extra burst stops the logged seven-extra retry");
     std::puts("PASS shift acceptance stages, combat ladder, weapon-cycle limits, serialization bounds, movement strikes and auto clock rejection");
 }

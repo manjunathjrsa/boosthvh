@@ -1,5 +1,75 @@
 # Changes compared to the original code
 
+## V7.6.35 - precision taps, guarded timing extensions and AA diversity (27 November 2026)
+
+Built forward from user commit cb1a4b6, keeping the phase-split scan, bounded
+command work, head-only policy, head-first geometry, current ESP and learned
+resolver file format. The requested one-tap feature means precision single-shot
+firing, as clarified by the user.
+
+Reviewed `logs/runtime/V7_6_35_REVIEW_2026_11_27.txt` (SHA-256
+3c9b994be8b57d037f4497ac75472b8c3f1a29d414f257bb0411e8ed88875ca4).
+The latest v7.6.34 session, 20:57:59-21:05:38, has 91 outcomes: 15 head, 14 body,
+55 misses, 7 unknown. Reed accounts for 88 outcomes and 15 recorded headshot
+kills, while killing us ten times. Extrapolated shots hit four heads out of 49;
+28 of 30 packet-count checks under-counted. Auto lost complete eight- and
+seven-command combat windows twice. All 12 local deaths were headshots; eleven
+matched AA head contacts had client yaw agreement. Kaise is absent from the
+latest session; the older exact-alias session has 47 outcomes, no head hits,
+16 body contacts, 25 misses, six unknowns and six deaths. Old and new sessions
+are not controlled comparisons.
+
+- Precision taps default on. Attack pulses require a release input. A native
+  ready opportunity can wait up to six extra ticks for a spread increase to
+  recover; it uses the already-captured spread sample without new weapon calls.
+  The deadline survives geometry rejection and cannot restart indefinitely.
+  Only one attack is allowed per generated burst. Native cooldowns still apply.
+  Weak head forecasts use at least a 25% modeled score; record shots retain
+  their final native/world/geometry checks. New controls and log counters expose
+  the policy, recovery limit and forecast floor.
+- Timing calibration keeps 0..4 and adds only +8/+12 boundary hypotheses. It
+  extends after six grades only if +4 wins clearly, under-counted in three of
+  four recent boundary checks, and a distant hypothesis has stronger log score.
+  This targets the observed saturation without a dense extra runtime scan.
+- Arrival grading shares one renewal kernel across hypotheses. Against the
+  existing independent model, 74,880 packet-probability comparisons pass under
+  optimized Win32 fast math. A controlled 1,000-grade CPU benchmark measured
+  five independent hypotheses at 5.71 ms and seven shared hypotheses at 2.56 ms.
+  This measures timing-model arithmetic, not overall resolver speed or FPS.
+- AA safe diversity mixes 15% among near-equal modeled alternatives and keeps
+  85% of the selected policy. The client loss matrix bounds the modeled increase
+  to 0.30 damage units. Known substantially worse alternatives stay excluded;
+  there are no extra world traces or bone builds. It reduces concentration on
+  one profile under flat estimated geometry; it cannot establish immunity.
+- Auto combat retry protection now covers corrections equal to the entire
+  extra window. Clean small combat bursts and explicit manual mode remain.
+- Corrected arrival replay timing: labels become learnable only after the
+  logged grading update arrives. Target resets, sequence rewinds, missing
+  updates and the 1.5-second runtime expiry are respected. The older immediate
+  prequential evaluation overstates what feedback was available between shots.
+
+Feedback-delayed replay compares 3,865 same-cohort shots. V34 vs V35 packet
+log loss is 1.416244 vs 1.415004; count accuracy is 52.2380% vs 52.1345% (four
+fewer exact counts). Recent 27 Nov log loss is 2.004131 vs 1.938483; latest-session
+49-shot log loss is 2.569067 vs 2.382267. Equal timestamps are conservatively
+deferred because their event order is ambiguous. These are retrospective client timing
+scores, not a future holdout, head-hit improvement or server validation. Broad
+unrestricted extensions and mixtures were investigated but are not enabled.
+Reports: `logs/build/V7_6_35_ARRIVAL_FEEDBACK_REPLAY.json`,
+`V7_6_35_LOG_REVIEW.json`, `V7_6_35_OPPONENT_REVIEW.json`.
+
+The 25% precision filter retrospectively excludes 30 of 50 logged forecast
+attempts: 23 misses, four body contacts, one head hit, one unknown outcome and
+one without matched feedback. It retains three logged forecast head hits. This
+trades volume for modeled quality and does not reconstruct the changed timing
+or outcomes of a match with the new policy.
+
+The tap design follows the accuracy-recovery principle in Valve's
+[CS:GO Second Shot article](https://blog.counter-strike.net/second-shot/).
+It measures this installed client's spread rather than copying CS:GO recovery
+constants. Newer [CS2 release notes](https://www.counter-strike.net/news/cs2-updates)
+are engine-specific and do not establish support for their internals in v34.
+
 ## V7.6.34 - forecast geometry, pressure-aware groups and persistent ESP (27 November 2026)
 
 Built forward from user commit 7765c16. The phase-split `Aimbot_Scan`, learned

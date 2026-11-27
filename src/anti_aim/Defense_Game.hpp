@@ -125,6 +125,29 @@ inline float Worst_Loss(const float loss[Rays][Actions], int rows, const Policy&
     }
     return worst;
 }
+// Keep the learned policy's advantage. Add a small independent draw only among
+// pure actions already within two modeled damage units of its worst-case loss.
+// Convex mixing bounds the modeled increase to .15 * 2 = .3, including flat
+// geometry where a single learned profile otherwise becomes a repeated choice.
+inline Policy Safe_Diversity(const Policy& policy, const float loss[Rays][Actions], int rows) {
+    if (!policy.Valid || rows <= 0 || rows > Rays) return policy;
+    bool allowed[Actions]{}; int count = 0;
+    const float base = Worst_Loss(loss, rows, policy);
+    for (int a = 0; a < Actions; ++a) {
+        float worst = 0.f;
+        for (int r = 0; r < rows; ++r) {
+            if (!Combat_Angle_Finite(loss[r][a]) || loss[r][a] < 0.f) return policy;
+            worst = (std::max)(worst, loss[r][a]);
+        }
+        allowed[a] = worst <= base + 2.f; count += allowed[a];
+    }
+    if (count < 2) return policy;
+    Policy result = policy;
+    for (int a = 0; a < Actions; ++a)
+        result.Probability[a] = policy.Probability[a] * .85f + (allowed[a] ? .15f/count : 0.f);
+    result.Worst_Loss = Worst_Loss(loss, rows, result);
+    return result;
+}
 inline Policy Learned_Policy(const float loss[Rays][Actions], int rows, int profile, float positive) {
     Policy result;
     if (rows <= 0 || rows > Rays || profile < 0 || profile >= 4 || !Combat_Angle_Finite(positive)) return result;

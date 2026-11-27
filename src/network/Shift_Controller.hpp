@@ -67,11 +67,11 @@ struct V7_Shift_Controller
     {
         ++Combat_Failures;
         Combat_Ceiling = (std::max)(0, (std::min)(Combat_Ceiling, Extra - 1));
-        const bool auto_clock_rejected=Mode==3&&std::abs(error)>=Extra+2;
+        const bool auto_clock_rejected=Mode==3&&std::abs(error)>=Extra;
         if(auto_clock_rejected)Combat_Ceiling=0;
         Combat_Verified = (std::min)(Combat_Verified, Combat_Ceiling);
         In_Burst = Waiting = Armed = false; Charge = 0;
-        Reason = auto_clock_rejected ? "auto combat clock rejected beyond its extra window; idle trials only"
+        Reason = auto_clock_rejected ? "auto combat clock absorbed its extra window; idle trials only"
             : Combat_Failures >= Combat_Failure_Limit ? "combat bursts rejected repeatedly; idle trials only"
             : "combat burst rejected; combat ceiling lowered";
         Statistics_Log("SHIFT ROLLBACK -> session %u shift %d | combat burst of %d corrected by %d ticks | combat ceiling %d, next combat cap %d | %d of %d combat rejections | ordinary commands restored, shifting stays available",

@@ -1,6 +1,15 @@
 # COMPITATOR WARE
 
-Counter-Strike: Source v34 application. Current retained build: **v7.6.34**.
+Counter-Strike: Source v34 application. Current retained build: **v7.6.35**.
+
+v7.6.35 adds precision single-shot firing: native-ready attack pulses, at most
+six additional ready ticks for worsening measured spread, and a 25% modeled
+head-forecast floor. It permits only one attack in a generated burst. Arrival
+calibration can explore +8/+12 timing hypotheses only after repeated boundary
+under-counts. Near-equal AA actions gain a small independent mixture while
+retaining learned preferences. Auto stops combat retries when a correction
+absorbs the whole extra-command window. Offline arrival comparisons now respect
+the time feedback actually arrived. Runtime hit/health gains remain unmeasured.
 
 v7.6.34 validates compensated forecast head rays even with spread sampling off,
 uses the saved pose's origin for translated geometry, and stops Auto combat
@@ -59,7 +68,7 @@ Release/        The two retained application binaries and runtime data
 
 ## Retained builds
 
-- [Current application (v7.6.34)](Release/Compitator_Ware.cpl)
+- [Current application (v7.6.35)](Release/Compitator_Ware.cpl)
 - [Best baseline (v7.6.1)](Release/Compitator_Ware_v7_6_1_BEST.cpl)
 
 Keep these two `.cpl` files. The main filename is the current build; build directly

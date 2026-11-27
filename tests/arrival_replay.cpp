@@ -46,7 +46,7 @@ int main(int argc, char** argv)
 		double Loss = 0, Base = 0, Recent_Loss = 0, Recent_Base = 0; int N = 0, Right = 0, Base_Right = 0, Learned = 0, Recent = 0;
 		for (const Row& R : Rows)
 		{
-			if (R.Elapsed < 1 || R.Elapsed + Arrival_Calibration::Shifts - 1 > Arrival_Maximum_Ticks) continue;
+			if (R.Elapsed < 1 || R.Elapsed + 4 > Arrival_Maximum_Ticks) continue;
 			unsigned char History[32]; const int Count = (int)R.Groups.size();
 			for (int I = 0; I < Count; ++I) History[I] = (unsigned char)R.Groups[I];
 			float C[Arrival_Maximum_Cycle + 1]; Cycle_Distribution(History, Count, C);

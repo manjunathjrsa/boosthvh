@@ -38,6 +38,18 @@ class ReplayTests(unittest.TestCase):
         rows = self.replay(update(1, 10, 1, 10) + shot(1, 10.5, 1.1) + update(2, 11, 2, 20))
         self.assertEqual(len(rows[0]['history']), 1)
 
+    def test_feedback_is_available_only_at_the_grading_update(self):
+        rows = self.replay(update(1, 10, 1, 10) + shot(1, 10.5, 1.1)
+                           + update(2, 10.3, 1.2, 20) + update(3, 10.7, 1.4, 30))
+        self.assertEqual(rows[0]['packet_count'], 1)
+        self.assertEqual(rows[0]['grade_real'], 1.4)
+        self.assertEqual(len(rows[0]['history']), 1)
+
+    def test_zero_packet_feedback_has_no_fabricated_update(self):
+        rows = self.replay(update(1, 10, 1, 10) + shot(1, 10.5, 1.1) + update(2, 11, 1.3, 20))
+        self.assertEqual(rows[0]['packet_count'], 0)
+        self.assertEqual(rows[0]['grade_real'], 1.3)
+
 
 if __name__ == '__main__':
     unittest.main()
