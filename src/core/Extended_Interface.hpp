@@ -107,9 +107,11 @@ __int8 Headshot_Only_Detected;
 constexpr __int32 Headshot_Only_Body_Damage = 250;
 
 // Gun kills without a headshot seen on this server (Event_Processor.hpp, player_death; reset on connect in
-// Write_Events.hpp). Two of them prove body damage kills here, and that overrides Headshot_Only 1 and the 250-damage
-// detection. Two, not one: the whole log has single body kills in sessions that were otherwise head-only (a reconnect
-// to another server, or health restored late by a plugin); the head-only friends' server has none.
+// Write_Events.hpp). Two of them prove body damage kills here and switch the automatic mode (Headshot_Only 2, and
+// its 250-damage detection) back to body aim. Headshot_Only 1 is forced and stays head-only regardless (user
+// decision, kept again for v7.6.33): the logs to 27 Nov show such kills on the head-only server only with the scout,
+// USP and G3SG1 (7 of them), never with rifles or pistols the aimbot used, so BODY KILL lines record the weapon of
+// each one without changing the policy.
 
 __int32 Headshot_Only_Body_Kills;
 
@@ -244,6 +246,10 @@ Interface_Structure Interface_Second_Choked_Angle_Y;
 Interface_Structure Interface_Angle_Y;
 
 Interface_Structure Interface_ESP;
+Interface_Structure Interface_ESP_Weapon;
+Interface_Structure Interface_ESP_Offscreen;
+Interface_Structure Interface_ESP_Last_Seen;
+Interface_Structure Interface_AA_Exposure_Guard;
 
 Interface_Structure Interface_Hud;
 
@@ -585,6 +591,10 @@ void Implement_Extended_Interface()
 	Create_Interface(Pointer_Name(Interface_Angle_Y), (char*)"180", nullptr);
 
 	Create_Interface(Pointer_Name(Interface_ESP), (char*)"1", nullptr);
+    Create_Interface(Pointer_Name(Interface_ESP_Weapon),(char*)"1",nullptr);
+    Create_Interface(Pointer_Name(Interface_ESP_Offscreen),(char*)"1",nullptr);
+    Create_Interface(Pointer_Name(Interface_ESP_Last_Seen),(char*)"8",nullptr);
+    Create_Interface(Pointer_Name(Interface_AA_Exposure_Guard),(char*)"1",nullptr);
 
 	Create_Interface(Pointer_Name(Interface_Hud), (char*)"1", nullptr);
 
@@ -602,7 +612,7 @@ void Implement_Extended_Interface()
 
 	Create_Interface(Pointer_Name(Interface_Hit_Marker_Time), (char*)"1.5", nullptr);
 
-	Statistics_Log("COMPITATOR v7.6.25 -> isolated three-pose records (eight for strict coverage) | differential pose beliefs | ranked record history and useful-damage selection | cooldown preparation | bounded adversarial defense | verified-material penetration | compact status cards | animation guide %d | record budget %.2f ms | send after shot %d | break-lag jitter %d | compiled %s %s", Interface_Animation_Desync.Integer, Interface_Record_Budget_Ms.Floating_Point, Interface_Send_After_Shot.Integer, Interface_Break_Lag_Jitter.Integer, __DATE__, __TIME__);
+	Statistics_Log("COMPITATOR v7.6.33 -> learned packet-arrival shift | combat shift ladder and movement strikes | phase-split aimbot scan | uncached world traces | command-hook frame budget | preparation through the fire margin | observed shot conversion | pitch/yaw-scoped wall yield | body-health AA cost | moving-view preparation | slow-cycle forecast gate | learned AA profile retained on flat risk | ballistic-only AA feedback | client-only HvH | joint profile/side selection | overlapping-ray and historical-head estimates | planned-command forecasts | empirical defensive risk | observed-hit diagnostics | evidence-weighted resolver | shared frame budget and native bone reuse | compact status cards | animation guide %d | record budget %.2f ms | send after shot %d | break-lag jitter %d | compiled %s %s", Interface_Animation_Desync.Integer, Interface_Record_Budget_Ms.Floating_Point, Interface_Send_After_Shot.Integer, Interface_Break_Lag_Jitter.Integer, __DATE__, __TIME__);
     Statistics_Log("V7 DEFAULTS -> shift mode %d maximum %d (local validation plus idle trials required; server effects unconfirmed) | spread minimum %.2f (private RNG verification required) | grounded stop %d scope %d peek key %d | jitter adaptation %d | session %u",
         Interface_V7_Shift_Mode.Integer, Interface_V7_Shift_Maximum.Integer, Interface_V7_Spread_Minimum.Floating_Point,
         Interface_V7_Auto_Stop.Integer, Interface_V7_Auto_Scope.Integer, Interface_V7_Auto_Peek_Key.Integer,
@@ -612,7 +622,7 @@ void Implement_Extended_Interface()
         Interface_Hide_Shot.Integer, Interface_Resolver_Offline_Mode.Integer);
     Statistics_Log("ADAPTIVE POLICY -> pose prediction %d (6 timing hypotheses, 3 proposed yaw centers) | yaw pattern %d (9 shuffled, 10 yaw families, 11 joint defense) | yaw states 0 steady 1 alternating 2 sweeping 3 irregular | modeled scores require live validation",
         Interface_Prediction_Poses.Integer, Interface_Yaw_Pattern.Integer);
-    Statistics_Log("SIDE POLICY -> learn %d in random pose mode | minimum 3 weighted outcomes per side | positive-side probability bounded 25-75%% | partial/firing packets excluded from side evidence | timestamps estimated",
+    Statistics_Log("SIDE POLICY -> learn %d in random pose mode | minimum 3 weighted outcomes per side | positive-side prior bounded 25-75%%; joint defense may override | partial/firing packets excluded from side evidence | timestamps estimated",
         Interface_Anti_Aim_Side_Learn.Integer);
 
     Statistics_Log("UTILITY KEYS -> V/P handlers registered; bindings deferred to the game thread; individual actions report native state");

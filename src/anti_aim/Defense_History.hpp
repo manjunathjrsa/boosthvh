@@ -1,10 +1,10 @@
 #pragma once
 
-// A forced head-only aiming preference does not prove that body damage cannot
-// kill us. Two observed gun-body kills retain the existing server evidence floor.
-constexpr bool Defense_Body_Damage_Counts(bool head_only_aim, int body_kills)
+// Outgoing head-only aiming is independent of incoming health loss. One body
+// kill or a positive health-damage event is sufficient defensive evidence.
+constexpr bool Defense_Body_Damage_Counts(bool head_only_aim, int body_kills, int health_damage = 0)
 {
-    return !head_only_aim || body_kills >= 2;
+    return !head_only_aim || body_kills > 0 || health_damage > 0;
 }
 
 constexpr bool Defense_Failed(bool head, bool fatal, bool hurt, bool body_damage_counts)
@@ -38,6 +38,10 @@ struct Defense_Context
     float Desired_Desync = 0.f;
     bool Animation_Guided = false;
     int Planned_Choke = 0;
+    // Projection of client model geometry, NOT authoritative server hitboxes.
+    bool Estimated_Head_Valid = false;
+    float Estimated_Head[3]{}, Estimated_Head_Radius = 0.f;
+    float Sent_Yaw = 0.f, Sent_Pitch = 0.f;
 };
 
 // A send decision is not yet a submitted packet: native rate limits may defer

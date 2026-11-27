@@ -2,27 +2,137 @@
 
 Builds as `Release/Compitator_Ware.cpl` from `Compitator_Ware.vcxproj`. Based on Segregation by qwertyuiop3; its original branches are listed below.
 
-Current release: **v7.6.25**. Record maintenance keeps the aimed target and
+Current release: **v7.6.33**. Record maintenance keeps the aimed target and
 waiting targets responsive under `Record_Budget_Ms`. Each record builds three
-selected yaw candidates by default; `Safe_Point 2` builds all eight. Candidate
+selected yaw candidates by default; `Safe_Point 2` builds all eight. The current
+pose builds first. On a busy frame, optional candidates are trimmed and remain
+unknown; partial records can be enriched on a later visit. Native bone matrices
+may be reused only within the same command with identical pose/model/time inputs. Candidate
 animation inputs are restored before each build and afterward. The existing
 pitch-arm trial remains responsible for choosing the applied pitch.
+
+The resolver's final point/pose utility includes relative learned head-contact
+quality, bounded to 0.25..1.5 of the opponent's pooled prior. Relevant pending
+shots reserve that pose temporarily; they do not add permanent failed outcomes.
+Reservations are matched to the applied pitch of the record being scored.
+Adaptive mode 0 keeps quality at 1. Cached choices refresh this quality before
+reuse. `RESOLVER CHOICE` logs the selected quality and utility for diagnosis.
+
+With adaptive resolving enabled, a separate shot-conversion factor multiplies
+head-point utility, bounded to 0.4..1.0. It grades registered record outcomes,
+including stale/timing-labeled misses, without treating them as proof of wrong
+yaw. Unknown outcomes, extrapolated/frozen shots, overrides and obsolete model
+epochs do not update it. Evidence is isolated by weapon definition, opponent,
+applied pitch band, yaw candidate and direct/wall path. Turning adaptive mode 0
+on keeps these ranking/gating adjustments neutral. This runtime evidence resets
+with the existing weapon/player/session cache; the resolver file format remains.
+
+Wall yield additionally compares observed useful damage with the native predicted
+damage, using captured target health. After four registered wall outcomes in the
+same pitch band, an adjusted damage estimate participates in point ranking and
+the existing minimum-damage gate. Factors stay between 0.25 and 1.0. An untried
+yaw retains a probe; a candidate's own better yield overrides a worse pooled
+path estimate. New pitch trials therefore do not inherit a failed opposite
+pitch's wall penalty. Sample mass halves beyond 16 so later successes can recover.
+This is observed shot-policy yield, not material calibration or server-pose truth.
+`SHOT YIELD`, `RESOLVER CHOICE` conversion and `AIM DETAIL` yield rejections record
+its effect; outcome lines now include shot serials for later attribution.
 
 Head scans rank up to 12 valid records and inspect three, without crossing a
 teleport/discontinuity. They compare health-capped damage, pose coverage, head
 margin, record age and penetration uncertainty. Head-only mode prepares choices
-during weapon cooldown with a .35 ms cooperative budget. Final firing still
-checks native readiness, record timing and the compensated bullet ray.
+during weapon cooldown with a .35 ms cooperative budget. Cached points tolerate
+up to eight units of eye movement over at most 50 ms. Their record age is recalculated
+from the current ring; reset, overwritten and unreachable history is rejected.
+Final firing checks native readiness, current walls, head-first geometry, record
+timing and the compensated bullet ray. A prepared alternative can be reused even
+when it differs from the resolver's primary candidate.
+Reused choices rank current verified wall damage, current target health, age,
+penetration and learned pose quality. Captured geometric hints cannot gain
+coverage merely because a later verification covers more candidates.
 
-`Yaw_Pattern 11` combines learned profile outcomes with a two-threat, five-model
-risk estimate at packet-group boundaries (.60 ms cooperative budget). The
-estimate uses local model centers and approximate rotation, not authoritative
-server hitboxes. Incomplete calculations keep the learned choice. Packet caps,
-manual movement, cover overrides and head-only aiming retain their controls.
+For speculative head forecasts, a known native weapon cycle of 0.5..2 seconds
+sets a modeled hit-confidence floor of 20..30%, combined with the higher of
+`Extrapolate_Minimum_Hit` and that floor. The floor reaches 30% at 1.25 seconds.
+Unknown/invalid cycles, fast weapons and body forecasts retain the configured
+minimum. Direct record shots keep their native readiness/timing checks. This
+can wait for a better opportunity when the only available forecast is weak;
+the model confidence is not a measured server hit probability. `FORECAST POLICY`
+reports candidate declines and the last applied threshold.
+
+`Yaw_Pattern 11` combines learned profile outcomes with a two-threat risk
+estimate at packet-group boundaries (.60 ms cooperative budget). With
+`Anti_Aim_Side_Learn 1`, random pose mode, desync enabled and a valid moving
+animation seed, it jointly chooses four profiles and two sides. Manual direction,
+invert and freestanding keep their established paths. The planner clones the
+held pattern state and shares yaw/magnitude samples with command generation,
+including the shuffled-yaw bag. It forecasts each candidate through the planned
+choked commands and send, then rotates the local head offset to the estimated
+feet yaw. This is approximate local geometry, conditional on unchanged choke and
+movement; pitch-dependent animation and remote server processing remain unknown.
+
+Candidate head rays, the visible local head, two recent submitted head estimates
+and a body-damage row form an adversarial matrix. A mixed policy minimizes
+worst-ray expected modeled loss over 48 bounded iterations. Candidates whose
+worst loss exceeds the safest by more than eight damage units are excluded.
+Repeating a recent relative head position adds at most four modeled damage units
+and expires after 350 ms. Packet history stores a projected head only for the
+final command actually serialized, using a same-entity/session/model-epoch sample
+at most 200 ms old. This does not hide already submitted historical hitboxes.
+
+As outcome evidence grows, smoothed empirical failure rates gain up to 85% of
+the loss weight. Sparse opponent evidence uses pooled condition history.
+Incomplete calculations keep the learned choice. Joint selection now compares
+its worst expected modeled loss with the learned profile and learned side prior.
+It retains that profile unless the model improves loss by at least two damage
+units. This also retains the learner's exploration of alternatives. The existing
+five-model path keeps the same improvement requirement when joint selection is
+ineligible. Localized incoming gun body damage grades learning independently
+of outgoing head-only aiming. Generic hitgroup zero, known blast, knife and
+world damage keep health/event logs and threat updates without grading gun-AA
+profiles. `DEFENSE DAMAGE EXCLUDED` records these exclusions. No added world traces are needed
+beyond the existing eight head and one body paths per threat; optional work
+retains its shared frame deadline. Forecasts check that deadline between
+commands; longer choke plans can fall back before completing all candidates.
+
+`HVH CONTRACT` records client-only access and unavailable remote hitboxes.
+`DEFENSE GAME` reports joint action counts and modeled loss/coverage every five
+seconds. `DEFENSE DIAG` annotates incoming events as firing exposure, uncertain
+history, unavailable model, client yaw mismatch, head contact despite client yaw
+agreement, or body contact. The history match remains approximate. Model agreement
+is not server validation. Existing event logs continue to record actual damage.
+
+The moving animation estimate resumes guidance after one continuous command
+from a valid native seed. Invalid seeds, non-walking states and prediction
+corrections still reset it. Submitted `Animation_Guided` now records whether the
+last choked command actually used guidance, rather than readiness after the
+send command. This estimate is not authoritative server animation.
+AA side learning assigns nonfatal body hits their fraction of 100 health damage,
+instead of 35% of that fraction. Head and fatal hits retain full risk. Generic,
+blast and melee events remain excluded from gun-AA evidence.
+
+Optional preparation, extra aim points and the defensive planner share 2 ms of
+command-hook time across the commands of one rendered frame. Since v7.6.32 only
+time inside the hook is charged; native packet and prediction work between
+catch-up commands no longer spends it. The current
+head point and final shot validation still run. Native engine calls cannot be
+preempted, so this is not a hard frame-time guarantee. Strict safe-point mode
+keeps its full coverage requirement.
+
+ESP culls offscreen models before bone/visibility work. Cosmetic head offsets
+refresh at up to 30 Hz per enemy, with a maximum of one bone refresh and four
+visibility traces per frame under a .30 ms cooperative budget. Names refresh
+at 2 Hz. If a refresh must wait, boxes use the current origin and a recent head
+offset or a height estimate. Cosmetic samples never supply combat hitboxes.
+`COMBAT WORK` logs bone reuse, trimmed pose sets and skipped optional work;
+`RENDER WORK` logs cosmetic refreshes, reuse, culling and deferrals.
 
 `Hud 1` shows the top-right watermark and compact COMBAT, SHOTS and DEFENSE
 cards below it. Detailed diagnostics stay in the log, including `COMBAT PLANNER`
-(preparation reuse, defense fallbacks, trace-cache hits) and `POSE LIKELIHOOD`.
+(preparation builds and reuse; fire scans offered a prepared point, with stale
+and failed-check counts; defense fallbacks split into no threat, budget and
+state; trace-cache hits) and `POSE LIKELIHOOD`. Preparation runs until the fire
+gate opens (the later next-attack clock plus the fire margin).
 The cards wrap long result text. Dead players show spectating/idle status.
 
 The default resolver list is `0, 90, 45, -90, 135, -45, -135, 180`. Appending
@@ -35,10 +145,24 @@ These recent rows reset with opponent/history resets and are not persisted.
 `V7_Shift_Maximum 21` allows staged idle trials at 2, 4, 8, 14 and 21 extra
 commands. Three clean authoritative acknowledgements are required per stage.
 Charging yields to movement, visible enemies and recent damage. Serialization
-failure, timeout or prediction disagreement disables shifting for the connection.
-The native weapon cycle must fit inside the observed window for a second attack
-attempt. Otherwise Auto uses one shot with trailing commands. Server weapon
-outcomes still require runtime verification. Mode 0 disables these trials.
+failure, timeout or an idle trial's tickbase disagreement disables shifting for
+the connection. The native weapon cycle must fit inside the observed window for
+a second attack attempt. Otherwise Auto uses one shot with trailing commands.
+Server weapon outcomes still require runtime verification. Mode 0 disables these
+trials.
+
+Since v7.6.33 combat bursts do not inherit the idle-verified window. Idle trials
+shift in the packet right after their charge; every logged combat burst used a
+charge held 3-78 s, and all seven were rejected (five corrected by almost exactly
+their extra ticks). Combat bursts therefore climb their own ladder (2, 4, 8, 14,
+21, never above the idle-verified window). A rejected combat burst lowers the
+combat ceiling below its size and restores ordinary commands; shifting stays
+available. After three combat rejections on a connection only idle trials run.
+A position/velocity correction on a shift's acknowledgement (2.7% of all
+snapshots, with or without a shift) is a strike: that shift is not counted as
+clean, and two strikes in the last three checked shifts disable shifting.
+`SHIFT COMBAT` logs each combat burst with its cap, ceiling and how long the
+charge was held; `SHIFT MOVEMENT` logs strikes.
 
 `FIRE CADENCE` records local weapon-cycle estimates and readiness slack.
 `ENEMY FIRE CADENCE` records weapon names and arrival gaps, marking batched
@@ -170,7 +294,7 @@ bind space +conditional_jump
 |`Cover_Lag`|Only with `Alternative 1`. Between two packets the server keeps the player where the last packet put him. If the player is now hidden from every enemy but will be visible in two ticks, the packet is sent at once (the server leaves the player behind cover). If the player is visible but the last packet's spot is hidden, commands are choked up to `Maximum_Choked_Commands` instead of sending at 64 units: the open ground is crossed while the server still has the player behind cover. In the open, nothing changes.|[0, 1]|
 |`Extrapolate`|If no record can be shot: a target whose last update moved him more than 64 units (lag compensation broken, the server keeps him at his current position) is shot with a lead. The pelvis is moved along his velocity (with gravity) by the update's age plus my latency, rounded down to a whole number of his choke cycles. Paths that run into the world are skipped. Needs `Target_On_Simulation` 2 or 3 (otherwise the main scan shoots such targets). In the log: `EXTRAPOLATED N ms`.<br>On by default (after the 22:14 log: against a target breaking lag compensation on almost every update, nothing fired without it). It used to be off: against sexregation, 142 such shots did 5.7 damage per shot and no kills (record shots: 14-24). On a headshot-only server (`Headshot_Only`) the head is led instead of the pelvis. There is no pause (cooldown) after failed predictions. The time from the enemy's update to my shot is taken from the server's clock (my tickbase minus his simulation time), not from latency; the `PREDICT` line in the log shows both estimates.|[0, 1]|
 |`Extrapolate_Minimum_Confidence`|Minimum computed probability of the chosen number of packet cycles before the shot arrives. From the 00:47 session: predictions under 70% hit 0/5, 70-84% 2/9, 85%+ 6/12. Default 0.75; the Aggressive / Safe presets set 0.65 / 0.85.|[0.0, 1.0]|
-|`Extrapolate_Mode`|How a target who breaks lag compensation is led. `2` (default since the forty-third round): his last 32 packet groups (every length, 1-2 tick packets included) give the chance of every tick his last packet before my shot can come on; his path is simulated tick by tick, each tick is a head point with the measured path spread (along his motion 11%, sideways 20% of the distance covered, up 3 units); the aim point with the best head chance over all of them is taken, and a shot can wait up to 6 ticks for a clearly better moment. Needs 8 of his groups, the old guess runs before that. `1`: the old single guess (`Extrapolate_Minimum_Confidence`). The log line is `PREDICT -> ... distribution ... aim chance`.|[1, 2]|
+|`Extrapolate_Mode`|How a target who breaks lag compensation is led. `2` (default since the forty-third round): his last 32 packet groups (every length, 1-2 tick packets included) give the chance of every tick his last packet before my shot can come on; his path is simulated tick by tick, each tick is a head point with the measured path spread (along his motion 11%, sideways 20% of the distance covered, up 3 units); the aim point with the best head chance over all of them is taken, and a shot can wait up to 6 ticks for a clearly better moment. Needs 8 of his groups, the old guess runs before that. `1`: the old single guess (`Extrapolate_Minimum_Confidence`). The log line is `PREDICT -> ... distribution ... aim chance`. Since v7.6.33 the model's elapsed time is shifted by 0-4 ticks per opponent: every forecast shot is graded on the packet count his next updates show, and the shift with the best recent log score is used from the third graded shot on (the model under-counted: 2.69 predicted against 3.09 observed over 3,826 graded shots). `PREDICT` and `PREDICT CHECK` lines show `arrival shift`.|[1, 2]|
 |`Extrapolate_Minimum_Hit`|`Extrapolate_Mode 2`: fire only when the aim point's head chance is at least this (it is the expected head hit rate per shot). Default `0.04`. Against a random 1-22 tick choke at 870 u/s and ~200 ms the test (`tests/distribution_prediction.cpp`) gets 5.7% per shot at 0.05 (expected 6.1%), firing at 79% of the moments; at 0.08 only 2% of moments qualify.|[0, 1]|
 |`Extrapolate_Sync`|`Extrapolate_Mode 2`: hold a shot at a lag-compensation breaker for his next update when his packet groups are long enough that a shot fired the moment that update arrives most likely still finds him on it (the server keeps him there until his next packet). Holds while that is 50%+ likely and twice the chance of firing now, at most his mean group + 5 ticks (0.35 s). Against short groups (shorter than my round trip) it never holds. Default `1`. In the log: `sync: N% still at his next update[, held N ms for it]` on PREDICT lines.|[0, 1]|
 |`Extrapolate_Maximum_Distance`|Headshot-only servers only: led head shots aren't fired at targets farther than this (units). Over the whole log up to 16.11 21:19: closer than 1000 - 19 head hits out of 1279, farther - 1 out of 368 (record shots beyond 1000: 45 out of 269). 0 - no limit. Default 1000.|[0, 8192]|

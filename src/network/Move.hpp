@@ -259,7 +259,7 @@ void Redirected_Move(float Unknown_Parameter, __int8 Final)
             }
             else if (V7_Shift.Clean >= 3 && V7_Shift.Verified >= V7_Shift.Target())
             {
-                V7_Shift.Armed = true; V7_Shift.Reason = "observed processing window ready";
+                V7_Shift.Armed = true; V7_Shift.Armed_Time = V7_Globals->Real_Time; V7_Shift.Reason = "observed processing window ready";
             }
             else
                 V7_Shift.Begin(V7_Shift.Charge, *reinterpret_cast<int*>(reinterpret_cast<unsigned int>(V7_Player) + 3592), true);

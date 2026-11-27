@@ -1,3 +1,5 @@
+#include "../anti_aim/Defense_Game.hpp"
+
 extern __int8 Circle_Strafe_Was_Down;
 float Shot_Time;
 void Prediction_Check_Reset(int Number);
@@ -205,7 +207,7 @@ void Flush_Shots_At_Me()
 		if (Shot->Pending == 1)
 		{
 			Shot->Pending = 0;
-            const bool Body_Damage_Counts = Defense_Body_Damage_Counts(Headshot_Only_Active() != 0, Headshot_Only_Body_Kills);
+            const bool Body_Damage_Counts = Defense_Body_Damage_Counts(Headshot_Only_Active() != 0, Headshot_Only_Body_Kills, Shot->Damage);
             const bool Failed = Defense_Failed(Shot->Head, Shot->Fatal, Shot->Hurt != 0, Body_Damage_Counts);
             const float Risk = Failed ? 1.f : 0.f;
             Defense_Side_Results.Observe(Enemy, Shot->Side_Feedback, Shot->Head, Shot->Fatal,
@@ -240,6 +242,14 @@ void Flush_Shots_At_Me()
                 Shot->Packet_Known && Shot->Packet_Context.Animation_Valid,
                 Shot->Packet_Context.Desired_Desync, Shot->Packet_Context.Modeled_Desync, Shot->Head, Shot->Fatal,
                 Shot->Packet_Context.Animation_Guided, Shot->Packet_Context.Planned_Choke);
+            const auto& Packet = Shot->Packet_Context;
+            const float Yaw_Error = __builtin_remainderf(Packet.Modeled_Desync - Packet.Desired_Desync, 360.f);
+            const float Known_Mass = Packet.Pattern_Family == 11 ? Shot->Profile_Feedback.Known : Shot->Pattern_Feedback.Known;
+            const auto Explanation = Defense_Game::Explain(Shot->Hurt != 0, Shot->Head, Shot->Packet_Known,
+                Packet.Firing, Packet.Animation_Valid, Yaw_Error, Known_Mass);
+            Statistics_Log("DEFENSE DIAG -> #%d | %s | projected head %d radius %.1f | submitted yaw %.1f pitch %.2f | client yaw error %.1f | historical mass %.2f | authoritative head unavailable; attribution approximate",
+                Enemy, Defense_Game::Name(Explanation), Packet.Estimated_Head_Valid, Packet.Estimated_Head_Radius,
+                Packet.Sent_Yaw, Packet.Sent_Pitch, Yaw_Error, Known_Mass);
 
 			Statistics_On_Shot_At_Me(Enemy, Shot->Hurt, Shot->Distance, Shot->Packet_Known ? &Shot->Packet_Context : nullptr);
 
@@ -449,6 +459,14 @@ void Event_Processor_Handle(void* Event)
 			}
 
 			__int32 Inflictor_Number = Identifier_To_Number_Type(537020000)((void*)540435380, Get_Integer_Type(537579136)(Event, (char*)"attacker", nullptr));
+            const char* Damage_Weapon = "";
+            void** Damage_Event_Table = *(void***)Event;
+            if (Damage_Event_Table[1] == (void*)537579280 && Damage_Event_Table[6] == (void*)537579136) {
+                using Damage_String_Type = const char*(__thiscall*)(void*,const char*,const char*);
+                Damage_Weapon = Damage_String_Type(Damage_Event_Table[8])(Event,"weapon","");
+            }
+            const bool Aim_Damage = Defense_Game::Aim_Damage(Damage_Weapon,
+                Name[7] == 'h' ? Get_Integer_Type(537579136)(Event,(char*)"hitgroup",nullptr) : -1);
 
 			// Body kills (Headshot_Only_Active): any player killed by another with a gun and no headshot. That only
 			// happens where body damage counts, so Headshot_Only 1 / a detection stops blocking body aim on this server.
@@ -471,6 +489,11 @@ void Event_Processor_Handle(void* Event)
 					{
 						Headshot_Only_Body_Kills += 1;
 
+						// v7.6.33: which weapons kill without a headshot here (evidence only; Headshot_Only 1 stays forced)
+						Statistics_Log("BODY KILL -> #%d by #%d with %s, no headshot | %d such kills on this server | Headshot_Only %d%s",
+							Victim_Number, Inflictor_Number, Weapon, Headshot_Only_Body_Kills, Interface_Headshot_Only.Integer,
+							Interface_Headshot_Only.Integer == 1 ? ": forced head-only, unchanged" : "");
+
 						if (Headshot_Only_Body_Kills == Headshot_Only_Body_Kills_Needed)
 						{
 							wprintf(L"[ + ] Headshot_Only -> body damage counts on this server (%d body kills)\n", Headshot_Only_Body_Kills);
@@ -492,10 +515,18 @@ void Event_Processor_Handle(void* Event)
 							Statistics_On_Hurt_By(Inflictor_Number, Get_Integer_Type(537579136)(Event, (char*)"hitgroup", nullptr), Get_Integer_Type(537579136)(Event, (char*)"dmg_health", nullptr));
 
 							Hit_Marker_Add(1, Inflictor_Number, Get_Integer_Type(537579136)(Event, (char*)"dmg_health", nullptr), Get_Integer_Type(537579136)(Event, (char*)"hitgroup", nullptr), Get_Integer_Type(537579136)(Event, (char*)"health", nullptr));
+                            if (!Aim_Damage) {
+                                V7_Last_Incoming = (*(Global_Variables_Structure**)607726732)->Real_Time;
+                                Combat_Threat.Observe(Inflictor_Number,V7_Last_Incoming);
+                                Statistics_Log("DEFENSE DAMAGE EXCLUDED -> #%d | weapon %s group %d health damage %d | non-ballistic/generic damage logged without gun-AA attribution",
+                                    Inflictor_Number,Damage_Weapon ? Damage_Weapon : "unknown",
+                                    Get_Integer_Type(537579136)(Event,(char*)"hitgroup",nullptr),
+                                    Get_Integer_Type(537579136)(Event,(char*)"dmg_health",nullptr));
+                            }
 
 							if (Inflictor_Number > 0)
 							{
-								if (Inflictor_Number < 65)
+								if (Inflictor_Number < 65 && Aim_Damage)
 								{
 									Note_Shot_At_Me(Inflictor_Number, 1, 0.f,
                                         Get_Integer_Type(537579136)(Event, (char*)"hitgroup", nullptr) == 1,
@@ -511,7 +542,7 @@ void Event_Processor_Handle(void* Event)
                             // Attach death to an unflushed hurt/impact bundle.
                             // A hurt already booked on a prior command must not
                             // become a second shot just because death arrived later.
-                            if (Inflictor_Number > 0 && Inflictor_Number < 65 && Shots_At_Me[Inflictor_Number].Pending)
+                            if (Inflictor_Number > 0 && Inflictor_Number < 65 && Aim_Damage && Shots_At_Me[Inflictor_Number].Pending)
                                 Note_Shot_At_Me(Inflictor_Number, 1, 0.f,
                                     Get_Integer_Type(537579136)(Event, (char*)"headshot", nullptr) != 0, 0, true);
 							Flush_Shots_At_Me();

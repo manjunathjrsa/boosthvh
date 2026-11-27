@@ -41,10 +41,10 @@ int main()
         for (unsigned int warm = 1; warm <= 3; ++warm)
         {
             model.Prepare(warm, 1, start, true, interval);
-            Check(model.Guide(base, desired, interval, 75.f) == 75.f, "new seeds use existing guides through warm-up");
+            if (warm == 1) Check(model.Guide(base, desired, interval, 75.f) == 75.f, "new seed uses legacy until one continuous command");
             model.Advance(start, interval);
         }
-        Check(model.Ready(), "three tracked commands enable guidance");
+        Check(model.Ready(), "tracked commands enable guidance");
         for (int command = 0; command < choked; ++command)
         {
             model.Prepare(command + 4, 1, start, true, interval);
@@ -66,6 +66,31 @@ int main()
         Check(new_error <= old_error + .02f, "modeled group error does not regress against existing guide");
     }
     Check(improved > 500, "guidance improves short packet groups in the modeled cases");
+    double short_old = 0., short_new = 0.; int short_improved = 0;
+    for (int trial = 0; trial < 4000; ++trial) {
+        const float start = static_cast<int>(random() % 360) - 180.f;
+        const float base = static_cast<int>(random() % 360) - 180.f;
+        const float desired = std::copysign(45.f + random() % 46, random() & 1 ? 1.f : -1.f);
+        const int count = 4 + trial % 4, reset_at = trial % count;
+        Source_Animation_Model old_model, new_model;
+        float old_feet = start, new_feet = start;
+        for (int i = 0; i < count; ++i) {
+            if (i == reset_at) { old_model.Reset(); new_model.Reset(); }
+            old_model.Prepare(i+1,1,old_feet,true,.01f); new_model.Prepare(i+1,1,new_feet,true,.01f);
+            const float legacy = Source_Animation_Legacy_Offset(desired,.01f,i);
+            const float old_guide = old_model.Samples >= 3 ? old_model.Guide(base,desired,.01f,legacy,i,count-i) : legacy;
+            const float new_guide = new_model.Guide(base,desired,.01f,legacy,i,count-i);
+            old_feet = Reference_Step(old_feet,base+old_guide,.01f);
+            new_feet = Reference_Step(new_feet,base+new_guide,.01f);
+            old_model.Advance(base+old_guide,.01f); new_model.Advance(base+new_guide,.01f);
+        }
+        old_feet = Reference_Step(old_feet,base,.01f); new_feet = Reference_Step(new_feet,base,.01f);
+        const float before = std::fabs(std::remainder(old_feet-base-desired,360.f));
+        const float after = std::fabs(std::remainder(new_feet-base-desired,360.f));
+        short_old += before; short_new += after; short_improved += after + .01f < before;
+    }
+    Check(short_new < short_old && short_improved > 100, "short reset groups improve under native-seeded reference model");
+    std::printf("RESET MODEL: 4000 short groups, %d improved; modeled total error %.2f -> %.2f degrees (not server measurements)\n",short_improved,short_old,short_new);
     Source_Animation_Model model;
     model.Prepare(0xffffffffu, 1, 50.f, true, .01f);
     model.Advance(100.f, .01f);
@@ -74,6 +99,7 @@ int main()
     Check(model.Feet == feet, "command wrap preserves continuity");
     model.Prepare(2, 1, -70.f, true, .01f);
     Check(model.Feet == -70.f && !model.Ready(), "command gap reseeds and restarts warm-up");
+    model.Advance(-70.f,.01f); Check(model.Ready(), "one continuous command enables post-reset guidance");
     model.Prepare(3, 2, 80.f, true, .01f);
     Check(model.Feet == 80.f, "session change reseeds");
     Check(model.Guide(0.f, 180.f, .01f, 75.f) == model.Guide(0.f, 90.f, .01f, 75.f),

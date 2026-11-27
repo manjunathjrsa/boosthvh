@@ -40,7 +40,9 @@ struct Defense_Side_Learner
     void Observe(int enemy, const Defense_Side_Feedback& feedback, bool head, bool fatal, int damage)
     {
         if (enemy <= 0 || enemy >= 65) return;
-        const float risk = head || fatal ? 1.f : .35f * std::clamp(damage / 100.f, 0.f, 1.f);
+        // Positive body health loss matters on this HvH server too. Previously
+        // 80 body damage cost only .28, teaching a side to accept near-lethal hits.
+        const float risk = head || fatal ? 1.f : std::clamp(damage / 100.f, 0.f, 1.f);
         for (int target : {0, enemy})
             for (int condition = 0; condition < 4; ++condition)
             {

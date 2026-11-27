@@ -1,6 +1,466 @@
 # Changes compared to the original code
 
 
+
+
+
+## V7.6.33 - learned arrival shift, combat shift ladder, phase-split aimbot (27 November 2026)
+
+Reviewed the v7.6.32 session 19:24:36-19:30:23. It contains 178 outgoing outcomes:
+4 head, 43 body (34 chest), 109 misses and 22 unknowns; 19 deaths, all headshots.
+Both opponents (reed, NIGHT1717) broke lag compensation on every update, so every
+shot was an extrapolated head forecast (176 with the AK-47) and no record existed;
+`prepared 0` is therefore expected, not a regression. The v7.6.32 budget change held:
+optional work skipped 0 in every window (194-224 fps, so it was not stressed).
+
+- Forecast packet count. `PREDICT CHECK` found the predicted count right in 34 of 91
+  checks and too low in 53 (too high in 4). Over 3,826 graded forecast shots in all
+  logs (v7.6.1 excluded) the model predicted 2.69 packets against 3.09 observed; its
+  "no new packet" shots were right 41 of 138 times. Against reed, 22-tick groups
+  broke into 1-9 tick packets while fighting, and none of 41 zero-lead shots found
+  him still. Each opponent now gets a learned shift of 0-4 ticks on the model's
+  elapsed time (`Arrival_Calibration.hpp`). Every forecast shot is graded when his
+  next update past it arrives; the shift with the best decayed log score applies from
+  the third graded shot (ties keep 0). Prequential replay (`tests/arrival_replay.cpp`):
+  log loss 1.504 -> 1.380, likeliest count right 51.9% -> 53.9%, 27 Nov sessions
+  2.060 -> 1.827. Learning only from the one-at-a-time PREDICT CHECK reached 1.42-1.45
+  with no count gain, so grading is per shot. A recency change of the group
+  distribution was rejected (count 53.7%, log loss 1.516). This calibrates the client
+  model against the client's own grading; it does not guarantee more head hits.
+- Shift. All seven logged combat bursts were rejected. They used charges held 3-78 s,
+  while idle trials shift right after charging (140 clean acknowledgements, error 0).
+  Five were corrected by almost exactly their extra ticks (-15/14, -20/21, -23/20,
+  -18/17, -21/21). Combat bursts now climb their own ladder from 2 ticks (never above
+  the idle-verified window). A rejected burst lowers the combat ceiling below its size
+  and restores ordinary commands without disabling shifting. Three rejections leave
+  idle trials only. Position/velocity corrections hit 2.7% of all acknowledged
+  snapshots (346 of 12,848) with or without a shift; one such correction disabled
+  shifting at 19:26:05. A correction on a shift's acknowledgement is now a strike
+  (not counted as clean). Two in the last three checked shifts roll back. New
+  `SHIFT COMBAT` and `SHIFT MOVEMENT` lines; `SHIFT OBSERVED` names trial or burst.
+- Aimbot structure. `Aimbot_Scan_And_Fire` (1,940 lines with goto loops) is now the
+  `Aimbot_Scan` class: `Begin`, `Try_Target` and `Fire_At_Target` (records and live
+  models), `Try_Forecast` (lag-compensation breakers), `Log_Wait`, `Finish_Attack`.
+  The moved code is unchanged except for its loop exits (the goto target loop became
+  a for loop, 25 `continue` became `return false`, the final `break` `return true`);
+  a whitespace-insensitive diff shows only those lines and the wrappers.
+- World traces. The per-command trace cache is removed. It was cleared every command
+  and keyed on exact endpoints, and the eye moves every tick, so it hit 2 of 103,780
+  traces (v7.6.31) and 198 of 40,925 (v7.6.32). `COMBAT PLANNER` keeps `world traces`.
+- Frame spikes. Both v7.6.32 spikes came at transitions (56 ms at the 19:26:24 level
+  change, 77 ms at quit); our hooks were at most 0.12 ms of slow packet reads. A
+  `SPIKE` within 3 s of a level change or disconnect is now labelled
+  `during connection or level change`.
+- Prediction errors. 73 of 160 `PREDICTION ERROR` lines were velocity + origin in the
+  air at 450-1250 u/s, acknowledging 5-8 commands; tickbase-only errors fell to 7.
+  The movement hooks are thin wrappers, so no cause was guessed. Corrections now log
+  their size (`corrected by: origin N units, velocity N u/s`), and `PREDICTION` lines
+  add a size histogram, so the next session can separate precision noise from
+  rubber-banding.
+- Headshot_Only 1 stays forced (user decision). The comment claiming body kills
+  override it is corrected. Body kills seen on this server so far were scout, USP
+  and G3SG1 only; each one is now logged as `BODY KILL` with its weapon.
+- `tests/review_latest_session.py` reports forecast packet-count accuracy, applied
+  shifts, extrapolated head rate, shift events and spike kinds, and still reads
+  pre-v7.6.33 planner lines.
+
+Investigated without a code change: 109 forecasts below 10% modeled chance are the
+intended AK spray policy (4% floor); observed extrapolated head rate is about 2% in
+all logs regardless of lead.
+
+Validation: Release/Win32 rebuild with zero warnings/errors; 18 C++ regression
+executables, one compile-only check and ten Python tests passed (new:
+`arrival_calibration`, extended `shift_controller` and `test_review_latest_session`).
+Historical audit: 121 unique sessions. Gameplay gains have not been measured.
+
+Reports: `logs/build/V7_6_33_BUILD.log`, `V7_6_33_CHECKS.log`, `V7_6_33_REPLAY.json`,
+`V7_6_33_ARRIVAL_REPLAY.json`, `V7_6_33_LOG_REVIEW.json`, `V7_6_33_ARTIFACT.json`.
+Source: `logs/runtime/V7_6_32_REVIEW_2026_11_27.txt`.
+
+## V7.6.32 - command-hook frame budget and separated planner counters (27 November 2026)
+
+Reviewed the v7.6.31 session 17:47:56-17:54:47. It contains 24 outgoing outcomes:
+2 head, 5 body, 14 misses and 3 unknowns; 5 deaths (4 head, 1 body). During
+fights the frame rate fell to 61-84 fps on the 100-tick server, so frames
+carried 1.2-1.6 commands. The shared optional deadline was wall-clock time from
+a frame's first command. The native packet and prediction work between two
+catch-up commands (about 3 ms) used the whole 2 ms before the second command
+started. That command's aim scan saw one record without yaw probes or extra
+points, its records were trimmed and the defensive planner abstained (17:53:36:
+115 optional skips; 17:54:13: 141).
+
+- Charge only time spent inside the command hook to the 2 ms frame budget. A
+  catch-up command now keeps what the earlier commands of its frame left: 0.4 ms
+  of hook work leaves 1.6 ms, regardless of native work in between. A command
+  that never reaches its end keeps the old charging. Required command
+  generation and final shot validation remain outside the budget.
+- Prepare head points until the fire gate opens: the later of the player's and
+  the weapon's next attack plus the fire margin. Preparation stopped at the
+  weapon clock, leaving the margin ticks with neither preparation nor a scan.
+- `COMBAT PLANNER` adds fire scans offered a point prepared within 100 ms for
+  that target, and how many of those were stale or failed the current check.
+  Builds count every cooldown rebuild, so builds against uses (176 against 2)
+  never measured reuse; most shots were first shots after a long-ready weapon.
+- Split defensive planner fallbacks into no threat, budget and state. A packet
+  group with no enemy to plan against was counted as a budget/state fallback
+  (about 150 per 10 s with nobody around) and as skipped optional work.
+- Skip the choked-command send when the network channel is absent. Write the
+  caller's send flag relative to the return-address slot (the same frame offset,
+  without relying on this function's frame pointer), and only for the call site
+  first seen; another caller is logged once as `SEND FLAG`.
+- `Compitator_Ware_Resolver.bin` is written to a temporary file and moved over the
+  history only when complete, so a cut-short write cannot leave a truncated file.
+  Loading also requires the exact size of the header plus its entries.
+- `tests/run_checks.ps1 -Replay` writes `<ReportVersion>_REPLAY.json` instead of
+  always `V7_6_25_REPLAY.json`; the Python report line no longer hardcodes a count.
+
+Investigated without a code change:
+- World-trace cache: exact per-command matches; rays rarely repeat inside one
+  command, so 2 hits in 103,780 traces is expected, not a defect.
+- Shift rollbacks: 110 clean acknowledgements and 12 large disagreements across
+  all logs; all five combat bursts ever logged rolled back. The rollback is the
+  safety check working. `V7_Shift_Mode 0` disables trials if preferred.
+- `m_nTickBase` prediction errors are long-standing: 8.6/min this session (4.7/min
+  while alive), against 2.1-22.2/min in sessions up to v7.6.19, whose logs do not
+  record life state.
+- The 12 frame spikes of 50-100 ms had at most about 11 ms of hook time; native
+  packet catch-up (up to 21 ms, 14-29 snapshots in one read) dominates them.
+- `Headshot_Only 1` stays: the server restores body damage (earlier decision).
+
+Validation: Release/Win32 rebuild with zero warnings/errors; 17 C++ regression
+executables, one compile-only check and nine Python tests passed. New checks
+cover native time between catch-up commands, unfinished commands, repeated
+End calls, frame changes and the planner/preparation log fields. Disassembly
+confirms the send flag is still written at the old frame offset (`ebp+0x18`).
+Gameplay gains have not been measured.
+
+Reports: `logs/build/V7_6_32_BUILD.log`, `V7_6_32_CHECKS.log`, `V7_6_32_ARTIFACT.json`.
+Source: `logs/runtime/V7_6_31_REVIEW_2026_11_27.txt` (`V7_6_32_LOG_REVIEW.json`).
+
+## V7.6.31 - shot conversion and body-health defensive learning (27 November 2026)
+
+Reviewed the v7.6.30 session 16:56:56-17:18:42. It contains 68 outgoing outcomes:
+12 head, 14 body, 29 misses and 13 unknowns; 13 deaths (seven head, six body).
+Molly has 31 outgoing outcomes: seven head, seven body, fourteen misses and
+three unknowns. Of seventeen wall shots, two hit head, five hit body and ten
+missed. Repeated predicted head damage near 31-74 became chest damage near
+7-17. Cutie has eighteen outcomes: two head, three body, seven misses and six
+unknowns. Four registered -135-degree attempts at Cutie include three stale
+miss labels that did not provide physical-yaw evidence. This can leave a
+geometrically attractive shot policy favored even when it repeatedly fails.
+Client labels and received snapshots cannot identify authoritative hitboxes.
+
+- Add bounded registered-shot conversion evidence to head-point utility,
+  separately from physical resolver evidence. Current-model registered record
+  outcomes update weapon/opponent/pitch/yaw/path rows, even when a miss's cause
+  is uncertain. Unknown, unregistered, extrapolated, frozen, override and
+  obsolete-model outcomes do not grade these rows. The conversion multiplier
+  stays within 0.4..1.0; physical pose quality retains its existing limits.
+- Estimate wall-shot yield from observed damage divided by health-capped native
+  predicted damage. After four registered wall attempts in a pitch band, apply
+  a 0.25..1.0 factor to ranking, minimum-damage eligibility and lethal checks.
+  The native damage remains available in diagnostics. A candidate's own better
+  yield overrides the pooled wall estimate; an untried yaw retains a probe.
+  Successful alternatives and opposite-pitch trials are therefore preserved.
+  Sample mass halves beyond 16 to permit recovery. This estimates shot-policy
+  yield, without declaring a material coefficient or enemy yaw incorrect.
+- Refresh conversion/damage factors for prepared points after native verification.
+  Bind the active weapon-data identity during cooldown preparation as well as
+  live firing scans, preventing a previous weapon's cache key from supplying
+  preparation-time yield. Adaptive mode 0 keeps the new adjustments neutral.
+- Give nonfatal body damage its full health fraction in AA side risk, instead
+  of multiplying by 0.35. An 80-damage body hit now costs 0.8 instead of 0.28;
+  head and fatal hits retain risk 1.0. The session's six body deaths show why
+  head avoidance alone is insufficient. Generic/blast/melee exclusions remain.
+- Add `SHOT YIELD`, conversion factors in `RESOLVER CHOICE`, yield rejections in
+  `AIM DETAIL`, and shot serials on completed outcome lines. No new world/bone
+  traces or packet formats are introduced. Frame budgets and head-first final
+  validation remain. Runtime conversion history uses the existing reset rules;
+  the persisted resolver data file keeps its format and contents during builds.
+
+Validation: Release/Win32 build with zero warnings/errors; 17 C++ regression
+executables, one compile-only check and eight Python tests passed. New tests
+cover registered/unknown separation, pitch/path/opponent/weapon isolation,
+recovery, health-capped kills, successful alternatives and first probes exactly
+at the wall-damage boundary under release fast-math flags.
+
+An actual-C++ completed-outcome-order exercise uses 41 eligible Molly/Cutie
+outcomes, excluding eight ambiguous/non-record cases. Eight unknown outcomes
+produce no learning. Five wall choices fall below a 30-damage floor before
+their own outcome is added; those five historical outcomes were three misses
+and two chest hits, with zero head contacts. This is not an exact firing-time
+replay: original target health is absent from the log, and some results arrive
+after later shots were already sent. These checks do not establish a future
+hit rate, survival/FPS gain or a win against either opponent.
+
+Reports: `logs/build/V7_6_31_LOG_REVIEW.json`, `V7_6_31_OPPONENT_REVIEW.json`,
+`V7_6_31_YIELD_REPLAY_INPUTS.json`, `V7_6_31_YIELD_REPLAY.json`,
+`V7_6_31_SHOT_YIELD_CHECK.log`, `V7_6_31_CHECKS.log`, `V7_6_31_BUILD.log`,
+`V7_6_31_ARTIFACT.json`.
+Source: `logs/runtime/V7_6_30_REVIEW_2026_11_27.txt`.
+
+## V7.6.30 - moving preparation and evidence-preserving defense (27 November 2026)
+
+Reviewed the v7.6.29 session 16:37:34-16:43:35. Thirty outgoing outcomes were
+six head hits, three body hits, seventeen misses and four unknowns. Nine deaths
+were seven head and two body. Opponent `extra` accounted for thirteen misses
+from twenty-one outgoing outcomes. Seven matched-profile incoming head events
+had client yaw agreement; this still cannot establish server hitbox agreement.
+Prepared choices were built 928 times and reused zero times. Nine misses were
+labeled record timing by the stale/old-record heuristic; all 25 logged direct
+record commands were within the client's timing gate (maximum logged correction
+residual 178 ms). This does not prove remote timing acceptance or identify why
+those shots missed. Four foreground spikes included a 100 ms frame; native
+packet work contributes to spikes beyond the application hook timers.
+
+- Increase the prepared-view bound from one to eight units, retaining the
+  50 ms limit. At 250 u/s, a normal command moves 2.5 units, so the old bound
+  discarded cooldown preparation before it could help while moving. Entity,
+  weapon, session, model epoch, build serial, pitch/resolver and reachable
+  history checks remain. Native pose, current world, strict coverage, current
+  record validity and compensated head-first ray checks still guard firing.
+- Refresh reused-point utility from verified current damage, target health,
+  age, penetration and pose quality. Retain captured coverage/margin hints,
+  reducing coverage if fewer candidates still intersect. Previously the old
+  damage utility was rescaled even after native verification changed damage.
+- For speculative head forecasts with a known 0.5..2 second native weapon
+  cycle, require at least 20..30% modeled confidence, rising to 30% by 1.25 s.
+  Higher configured minimums remain authoritative. Unknown/invalid cycles,
+  fast weapons and body forecasts keep the configured gate. Direct record
+  shots retain their firing path. This can wait longer when only weak forecasts
+  exist; it does not add an artificial delay to an accepted record shot.
+- Compare the joint AA mixture with the outcome learner's selected profile
+  and side prior. If modeled worst expected loss improves by less than two
+  damage units, keep that learned profile. The v7.6.29 joint path omitted the
+  flat-risk safeguard already present in the legacy profile selector. Shared
+  body exposure or overlapping geometry must not erase learned preferences.
+  `DEFENSE GAME` now reports how often the profile was retained.
+- Exclude generic hitgroup-zero, known blast, knife and world damage from
+  gun-AA attribution. The snapshot has two generic hurt events, which cannot
+  locate a bullet against a head pose. Verified native event metadata supplies
+  the weapon name. Health logs, hit markers and recent-damage threat tracking
+  remain. Non-ballistic deaths cannot mark a pending gun shot as fatal.
+  Ordinary localized gun events with unavailable weapon metadata remain usable.
+
+Validation: Release/Win32 build with zero warnings/errors; all 16 C++ regression
+executables, one compile-only check and eight Python tests passed. Added moving
+cache bounds, current-damage/health utility checks, slow-cycle confidence cases,
+and 10,000 flat-risk policy draws that retain the learned profile and side prior.
+The existing 4,000 modeled group forecasts and native geometry checks also pass.
+An actual-C++ policy replay on five logged forecasts declines three low-confidence
+Scout choices with a known 1.24 s cycle, retains a 74.5% forecast, and leaves a
+14.6% cold-start forecast unchanged because its observed cycle was zero. All
+three declined historical attempts were logged prediction misses. This does
+not establish what a later replacement shot would do or measure survival/FPS.
+
+Reports: `logs/build/V7_6_30_LOG_REVIEW.json`, `V7_6_30_WEAKNESS_REVIEW.json`,
+`V7_6_30_FORECAST_REPLAY.json`, `V7_6_30_MODEL_CHECK.log`, `V7_6_30_CHECKS.log`,
+`V7_6_30_BUILD.log`, `V7_6_30_ARTIFACT.json`.
+Source: `logs/runtime/V7_6_29_REVIEW_2026_11_27.txt`.
+
+## V7.6.29 - client-only HvH defensive geometry (27 November 2026)
+
+Server administration is unavailable. This implementation uses received events,
+submitted client commands and local model estimates. Remote plugins, angle
+processing and authoritative hitboxes remain unknown. It cannot establish
+head immunity or an enemy resolver's algorithm.
+
+The v7.6.27 log contains 40 incoming events with at least 0.5 matched adaptive
+profile mass; eight head events occurred with client modeled desync within ten
+degrees of the requested yaw. Profile 1 labels 29 of those events. Client yaw
+agreement therefore cannot establish that the head was protected. The latest
+v7.6.28 snapshot, ending 16:28:45, contains six outgoing outcomes (one head,
+one body, three misses, one unknown) and one head death; its matched-profile
+head event also has client yaw agreement. These counts describe exposure and
+outcomes, without establishing their causes.
+
+- Jointly choose adaptive profile and final side across eight candidates when
+  random pose mode, desync and a valid moving animation seed allow it. Clone
+  the pattern state and reuse the actual yaw/magnitude random samples, so the
+  plan evaluates the same shuffled yaw and magnitude that command generation
+  uses. Forecast the native-seeded guide through planned chokes and the send;
+  rotate the local head offset using that estimated final feet yaw. Manual,
+  inverted, freestanding and ineligible states keep existing behavior.
+- Build an adversarial matrix of candidate head rays, the visible local head,
+  two recent submitted head estimates and a body-damage row for up to two
+  threats. Solve a bounded mixed policy over 48 multiplicative-weight steps,
+  averaging the iterates with a decaying update rate. A single ray can cover
+  multiple candidates; merely changing the requested angle does not establish
+  different hittable geometry. A body row retains common damage exposure.
+- Retain the empirical outcome blend and side prior. Exclude candidates with
+  worst modeled loss more than eight damage units above the safest candidate.
+  Recent repeated relative head offsets add at most four modeled damage units,
+  decaying to zero after 350 ms. History records estimates only for commands
+  actually serialized. Native samples expire after 200 ms and are guarded by
+  entity, session, model epoch and movement condition.
+- Retain the 0.60 ms planner and shared 2 ms frame deadlines. Long forecasts
+  can abort between modeled commands; partial geometry is discarded. Avoid
+  computing the legacy five-model risk when the joint matrix replaces it.
+  Existing eight head and one body world paths per threat are reused. Solver
+  input and geometry guards reject invalid runtime floats under release flags.
+- Add `HVH CONTRACT`, `DEFENSE GAME` and `DEFENSE DIAG` logs. Distinguish firing
+  exposure, uncertain history, unavailable model, client yaw mismatch and head
+  or body contact. Firing packets remain diagnosable even though they are
+  excluded from defensive learning. Modeled agreement never negates observed
+  damage. Compact HUD cards are retained; detailed diagnostics stay in logs.
+
+Validation: Release/Win32 build with zero warnings/errors; 16 C++ regression
+executables, one compile-only check and eight Python tests passed. Targeted
+checks include 4,000 complete modeled-group forecasts against an independent
+convergence step, held-pattern/sample parity, actual submission history,
+100,000 policy draws, long-forecast interruption and damage attribution.
+In a controlled two-group geometry fixture, worst expected modeled loss falls
+from a deterministic 100 to 57.55. Fully overlapping geometry retains loss 100,
+and an 80-damage shared body row retains an 80-damage floor. These are model
+checks, not measured gameplay improvement.
+
+Pure math cost checks (eight guided forecasts plus a 24x8 policy, excluding
+native calls) averaged 0.222 ms at four chokes, 0.461 ms at six and 1.796 ms at
+fourteen. Long horizons can therefore cause planner fallbacks. Cooperative
+deadlines cannot preempt native calls or guarantee an FPS improvement.
+
+Reports: `logs/build/V7_6_29_CHECKS.log`, `V7_6_29_BUILD.log`,
+`V7_6_29_DEFENSE_GAME.log`, `V7_6_29_MATH_COST.log`,
+`V7_6_29_LOG_REVIEW.json`, `V7_6_29_LATEST_LOG_REVIEW.json`,
+`V7_6_29_ARTIFACT.json`. Frozen source logs are in `logs/runtime/`.
+
+## V7.6.28 - resolver commitment and defensive evidence (27 November 2026)
+
+Reviewed v7.6.27 session 15:42:40-15:51:59. There were 55 outcomes: 7 head,
+13 body, 30 misses and 5 unknown; 11 deaths (9 head, 2 body). The repeated
+-135-degree selections included a run of fresh-record misses even as the broader
+resolver adjusted its choices. Geometry scoring lacked an explicit selected-pose
+quality term, allowing its winning point to override those learned preferences.
+The maximum record maintenance window was 2.63 ms, with zero bone failures and
+zero deferred updates. Client miss labels do not prove their cause.
+
+- Multiply final geometric useful-damage utility by the pose's relative learned
+  quality, bounded to 0.25..1.5 of the pooled opponent prior. Relevant in-flight
+  attempts temporarily reserve that pose; no permanent failure is learned from
+  an unknown outcome. Match reservations to the record's applied pitch. Cached
+  shot choices refresh their quality at use. Adaptive mode 0 retains neutral
+  quality. `RESOLVER CHOICE` records the quality used in final selection.
+- Replace the defensive planner's small additive outcome penalty with a blend
+  of modeled damage risk and smoothed empirical failure risk. Outcome evidence
+  gains up to 85% weight as the condition's sample mass increases. Use the total
+  condition mass for all arms so less-sampled alternatives are not permanently
+  dominated by the simulator. Sparse opponent data uses pooled condition data.
+  This addresses model dominance: profile 1 labeled 29 of the 41 incoming-shot
+  events with known adaptive profiles in this session (exposure is not causal).
+- Guidance now becomes eligible after one continuous command from a valid native
+  seed, instead of three. The old warm-up could occupy most of a short packet
+  group after a prediction reset. Invalid inputs, movement corrections and
+  non-walking states still reset the estimate. The server pose remains unknown.
+- Submitted guidance attribution now follows the actual last choked-command
+  guide call, instead of checking readiness after advancing the send command.
+  New groups and resets clear that flag. This makes post-reset error diagnostics
+  meaningful without claiming a guide ran when only the model became ready.
+
+Validation: Release/Win32 build with zero warnings and errors; all 15 C++
+regression executables, one compile-only check and 7 Python tests passed.
+New policy checks verify that repeated negative pose evidence can defeat a
+geometrically attractive candidate, pending reservations do not become learned
+failures, and observed damage can overrule a favorable approximate AA model.
+Four thousand native-seeded short/reset group scenarios reduce total modeled
+error from 8,182.64 to 1,135.41 degrees (512 improved), using an independent
+reference step. The existing 12,000 modeled-group checks also pass. These are
+controlled model results; gameplay improvement has not yet been measured.
+
+Reports: `logs/build/V7_6_28_LOG_REVIEW.json`, `V7_6_28_CHECKS.log`,
+`V7_6_28_BUILD.log`, `V7_6_28_MODEL_CHECK.log`, `V7_6_28_ARTIFACT.json`.
+Source: `logs/runtime/V7_6_27_REVIEW_2026_11_27.txt`.
+
+
+## V7.6.27 - bound enemy-appearance work (27 November 2026)
+
+The played v7.6.25 session logged record maintenance peaking at 9.24 ms and
+81/100 ms frame spikes. Those larger frame spikes are not explained completely
+by the existing hook timers; native packet/prediction/render work also costs
+time. Code review found extra broad-mask cosmetic bone requests, offscreen
+work, repeated combat pose evaluation and independently stacked analysis budgets.
+
+- ESP now requests only the hitbox bone mask (`0x100`, previously `0x7FF00`),
+  culls offscreen models before expensive work, and refreshes cosmetic head
+  offsets at up to 30 Hz rather than every draw. One bone refresh and at most
+  four visibility traces can start per rendered frame, with a .30 ms cooperative
+  budget. Traversal resumes after the served player, preventing sparse slots
+  from starving each other. Names refresh at 2 Hz. Current origin is projected
+  every draw; stale cosmetic data falls back to an estimated height.
+- Cache three native hitbox-bone outputs per player for the current command.
+  Geometry reuse requires identical entity/state, session, command generation,
+  model epoch, resolver revision, time, simulation time, origin, eye angles,
+  pose parameters, sequence, playback, feet yaw and state eye yaw. Native ray
+  traces still invalidate/rebuild their own cache as needed; no opaque engine
+  bone-cache memory is restored. Null animation state on first appearance is
+  guarded before applying the resolver.
+- Preparation, extra aim scanning and defensive planning share a 2 ms optional
+  deadline across catch-up commands in one rendered frame. Heavy record work
+  therefore cannot be followed by the full independent optional budgets. The
+  primary record point, movement commands and final firing checks still run.
+- Build the required pose before alternatives. When it consumes the budget,
+  publish only successfully built candidates, explicitly marking the rest
+  unknown. Partial records can be enriched later from a fresh consistent
+  snapshot. Strict safe-point mode retains all eight poses and its coverage
+  requirement. Record scheduling still gives waiting enemies a fair visit.
+- Add `COMBAT WORK` and `RENDER WORK` summaries for cache reuse, pose trimming,
+  optional-work deferrals and cosmetic limits. The HUD cards are unchanged.
+
+Validation: Release/Win32 build; 15 C++ regression executables, one compile-only
+check, and 7 Python tests. New frame tests cover 1,024 candidate-order cases,
+primary-first trimming versus strict coverage, command/model/pose cache
+invalidation, matrix ownership, catch-up frame deadlines, cosmetic limits,
+offscreen culling and sparse-player fairness. A controlled duplicate-pose
+fixture reduces explicit bone-build requests from 6,000 to 3,000 over 1,000
+commands. This does not count implicit engine trace builds and is not an FPS
+benchmark. Live FPS and combat effects require the next session. A single native
+engine call can still exceed a cooperative budget.
+
+Reports: `logs/build/V7_6_27_CHECKS.log`, `V7_6_27_BUILD.log`,
+`V7_6_27_FRAME_WORK.log`, and `V7_6_27_ARTIFACT.json`. All v7.6.26 fixes remain.
+
+
+## V7.6.26 - preparation reuse and defensive feedback fixes (27 November 2026)
+
+Reviewed the completed v7.6.25 session starting 15:10:28, through 15:26:01:
+117 shot outcomes (13 head, 17 body, 64 misses, 23 unknown) and 19 deaths
+(15 head, 4 body). Completed windows reported 4,673 prepared choices and zero
+reuse, zero failed record bone calls and zero deferred new updates. Record
+maintenance peaked at 9.24 ms despite its 1.5 ms cooperative budget; native
+calls cannot be preempted. Shift trials rolled back twice after authoritative
+tickbase disagreement. The existing rollback worked; these logs do not establish
+support for a larger command window. Client miss labels are diagnostic hypotheses.
+
+- Prepared hints previously required a byte-identical eye position, so normal
+  micro movement discarded them. They now allow at most one unit over 50 ms,
+  then recheck current walls, head-first geometry and the final compensated ray.
+- Recalculate a prepared record's age from the current reachable history. A
+  point prepared on the newest record no longer stays labeled zero-back after
+  the ring advances. Reset histories and records beyond a discontinuity reject
+  the hint. Updated age controls native checks, ranking, logs and feedback.
+- A prepared alternative can now be tried through the primary preparation path;
+  the actual selected candidate controls temporary native pose verification.
+- Defensive feedback ignored nonfatal body health damage under forced head-only
+  aiming until two body kills. The session logged 300 damage units in ignored
+  nonfatal body feedback. Positive health damage or one body kill now establishes
+  defensive evidence immediately. Outgoing head-only aiming stays selected.
+- Nearly flat modeled risks previously randomized away the empirical learner's
+  preferred profile. Keep its sampled choice unless the approximate planner
+  offers at least two damage units of modeled improvement. Significant risks
+  still use the bounded mixed policy.
+
+Validation: Release/Win32 build with zero warnings and errors; all 14 C++
+regression executables, one compile-only check, and 7 Python tests passed.
+New regressions exercise micro movement, cache expiry, advancing/wrapped rings,
+reset/teleport boundaries, observed body damage and preservation of learned
+choices for flat risks. The latest-session audit has a fixture verifying that
+older sessions and duplicate damage labels do not enter its totals.
+
+Reports: `logs/build/V7_6_26_LOG_REVIEW.json`, `V7_6_26_CHECKS.log`,
+`V7_6_26_BUILD.log`, and `V7_6_26_ARTIFACT.json`. Source snapshot:
+`logs/runtime/V7_6_25_REVIEW_2026_11_27.txt`. The application was rebuilt after
+hl2.exe exited. Gameplay gains for v7.6.26 have not yet been measured.
+
+
 ## V7.6.25 - bounded combat planning and compact HUD (27 November 2026)
 
 - Animation candidates now restore verified v34 pose parameters, eye angles,

@@ -10,6 +10,31 @@ inline bool V7_Readable(const void* pointer, size_t bytes)
     return start + bytes >= start && start + bytes <= reinterpret_cast<std::uintptr_t>(info.BaseAddress) + info.RegionSize;
 }
 
+bool V7_Read_Weapon_Class(void* weapon,char (&stable)[48]) {
+    stable[0]=0;
+    if (!weapon) return false;
+    // IClientNetworkable +8, GetClientClass slot 2. Both the call target and
+    // class name must belong to readable/executable regions of this client.
+    const auto networkable = reinterpret_cast<unsigned int>(weapon) + 8;
+    if (!V7_Readable(reinterpret_cast<void*>(networkable), 4)) return false;
+    const auto table = *reinterpret_cast<unsigned int**>(networkable);
+    if (!V7_Readable(table, 12) || table[2] < 0x24001000 || table[2] >= 0x242f2000) return false;
+    using Get_Class = void*(__thiscall*)(void*);
+    auto* client_class = Get_Class(table[2])(reinterpret_cast<void*>(networkable));
+    if (!V7_Readable(client_class, 12)) return false;
+    const char* name = *reinterpret_cast<const char**>(reinterpret_cast<unsigned int>(client_class) + 8);
+    if (!V7_Readable(name, 48)) return false;
+    int length = 0;
+    for (; length < 47 && name[length]; ++length)
+    {
+        const char c = name[length];
+        if (!(c >= 'A' && c <= 'Z') && !(c >= 'a' && c <= 'z') && !(c >= '0' && c <= '9') && c != '_') {stable[0]=0;return false;}
+        stable[length] = c;
+    }
+    if (!length || length >= 47) {stable[0]=0;return false;}
+    stable[length]=0;return true;
+}
+
 int V7_Weapon_Index(void* weapon)
 {
     if (!weapon) return 0;
@@ -17,25 +42,8 @@ int V7_Weapon_Index(void* weapon)
     const auto data = reinterpret_cast<std::uintptr_t>(Get_Data(604037872)(weapon));
     if (!data) return 0;
     for (int i = 1; i < V7_Weapon_Count; ++i) if (V7_Weapons[i].Data == data) return i;
-    // IClientNetworkable +8, GetClientClass slot 2. Both the call target and
-    // class name must belong to readable/executable regions of this client.
-    const auto networkable = reinterpret_cast<unsigned int>(weapon) + 8;
-    if (!V7_Readable(reinterpret_cast<void*>(networkable), 4)) return 0;
-    const auto table = *reinterpret_cast<unsigned int**>(networkable);
-    if (!V7_Readable(table, 12) || table[2] < 0x24001000 || table[2] >= 0x242f2000) return 0;
-    using Get_Class = void*(__thiscall*)(void*);
-    auto* client_class = Get_Class(table[2])(reinterpret_cast<void*>(networkable));
-    if (!V7_Readable(client_class, 12)) return 0;
-    const char* name = *reinterpret_cast<const char**>(reinterpret_cast<unsigned int>(client_class) + 8);
-    if (!V7_Readable(name, 48)) return 0;
-    char stable[48]{}; int length = 0;
-    for (; length < 47 && name[length]; ++length)
-    {
-        const char c = name[length];
-        if (!(c >= 'A' && c <= 'Z') && !(c >= 'a' && c <= 'z') && !(c >= '0' && c <= '9') && c != '_') return 0;
-        stable[length] = c;
-    }
-    if (!length || length >= 47) return 0;
+    char stable[48]{};
+    if(!V7_Read_Weapon_Class(weapon,stable))return 0;
     for (int i = 1; i < V7_Weapon_Count; ++i)
         if (!strcmp(stable, V7_Weapons[i].Class)) { V7_Weapons[i].Data = data; return i; }
     if (V7_Weapon_Count >= 32) return 0;

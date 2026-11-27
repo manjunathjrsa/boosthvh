@@ -43,7 +43,9 @@ struct Source_Animation_Model
     bool Valid = false;
 
     void Reset() { *this = {}; }
-    bool Ready() const { return Valid && Samples >= 3; }
+    // One replayed command establishes continuity from the validated native
+    // seed. Waiting for three prevented correction in short post-reset groups.
+    bool Ready() const { return Valid && Samples >= 1; }
     void Prepare(unsigned int command, unsigned int session, float seed, bool moving, float interval)
     {
         // Keep validation ahead of arithmetic under the release fast-math

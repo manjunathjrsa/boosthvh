@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include "../prediction/Prediction_Calibration.hpp"
+#include "../prediction/Arrival_Calibration.hpp"
 
 inline void Resolver_Observe_Yaw(float yaw, bool first, float& previous, float& delta, int& state, int& observations)
 {
@@ -141,6 +142,11 @@ struct Player_Data_Structure
 	// distance led along movement. It stays inactive until feedback is stable.
 
 	Prediction_Calibration Prediction_Lead_Calibration;
+
+	// v7.6.33: learned elapsed-tick shift of the packet-arrival model (Arrival_Calibration.hpp). Kept across
+	// his lives, reset when he connects.
+
+	Arrival_Calibration Prediction_Arrival_Calibration;
 
 	// Two consecutive accepted update velocities.  Extrapolation is permitted
 	// only while their horizontal directions agree; a hard bhop turn is not a

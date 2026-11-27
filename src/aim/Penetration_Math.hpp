@@ -22,26 +22,9 @@ inline bool Known(unsigned short material) {
 inline bool Material_Trusted(unsigned short material, bool target_contact, bool grate) {
     return target_contact || grate || Known(material);
 }
-template <typename Trace, int Capacity = 64> struct Command_Trace_Cache {
-    struct Entry { float Start[3], End[3]; const void* Skip; Trace Result; } Entries[Capacity];
-    int Count = 0;
-    void Reset() { Count = 0; }
-    bool Find(const float* start, const float* end, const void* skip, Trace& result) const {
-        for (int i = 0; i < Count; ++i) {
-            const auto& e = Entries[i];
-            if (e.Skip == skip && !std::memcmp(e.Start, start, sizeof(e.Start)) && !std::memcmp(e.End, end, sizeof(e.End))) {
-                result = e.Result; return true;
-            }
-        }
-        return false;
-    }
-    void Store(const float* start, const float* end, const void* skip, const Trace& result) {
-        if (Count == Capacity) return;
-        auto& e = Entries[Count++];
-        std::memcpy(e.Start, start, sizeof(e.Start)); std::memcpy(e.End, end, sizeof(e.End));
-        e.Skip = skip; e.Result = result;
-    }
-};
+// v7.6.33: the per-command world-trace cache (Command_Trace_Cache) is gone. It was cleared every command and keyed
+// on exact endpoints, and my eye moves every tick, so rays never repeated: 2 hits in 103,780 traces (v7.6.31
+// session), 198 in 40,925 (v7.6.32). Every miss still paid a 64-entry scan and a store.
 // v34 applies falloff using the accumulated distance on EACH penetration segment.
 // Preserve that legacy behavior; this is not CS:GO/CS2's penetration formula.
 inline float Falloff(float damage, float range_modifier, float accumulated_distance) {

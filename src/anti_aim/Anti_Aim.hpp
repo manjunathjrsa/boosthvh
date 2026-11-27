@@ -67,6 +67,10 @@ void Anti_Aim_Reset_Patterns()
 	Anti_Aim_Packet_Base.Active = false;
     for (auto& sample : Anti_Aim_Visibility) sample.Valid = false;
     Anti_Aim_Cover.Valid = false;
+    Defense_Local.Valid = false; Defense_Planner_Selected_Side = 0;
+    for (auto& count : Defense_Game_Choices) count = 0;
+    Defense_Game_Last_Worst = Defense_Game_Last_Cover = 0.f;
+    Defense_Game_Learned_Kept = 0;
 }
 
 Heading_Filter Anti_Aim_Bearing = {};

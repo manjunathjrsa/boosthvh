@@ -22,6 +22,19 @@ __int8 Visuals_World_To_Screen(float* Matrix, float* Point, __int32 Width, __int
 	return 1;
 }
 
+#include "../core/Frame_Work.hpp"
+struct Visuals_Player_Sample {
+    void* Entity = nullptr;
+    unsigned int Session = 0, Epoch = 0;
+    float Last_Seen = -1.f, Head_Time = -1.f, Visibility_Time = -1.f, Name_Time = -1.f;
+    float Offset[3]{}, Visibility_Eye[3]{}, Visibility_Head[3]{};
+    bool Have_Head = false, Visible = false;
+    wchar_t Name[64]{};
+};
+Visuals_Player_Sample Visuals_Samples[65];
+Visual_Work_Limiter Visuals_Work;
+unsigned int Visuals_Bone_Builds = 0, Visuals_Head_Reused = 0, Visuals_Deferred = 0, Visuals_Culled = 0;
+
 void Visuals_Draw_ESP_Players();
 
 void Visuals_Draw_ESP()
@@ -125,10 +138,13 @@ void Visuals_Draw_ESP_Players()
 
 	float* Local_Origin = (float*)((unsigned __int32)Local_Player + 668);
 
-	__int32 Number = 1;
-
-	Traverse_Players_Label:
-	{
+    const int Client_Count = std::clamp(Global_Variables->Maximum_Clients, 0, 64);
+    static Visual_Player_Order Order;
+    Order.Begin(Client_Count);
+    const float Now = Global_Variables->Real_Time;
+    Visuals_Work.Begin(Global_Variables->Frame_Count, V7_Session, Statistics_Perf_Now());
+    for (int Visit = 0; Visit < Client_Count; ++Visit) {
+        const int Number = Order.At(Visit, Client_Count);
 		void* Entity = *(void**)((unsigned __int32)607973860 + ((Number - 4097) << 4));
 
 		if (Entity != nullptr && Entity != Local_Player)
@@ -146,31 +162,47 @@ void Visuals_Draw_ESP_Players()
 					// Players behind the camera are never drawn: skip them before SetupBones, which is the expensive part
 					// (the engine has no cached bones for models it did not render this frame)
 
-					float Origin_Screen[2];
-
-					float Head_Guess_Screen[2];
-
-					if (Visuals_World_To_Screen(Matrix, Origin, Width, Height, Origin_Screen) == 0 && Visuals_World_To_Screen(Matrix, Head, Width, Height, Head_Guess_Screen) == 0)
-					{
-						goto Next_Player_Label;
-					}
-
-					using Setup_Bones_Type = __int8(__thiscall*)(void* Entity, void* Bones, __int32 Maximum_Bones, __int32 Mask, float Time);
-
-					static float Bones[128][3][4];
-
-                    Studio_Model_View Model;
-					__int8 Has_Head = Model.Read(Entity) && Model.Head >= 0
-                        && Setup_Bones_Type(604209888)((void*)((unsigned __int32)Entity + 4), Bones, 128, 524032, Global_Variables->Time) == 1;
-
-					if (Has_Head == 1)
-					{
-                        float center[3];
-                        for (int axis = 0; axis < 3; ++axis) center[axis] = (Model.Minimum(Model.Head)[axis] + Model.Maximum(Model.Head)[axis]) * .5f;
-                        for (int axis = 0; axis < 3; ++axis)
-                            Head[axis] = Bones[Model.Head_Bone][axis][0] * center[0] + Bones[Model.Head_Bone][axis][1] * center[1]
-                                + Bones[Model.Head_Bone][axis][2] * center[2] + Bones[Model.Head_Bone][axis][3];
-					}
+                    float Origin_Screen[2]{}, Head_Guess_Screen[2]{};
+                    const bool Origin_In_Front = Visuals_World_To_Screen(Matrix, Origin, Width, Height, Origin_Screen) != 0;
+                    const bool Head_In_Front = Visuals_World_To_Screen(Matrix, Head, Width, Height, Head_Guess_Screen) != 0;
+                    if ((!Origin_In_Front && !Head_In_Front) || (Origin_In_Front && Head_In_Front
+                        && !Visual_On_Screen(Origin_Screen[0], Origin_Screen[1], Head_Guess_Screen[0], Head_Guess_Screen[1], Width, Height))) {
+                        ++Visuals_Culled; goto Next_Player_Label;
+                    }
+                    auto& Sample = Visuals_Samples[Number];
+                    if (Sample.Entity != Entity || Sample.Session != V7_Session || Sample.Epoch != V7_Model_Epoch[Number]
+                        || Now < Sample.Last_Seen || Now - Sample.Last_Seen > .25f) {
+                        Sample = {}; Sample.Entity = Entity; Sample.Session = V7_Session;
+                        Sample.Epoch = V7_Model_Epoch[Number];
+                    }
+                    Sample.Last_Seen = Now;
+                    // Limit cosmetic refreshes to 30 Hz per player and one cold
+                    // bone evaluation per frame; rotate traversal for fairness.
+                    if (!Sample.Have_Head || Now - Sample.Head_Time >= 1.f / 30.f) {
+                        if (Visuals_Work.Take(Statistics_Perf_Now())) {
+                            Order.Served(Number, Client_Count);
+                            Studio_Model_View Model;
+                            using Setup_Type = __int8(__thiscall*)(void*, void*, int, int, float);
+                            static float Bones[128][3][4];
+                            ++Visuals_Bone_Builds;
+                            if (Model.Read(Entity) && Model.Head >= 0 && Setup_Type(604209888)((void*)((unsigned int)Entity + 4),
+                                Bones, 128, Studio_Bones_Hitbox, Global_Variables->Time)) {
+                                float center[3];
+                                for (int a = 0; a < 3; ++a) center[a] = (Model.Minimum(Model.Head)[a] + Model.Maximum(Model.Head)[a]) * .5f;
+                                for (int a = 0; a < 3; ++a) {
+                                    Sample.Offset[a] = Bones[Model.Head_Bone][a][3] - Origin[a];
+                                    for (int k = 0; k < 3; ++k) Sample.Offset[a] += Bones[Model.Head_Bone][a][k] * center[k];
+                                }
+                                Sample.Have_Head = true;
+                                Sample.Head_Time = Now; Sample.Epoch = V7_Model_Epoch[Number];
+                            }
+                        } else ++Visuals_Deferred;
+                    }
+                    const bool Has_Head = Sample.Have_Head && Now >= Sample.Head_Time && Now - Sample.Head_Time <= .15f;
+                    if (Has_Head) {
+                        for (int a = 0; a < 3; ++a) Head[a] = Origin[a] + Sample.Offset[a];
+                        ++Visuals_Head_Reused;
+                    }
 
 					float Top[3] = { Origin[0], Origin[1], Head[2] + 9.f };
 
@@ -182,11 +214,22 @@ void Visuals_Draw_ESP_Players()
 					{
 						// Visible: nothing solid between my eyes and his head
 
-						Autowall_Trace_Structure Trace;
-
-						Autowall_Trace_Line(Eye_Position, Head, Local_Player, &Trace);
-
-						__int8 Visible = Trace.Fraction > 0.97f || Trace.Entity == Entity;
+                        float View_Delta = 0.f, Head_Delta = 0.f;
+                        for (int a = 0; a < 3; ++a) {
+                            View_Delta += (Eye_Position[a]-Sample.Visibility_Eye[a])*(Eye_Position[a]-Sample.Visibility_Eye[a]);
+                            Head_Delta += (Head[a]-Sample.Visibility_Head[a])*(Head[a]-Sample.Visibility_Head[a]);
+                        }
+                        const bool Refresh_Visibility = Sample.Visibility_Time < 0.f || Now < Sample.Visibility_Time
+                            || Now - Sample.Visibility_Time >= .05f || View_Delta > 16.f || Head_Delta > 16.f;
+                        if (Refresh_Visibility && Visuals_Work.Take_Trace(Statistics_Perf_Now())) {
+                            Autowall_Trace_Structure Trace;
+                            Autowall_Trace_Line(Eye_Position, Head, Local_Player, &Trace);
+                            Sample.Visible = Trace.Fraction > .97f || Trace.Entity == Entity;
+                            Sample.Visibility_Time = Now;
+                            __builtin_memcpy(Sample.Visibility_Eye, Eye_Position, sizeof(Sample.Visibility_Eye));
+                            __builtin_memcpy(Sample.Visibility_Head, Head, sizeof(Sample.Visibility_Head));
+                        }
+                        const bool Visible = Sample.Visible && Now >= Sample.Visibility_Time && Now - Sample.Visibility_Time < .15f;
 
 						__int32 Red = 255, Green = Visible == 1 ? 40 : 210, Blue = Visible == 1 ? 40 : 0;
 
@@ -253,20 +296,12 @@ void Visuals_Draw_ESP_Players()
 
 						// Name above, health and distance below
 
-						char Name[132];
-
-						Statistics_Get_Name(Number, Name);
-
-						wchar_t Wide_Name[64];
-
-						if (MultiByteToWideChar(CP_UTF8, 0, Name, -1, Wide_Name, 64) == 0)
-						{
-							Wide_Name[0] = 0;
-						}
-
-						Wide_Name[63] = 0;
-
-						Draw_Text(Wide_Name, (X0 + X1) / 2, Y0 - 16, 255, 255, 255);
+                        if (Sample.Name_Time < 0.f || Now < Sample.Name_Time || Now - Sample.Name_Time >= .5f) {
+                            char Name[132]; Statistics_Get_Name(Number, Name);
+                            if (!MultiByteToWideChar(CP_UTF8, 0, Name, -1, Sample.Name, 64)) Sample.Name[0] = 0;
+                            Sample.Name[63] = 0; Sample.Name_Time = Now;
+                        }
+                        Draw_Text(Sample.Name, (X0 + X1) / 2, Y0 - 16, 255, 255, 255);
 
 						float Distance = __builtin_sqrtf(__builtin_powf(Origin[0] - Local_Origin[0], 2.f) + __builtin_powf(Origin[1] - Local_Origin[1], 2.f) + __builtin_powf(Origin[2] - Local_Origin[2], 2.f)) * 0.0254f;
 
@@ -280,13 +315,14 @@ void Visuals_Draw_ESP_Players()
 			}
 		}
 
-		Next_Player_Label:
-
-		if (Number != Global_Variables->Maximum_Clients)
-		{
-			Number += 1;
-
-			goto Traverse_Players_Label;
-		}
-	}
+        Next_Player_Label:;
+    }
+    Order.End();
+    static float Next_Log = -100.f;
+    if (Now >= Next_Log || Now < Next_Log - 11.f) {
+        Statistics_Log("RENDER WORK -> ESP head builds %u cached draws %u | refreshes deferred %u offscreen players skipped %u | max 1 hitbox-bone refresh and 4 visibility traces per frame, .30 ms cooperative budget | cosmetic offsets only",
+            Visuals_Bone_Builds, Visuals_Head_Reused, Visuals_Deferred, Visuals_Culled);
+        Visuals_Bone_Builds = Visuals_Head_Reused = Visuals_Deferred = Visuals_Culled = 0;
+        Next_Log = Now + 10.f;
+    }
 }

@@ -122,7 +122,9 @@ constexpr bool Recovery_Probe_Scheduling()
 }
 static_assert(Recent_Pitch_Recovery(), "Old successes cannot suppress recovery after five recent body contacts");
 static_assert(Recovery_Probe_Scheduling(), "Recent probe use diversifies recovery without changing angle evidence");
-static_assert(!Defense_Body_Damage_Counts(true, 1));
+static_assert(Defense_Body_Damage_Counts(true, 1));
+static_assert(Defense_Body_Damage_Counts(true, 0, 22), "Observed health damage grades defense immediately");
+static_assert(!Defense_Body_Damage_Counts(true, 0, 0), "Unknown body damage is not invented");
 static_assert(Defense_Body_Damage_Counts(true, 2), "Forced head aiming does not conceal observed server body damage");
 static_assert(Defense_Failed(false, true, true, false), "A fatal body shot is always a failed defense");
 static_assert(Defense_Failed(false, false, true, true));

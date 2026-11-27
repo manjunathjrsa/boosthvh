@@ -1,3 +1,5 @@
+#include <intrin.h>
+
 #include "../prediction/Prediction_Timing.hpp"
 
 #include "../anti_aim/Fakelag.hpp"
@@ -39,7 +41,9 @@ void* Original_Copy_Command_Caller;
 
 void __thiscall Redirected_Copy_Command(void* Unknown_Parameter, Command_Structure* Command)
 {
-    Autowall_Begin_Command();
+    Combat_Bones_Begin_Command();
+    const auto* work_globals = *(Global_Variables_Structure**)607726732;
+    Combat_Frame_Work.Begin(work_globals->Frame_Count, V7_Session, Statistics_Perf_Now());
     V7_Command_Start = V7_Now_Ms();
     V7_Command = {Command->Command_Number, V7_Shift.In_Burst ? V7_Shift.Id : 0,
         V7_Shift.In_Burst ? V7_Shift.Ordinal : 0, 0, V7_Shift.In_Burst};
@@ -488,6 +492,11 @@ void __thiscall Redirected_Copy_Command(void* Unknown_Parameter, Command_Structu
             && Prediction_Time_Finite(Interpolation_Time) && Interpolation_Time >= 0.f
             && Prediction_Time_Finite(Global_Variables->Interval_Per_Tick) && Global_Variables->Interval_Per_Tick > 0.f;
         Combat_Block_Reason = "command delivery";
+        static unsigned int Contract_Session = ~0u;
+        if (Contract_Session != V7_Session) {
+            Contract_Session = V7_Session;
+            Statistics_Log("HVH CONTRACT -> client-only access | local binary build checked at load | remote binary/plugins unknown | authoritative remote hitboxes unavailable | pose forecasts are client estimates; hurt/fire events are server observations");
+        }
 
 
 		// The lead's turn limit follows sv_airaccelerate (Boost_Combat_Policy::Turn_Rate_Limit). When the replicated ConVar
@@ -776,17 +785,28 @@ void __thiscall Redirected_Copy_Command(void* Unknown_Parameter, Command_Structu
         else __builtin_memset(Record_Waited, 0, sizeof(Record_Waited));
         if (Global_Variables->Real_Time >= Record_Log_Time || Global_Variables->Real_Time < Record_Log_Time - 11.f)
         {
-            Statistics_Log("ANIMATION WORK -> complete records %u | record bone calls %u failures %u | deferred new updates %u | longest wait %u commands | waiting target built first %u times | maintenance avg/max %.2f/%.2f ms | cooperative budget %.2f ms | hitbox bone mask 0x100 | aimed (first valid) target first",
+            Statistics_Log("ANIMATION WORK -> complete records %u | native hitbox bone calls %u failures %u | deferred new updates %u | longest wait %u commands | waiting target built first %u times | maintenance avg/max %.2f/%.2f ms | cooperative budget %.2f ms | hitbox bone mask 0x100 | aimed (first valid) target first",
                 Lag_Records_Builds, Lag_Records_Bone_Calls, Lag_Records_Bone_Failures, Record_Deferred, Record_Wait_Max, Record_Waiting_First,
                 Record_Passes ? Record_Total_Ms / Record_Passes : 0., Record_Max_Ms, Interface_Record_Budget_Ms.Floating_Point);
             Lag_Records_Builds = Lag_Records_Bone_Calls = Lag_Records_Bone_Failures = 0;
             Record_Deferred = Record_Passes = Record_Waiting_First = Record_Wait_Max = 0;
             Record_Total_Ms = Record_Max_Ms = 0.;
-            Statistics_Log("COMBAT PLANNER -> prepared %u reused %u | defense complete %u budget/state fallback %u | world traces %u cache hits %u | cooperative prepare/defense budgets .35/.60 ms | estimates, not server hitboxes",
-                Aimbot_Prepared_Builds, Aimbot_Prepared_Uses, Defense_Planner_Complete, Defense_Planner_Abstain,
-                Autowall_Trace_Calls, Autowall_Trace_Cache_Hits);
+            const unsigned int Planner_State = Defense_Planner_Abstain - (std::min)(Defense_Planner_Abstain,
+                Defense_Planner_No_Threat + Defense_Planner_Over_Budget);
+            Statistics_Log("COMBAT PLANNER -> prepared %u reused %u | fire scans offered a prepared point %u, stale %u, failed current check %u | defense complete %u budget/state fallback %u (no threat %u, budget %u, state %u) | world traces %u | cooperative prepare/defense budgets .35/.60 ms | estimates, not server hitboxes",
+                Aimbot_Prepared_Builds, Aimbot_Prepared_Uses, Aimbot_Prepared_Offered, Aimbot_Prepared_Stale, Aimbot_Prepared_Failed_Check,
+                Defense_Planner_Complete, Defense_Planner_Abstain, Defense_Planner_No_Threat, Defense_Planner_Over_Budget, Planner_State,
+                Autowall_Trace_Calls);
             Aimbot_Prepared_Builds = Aimbot_Prepared_Uses = Defense_Planner_Complete = Defense_Planner_Abstain = 0;
-            Autowall_Trace_Calls = Autowall_Trace_Cache_Hits = 0;
+            Aimbot_Prepared_Offered = Aimbot_Prepared_Stale = Aimbot_Prepared_Failed_Check = 0;
+            Defense_Planner_No_Threat = Defense_Planner_Over_Budget = 0;
+            Statistics_Log("FORECAST POLICY -> low-confidence declines %u | last modeled chance %.1f%% minimum %.1f%% | known slow-cycle head forecasts need 20-30%%; direct records keep native firing gates",
+                Aimbot_Forecast_Declines,Aimbot_Last_Forecast_Chance*100.f,Aimbot_Last_Forecast_Minimum*100.f);
+            Aimbot_Forecast_Declines = 0;
+            Autowall_Trace_Calls = 0;
+            Statistics_Log("COMBAT WORK -> native bone builds %u reused %u | optional work skipped %u pose sets trimmed %u | shared optional budget 2.0 ms of command-hook time per rendered frame | cache expires each command",
+                Combat_Bone_Misses, Combat_Bone_Reused, Combat_Optional_Skips, Combat_Bone_Trims);
+            Combat_Bone_Misses = Combat_Bone_Reused = Combat_Optional_Skips = Combat_Bone_Trims = 0;
             Record_Log_Time = Global_Variables->Real_Time + 10.f;
         }
 
@@ -805,11 +825,18 @@ void __thiscall Redirected_Copy_Command(void* Unknown_Parameter, Command_Structu
         if (Records_Enabled && Headshot_Only_Active() && !V7_Shift.In_Burst) {
             using Prepare_Weapon_Type = void*(__thiscall*)(void*);
             void* prepare_weapon = Prepare_Weapon_Type(604036352)(Local_Player);
-            // The native next-primary-attack clock is read only; no readiness learner side effects.
+            // The native next-attack clocks are read only; no readiness learner side effects.
+            // v7.6.32: prepare until the fire gate opens (Statistics_Fire_Ready: the later of the player's and the
+            // weapon's next attack plus the fire margin). Stopping at the weapon clock alone left the margin ticks
+            // with no preparation and no scan, so a prepared point was up to two ticks older at the shot.
             if (prepare_weapon && *(int*)((unsigned int)prepare_weapon + 1780) != -1
-                && *(int*)((unsigned int)prepare_weapon + 1788) > 0
-                && *(float*)((unsigned int)prepare_weapon + 1720) > Statistics_Server_Time)
-                Aimbot_Prepare(Local_Player, prepare_weapon, Global_Variables->Real_Time, Record_Valid);
+                && *(int*)((unsigned int)prepare_weapon + 1788) > 0)
+            {
+                const float Prepare_Ready_At = max(*(float*)((unsigned int)Local_Player + 2544),
+                    *(float*)((unsigned int)prepare_weapon + 1720)) + Statistics_Fire_Margin_Ticks * Global_Variables->Interval_Per_Tick;
+                if (Prepare_Ready_At > Statistics_Server_Time)
+                    Aimbot_Prepare(Local_Player, prepare_weapon, Global_Variables->Real_Time, Record_Valid);
+            }
         }
 
 		auto Compress_Angle = [](float Value, __int32 Shift) -> float
@@ -914,6 +941,7 @@ void __thiscall Redirected_Copy_Command(void* Unknown_Parameter, Command_Structu
             const float cycle = V7_Weapons[V7_Current_Weapon].Observed_Cycle;
             const int second_ready = cycle > 0.f ? static_cast<int>(std::ceil(cycle / Global_Variables->Interval_Per_Tick))
                 + Statistics_Fire_Margin_Ticks : -1;
+            V7_Shift.Armed_Hold = V7_Shift.Armed ? Global_Variables->Real_Time - V7_Shift.Armed_Time : -1.f;
             if (!Hide_Shot_Active && !Statistics_Server_Time_Fallback
                 && V7_Shift.Request_Shot(V7_Command.Input, V7_Command.Execution_Tick, Choked_Commands, second_ready))
             {
@@ -1010,8 +1038,14 @@ void __thiscall Redirected_Copy_Command(void* Unknown_Parameter, Command_Structu
 				if (Move_Type != 2 || Anti_Aim_Freestand_Side != 0 || V7_Manual_Direction) Pattern.Yaw_Mode = 0;
 				if (Move_Type != 2) Pattern.Desync_Mode = 0;
 				const bool New_Pattern_Group = Anti_Aim_Pattern_State.Begins((unsigned int)Command->Command_Number, Choked_Commands);
+                const unsigned int Group_Yaw_Sample = New_Pattern_Group ? Anti_Aim_Random_U32() : 0u;
+                const unsigned int Group_Magnitude_Sample = New_Pattern_Group ? Anti_Aim_Random_U32() : 0u;
+                const bool Joint_Side_Eligible = Interface_Anti_Aim_Side_Learn.Integer == 1 && Interface_Pose_Break.Integer == 1
+                    && Interface_Anti_Bruteforce.Integer != 0 && Move_Type == 2 && Anti_Aim_Freestand_Side == 0
+                    && Interface_Desync.Integer == 1 && Anti_Aim_Animation.Valid && !V7_Manual_Direction && !V7_Invert;
                 if (New_Pattern_Group)
                 {
+                    Defense_Planner_Selected_Side = 0;
                     Anti_Aim_Pattern_State.Adaptive_Arm = -1;
                     Anti_Aim_Pattern_State.Adaptive_Family = 0;
                     if (Pattern.Yaw_Mode == 10)
@@ -1027,7 +1061,10 @@ void __thiscall Redirected_Copy_Command(void* Unknown_Parameter, Command_Structu
                         const int Learned = Adaptive_Defense_Learner.Select(Anti_Aim_Primary, Condition, Anti_Aim_Random_U32());
                         const int Arm = Defense_Planner_Select(Local_Player, Local_Origin, Velocity,
                             Anti_Aim_Base.Yaw + Anti_Aim_Base.Yaw_Offset, Pattern, Condition, Learned,
-                            Anti_Aim_Random_U32(), Global_Variables->Interval_Per_Tick);
+                            Anti_Aim_Random_U32(), Global_Variables->Interval_Per_Tick, Group_Magnitude_Sample,
+                            Joint_Side_Eligible, Anti_Aim_Pattern_State, (unsigned int)Command->Command_Number,
+                            Choked_Commands, Send_Packet != 0, Group_Yaw_Sample, Fakelag.Planned_Choke,
+                            Interface_Animation_Desync.Integer == 1);
                         Anti_Aim_Pattern_State.Adaptive_Arm = Arm;
                         Anti_Aim_Pattern_State.Adaptive_Family = 11;
                         Anti_Aim_Defense_Profile(Pattern, Arm, Global_Variables->Interval_Per_Tick);
@@ -1035,8 +1072,7 @@ void __thiscall Redirected_Copy_Command(void* Unknown_Parameter, Command_Structu
                 }
 				Anti_Aim_Pattern_State.Update((unsigned int)Command->Command_Number, Choked_Commands,
 					Send_Packet != 0, Condition, Pattern,
-					New_Pattern_Group ? Anti_Aim_Random_U32() : 0u,
-					New_Pattern_Group ? Anti_Aim_Random_U32() : 0u);
+					Group_Yaw_Sample, Group_Magnitude_Sample);
 				// The shift joins the base on the command that starts its held group. Keyed to the packet base's own
 				// boundary (not the pattern state's), so a group whose base was recomputed always carries the shift.
 				if (Anti_Aim_Packet_Base.Begins((unsigned int)Command->Command_Number, Choked_Commands))
@@ -1072,6 +1108,8 @@ void __thiscall Redirected_Copy_Command(void* Unknown_Parameter, Command_Structu
                         && !V7_Manual_Direction && !V7_Invert)
                         Target_Desync = Defense_Side_Results.Choose(Anti_Aim_Primary,
                             Anti_Aim_Pattern_State.Condition, Target_Desync, Anti_Aim_Random_U32());
+                    if (Joint_Side_Eligible && Anti_Aim_Pattern_State.Adaptive_Family == 11 && Defense_Planner_Selected_Side)
+                        Target_Desync = std::copysign(std::fabs(Target_Desync), (float)Defense_Planner_Selected_Side);
                     Anti_Aim_Pattern_State.Held_Desync = Target_Desync;
                     if (V7_Invert) Anti_Aim_Pattern_State.Held_Desync = -Anti_Aim_Pattern_State.Held_Desync;
                 }
@@ -1110,10 +1148,12 @@ void __thiscall Redirected_Copy_Command(void* Unknown_Parameter, Command_Structu
 
 						// Desync_Angle is the wanted server feet yaw relative to the sent eye yaw (see Desync_Choked_Offset).
 						// The local phase restarts after a shot/use interrupt. The
-                        // first three uninterrupted anti-aim commands guide the turn.
+                        // native-seeded guide starts after one continuous command.
 
                         const float Sent_Yaw = Anti_Aim_Base.Yaw + Anti_Aim_Base.Yaw_Offset;
                         float Offset = Desync_Choked_Offset(Desync_Angle, Global_Variables->Interval_Per_Tick, Anti_Aim_Pattern_State.Desync_Commands);
+                        Anti_Aim_Pattern_State.Last_Choke_Guided = Interface_Animation_Desync.Integer == 1
+                            && Anti_Aim_Animation.Ready();
                         if (Interface_Animation_Desync.Integer == 1)
                         {
                             const double Guide_Start = Statistics_Perf_Now();
@@ -1164,12 +1204,19 @@ void __thiscall Redirected_Copy_Command(void* Unknown_Parameter, Command_Structu
 		{
 			Statistics_Log("COMMAND DEFENSE -> applied %u | firing %u | preserve view %u | no base %u | last pitch %.2f yaw %.2f | local fire events %u impacts %u unmatched impacts %d | pending shots %d", Defense_Counts[0], Defense_Counts[1], Defense_Counts[2], Defense_Counts[3], Command->Angles[0], Command->Angles[1], Combat_Local_Fire_Events, Combat_Local_Impact_Events, Statistics_Unmatched_Impacts, Statistics_Pending_Count());
 			__builtin_memset(Defense_Counts, 0, sizeof(Defense_Counts));
+            Statistics_Log("DEFENSE GAME -> joint profile/side choices %u,%u %u,%u %u,%u %u,%u (+,- per profile) | last modeled worst loss %.1f ray coverage %.0f%% | projected head available %d | interval %.2f ms client-reported | observed body kills %d | authoritative head unavailable | learned profile kept %u",
+                Defense_Game_Choices[0], Defense_Game_Choices[1], Defense_Game_Choices[2], Defense_Game_Choices[3],
+                Defense_Game_Choices[4], Defense_Game_Choices[5], Defense_Game_Choices[6], Defense_Game_Choices[7],
+                Defense_Game_Last_Worst, Defense_Game_Last_Cover * 100.f, Statistics_Last_Defense_Context.Estimated_Head_Valid,
+                Global_Variables->Interval_Per_Tick * 1000.f, Headshot_Only_Body_Kills,Defense_Game_Learned_Kept);
+            for (auto& count : Defense_Game_Choices) count = 0;
+            Defense_Game_Learned_Kept = 0;
 			Defense_Log_Time = Global_Variables->Real_Time + 5.f;
 			Statistics_Log("AA PATTERN -> condition %d (0 standing 1 moving 2 duck 3 air) | held yaw shift %.1f | held desync magnitude %.1f (-1 inherited) | groups %u | configured yaw %d | applied yaw %d | adaptive arm %d (-1 inactive) | desync mode %d | roll requested %.1f (server effect unverified)", Anti_Aim_Pattern_State.Condition, Anti_Aim_Pattern_State.Yaw_Shift, Anti_Aim_Pattern_State.Desync_Magnitude, Anti_Aim_Pattern_State.Groups, Interface_Yaw_Pattern.Integer, Anti_Aim_Applied ? Anti_Aim_Pattern_State.Applied_Yaw_Mode : -1, Anti_Aim_Applied ? Anti_Aim_Pattern_State.Adaptive_Arm : -1, Interface_Desync_Pattern.Integer, Interface_Anti_Aim_Roll.Floating_Point);
             bool Side_Ready = false;
             const float Positive = Defense_Side_Results.Positive_Probability(Anti_Aim_Primary,
                 Anti_Aim_Pattern_State.Condition, &Side_Ready);
-            Statistics_Log("AA SIDE -> opponent #%d | intended signed desync %.1f held for %d choked commands | positive probability %.0f%% | evidence %s | side learn %d (applies in random pose mode)",
+            Statistics_Log("AA SIDE -> opponent #%d | intended signed desync %.1f held for %d choked commands | positive prior %.0f%% | evidence %s | side learn %d (joint defense may override prior)",
                 Anti_Aim_Primary, Anti_Aim_Pattern_State.Held_Desync, Anti_Aim_Pattern_State.Desync_Commands,
                 Positive * 100.f, Side_Ready ? "ready" : "sparse", Interface_Anti_Aim_Side_Learn.Integer);
             Statistics_Log("AA EXPOSURE -> selected low-speed cap %d (-1 inactive) | eligible below 300 u/s | historical outcome weights; all four caps remain explored",
@@ -1190,7 +1237,7 @@ void __thiscall Redirected_Copy_Command(void* Unknown_Parameter, Command_Structu
 		}
 		Correct_Movement();
 
-		if (Send_Packet == 0)
+		if (Send_Packet == 0 && Network_Channel != nullptr)
 		{
 			__int32 Sequence_Number = *(__int32*)((unsigned __int32)Network_Channel + 8) = Redirected_Send_Datagram(Network_Channel, nullptr);
 
@@ -1214,8 +1261,9 @@ void __thiscall Redirected_Copy_Command(void* Unknown_Parameter, Command_Structu
             Context.Animation_Valid = Anti_Aim_Animation.Valid;
             Context.Modeled_Desync = Anti_Aim_Animation.Valid ? Anti_Aim_Animation.Desync(Command->Angles[1]) : 0.f;
             Context.Desired_Desync = Anti_Aim_Applied ? Anti_Aim_Pattern_State.Held_Desync : 0.f;
-            Context.Animation_Guided = Anti_Aim_Applied && Interface_Animation_Desync.Integer == 1 && Anti_Aim_Animation.Ready();
+            Context.Animation_Guided = Anti_Aim_Applied && Anti_Aim_Pattern_State.Last_Choke_Guided;
             Context.Planned_Choke = Fakelag.Planned_Choke;
+            Context.Sent_Yaw = Command->Angles[1]; Context.Sent_Pitch = Command->Angles[0];
             Context.Choked = Choked_Commands;
             Context.Desync_Commands = Anti_Aim_Applied && Interface_Desync.Integer == 1 && Move_Type == 2
                 ? Anti_Aim_Pattern_State.Desync_Commands : 0;
@@ -1223,6 +1271,7 @@ void __thiscall Redirected_Copy_Command(void* Unknown_Parameter, Command_Structu
             Context.Send_Distance = Statistics_Last_Send_Distance;
             for (int axis = 0; axis < 3; ++axis) Context.Origin[axis] = Local_Origin[axis];
             Context.On_Ground = *(void**)((unsigned __int32)Local_Player + 456) != INVALID_HANDLE_VALUE;
+            Defense_Project_Submission(Context, Local_Player, Global_Variables->Real_Time);
             Context.Pose_Arm = Pose_Break_Active() ? Pose_Break_Arm : -1;
             if (Anti_Aim_Applied && Interface_Desync.Integer == 1 && Move_Type == 2
                 && !V7_Group_Manual && !V7_Group_Invert
@@ -1232,9 +1281,30 @@ void __thiscall Redirected_Copy_Command(void* Unknown_Parameter, Command_Structu
             Defense_Submissions.Stage((unsigned int)V7_Command.Input, Context);
 		}
 
-		*(__int8*)((unsigned __int32)__builtin_frame_address(0) + 24) = Send_Packet;
+		// The caller's send flag sits 20 bytes above this call's return-address slot (the old frame address + 24,
+		// without depending on this function keeping a frame pointer). It is written only for the call site seen
+		// first: a call from anywhere else has a different frame, and the write would corrupt its stack.
+		{
+			void** Return_Slot = (void**)_AddressOfReturnAddress();
+			static void* Send_Flag_Caller = nullptr;
+			static __int8 Send_Flag_Mismatch_Logged = 0;
+			if (Send_Flag_Caller == nullptr)
+			{
+				Send_Flag_Caller = *Return_Slot;
+			}
+			if (*Return_Slot == Send_Flag_Caller)
+			{
+				*((__int8*)Return_Slot + 20) = Send_Packet;
+			}
+			else if (Send_Flag_Mismatch_Logged == 0)
+			{
+				Send_Flag_Mismatch_Logged = 1;
+				Statistics_Log("SEND FLAG -> command hook called from %p instead of %p | send/choke choice not written for that caller", *Return_Slot, Send_Flag_Caller);
+			}
+		}
 	}
 
+	Combat_Frame_Work.End(Statistics_Perf_Now());
 	Statistics_Perf_Add(Statistics_Perf_Copy_Command, Perf_Start);
 
 	(decltype(&Redirected_Copy_Command)(Original_Copy_Command_Caller))(Unknown_Parameter, Command);

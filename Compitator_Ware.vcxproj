@@ -161,9 +161,13 @@
     <ClInclude Include="third_party\Byte_Manager\Byte_Manager.hpp" />
     <ClInclude Include="third_party\Redirection_Manager\Redirection_Manager.hpp" />
     <ClInclude Include="src\aim\Combat_Inference.hpp" />
+    <ClInclude Include="src\aim\Shot_Yield.hpp" />
     <ClInclude Include="src\aim\Penetration_Math.hpp" />
     <ClInclude Include="src\anti_aim\Defense_Planner.hpp" />
+    <ClInclude Include="src\anti_aim\Defense_Game.hpp" />
     <ClInclude Include="src\prediction\Animation_Snapshot.hpp" />
+    <ClInclude Include="src\core\Frame_Work.hpp" />
+    <ClInclude Include="src\prediction\Arrival_Calibration.hpp" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">

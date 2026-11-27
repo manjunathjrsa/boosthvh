@@ -1,7 +1,7 @@
 #include "Penetration_Math.hpp"
 
 bool Autowall_Path_Verified = false;
-unsigned int Autowall_Trace_Cache_Hits = 0, Autowall_Trace_Calls = 0;
+unsigned int Autowall_Trace_Calls = 0;
 
 // Autowall: a copy of the game's own bullet penetration loop, CCSPlayer::FireBullet (client.dll 0x241CEE30, v34).
 // Everything below was read out of this client.dll:
@@ -136,15 +136,10 @@ void Autowall_Trace_Line_World_Raw(float* Start, float* End, Autowall_Trace_Stru
 	Perform_Trace_Type(537565888)((void*)540446304, &Ray, 1174421515, &Filter, Trace);
 }
 
-// Scope is one command, including predicted commands. Doors and breakables are
-// re-traced on the next command; live player/bone traces are NEVER cached.
-Penetration_Math::Command_Trace_Cache<Autowall_Trace_Structure> Autowall_Trace_Cache;
-void Autowall_Begin_Command() { Autowall_Trace_Cache.Reset(); }
+// World traces are counted for COMBAT PLANNER (v7.6.33: no longer cached, see Penetration_Math.hpp)
 void Autowall_Trace_Line_World(float* start, float* end, Autowall_Trace_Structure* trace, void* skip = nullptr) {
-    if (Autowall_Trace_Cache.Find(start, end, skip, *trace)) { ++Autowall_Trace_Cache_Hits; return; }
     ++Autowall_Trace_Calls;
     Autowall_Trace_Line_World_Raw(start, end, trace, skip);
-    Autowall_Trace_Cache.Store(start, end, skip, *trace);
 }
 
 void Autowall_Clip_Trace_To_Players(float* Start, float* End, void* Skip, Autowall_Trace_Structure* Trace)

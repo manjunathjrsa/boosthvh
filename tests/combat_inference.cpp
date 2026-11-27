@@ -7,6 +7,43 @@
 using namespace Combat_Inference;
 
 int main() {
+    float captured[3] = {100.f, 200.f, 50.f}, current[3] = {100.02f, 200.f, 50.f};
+    assert(Prepared_View_Valid(captured,current,10.f,10.01f)); // stationary AA micro movement
+    current[0] = 102.5f; assert(Prepared_View_Valid(captured,current,10.f,10.01f)); // walking 250 u/s
+    current[0] = 107.5f; assert(Prepared_View_Valid(captured,current,10.f,10.03f));
+    current[0] = 108.01f; assert(!Prepared_View_Valid(captured,current,10.f,10.03f));
+    current[0]=106.f; current[1]=206.f; assert(!Prepared_View_Valid(captured,current,10.f,10.01f));
+    current[1]=200.f;
+    current[0] = 100.f;
+    assert(!Prepared_View_Valid(captured,current,10.f,10.06f));
+    assert(!Prepared_View_Valid(captured,current,10.f,9.99f));
+    int old_reuses=0,new_reuses=0;
+    for(int step=1;step<=3;++step) { current[0]=100.f+2.5f*step;
+        old_reuses+=std::fabs(current[0]-captured[0])<=1.f;
+        new_reuses+=Prepared_View_Valid(captured,current,10.f,10.f+.01f*step); }
+    assert(old_reuses==0 && new_reuses==3);
+    assert(Prepared_Utility(100,100,.7f,1,1,1,1,0,false)==Shot_Utility(100,100,.7f,1,0,false));
+    const float refreshed=Prepared_Utility(5,80,1,1,1,2,1,2,true);
+    assert(refreshed<0 && refreshed<Shot_Utility(40,80,1,1,0,false));
+    assert(Prepared_Utility(100,10,1,1,.5f,1,1,0,false)==5.f); // current health and learned quality
+    assert(Extrapolation_Minimum(.04f,0.f,true)==.04f); // unknown native cycle
+    assert(Extrapolation_Minimum(.04f,.215f,true)==.04f); // deagle retains configured minimum
+    const float scout_min=Extrapolation_Minimum(.04f,1.24f,true);
+    assert(scout_min>.29f && scout_min<=.3f);
+    for(float chance : {.101f,.065f,.116f,.146f}) assert(chance<scout_min);
+    assert(.745f>=scout_min); // zero-packet forecast remains eligible
+    assert(Extrapolation_Minimum(.8f,1.24f,true)==.8f && Extrapolation_Minimum(.04f,1.24f,false)==.04f);
+    // Saved record moves from newest to two-back, then is made unreachable by
+    // a teleport or reset. The cache must not keep claiming it is current.
+    int saved = 7, newest = 7, count = 1, break_at = -1;
+    auto matches = [&](int age) { return (newest - age + 12) % 12 == saved; };
+    auto breaks = [&](int age) { return age == break_at; };
+    assert(History_Age(count,matches,breaks) == 0);
+    newest = 9; count = 3; assert(History_Age(count,matches,breaks) == 2);
+    break_at = 1; assert(History_Age(count,matches,breaks) == -1);
+    break_at = 2; assert(History_Age(count,matches,breaks) == 2); // record at boundary is valid
+    count = 0; assert(History_Age(count,matches,breaks) == -1);
+    count = 12; newest = 6; saved = 11; break_at = -1; assert(History_Age(count,matches,breaks) == 7);
     unsigned checks = 0;
     for (int count = 1; count <= 8; ++count) for (int primary = 0; primary < count; ++primary)
         for (int best = -1; best < count; ++best) for (int probe = 0; probe < count; ++probe) {
@@ -41,12 +78,34 @@ int main() {
     assert(Record_Rank(2,true,1,1,0,.9f) > Record_Rank(2,true,.35f,1,0,.9f));
     assert(Shot_Utility(200,30,1,1,0,false) == Shot_Utility(30,30,1,1,0,false));
     assert(Shot_Utility(70,100,.9f,1,0,false) > Shot_Utility(120,100,.1f,.2f,2,true));
+    assert(Resolver_Quality(.2f,.2f) == 1.f);
+    assert(Resolver_Quality(.01f,.2f) == .25f);
+    assert(Resolver_Quality(.9f,.2f) == 1.5f);
+    assert(Resolver_Quality(.2f,.2f,1.f) < Resolver_Quality(.2f,.2f,0.f));
+    assert(Resolver_Quality(.2f,.2f,0.f) == 1.f); // reservation expires without adding a learned failure
+    // A geometrically attractive pose cannot keep winning after relevant
+    // misses reduce its own contact-quality evidence.
+    const float better_geometry = Shot_Utility(100,100,.6f,1,0,false);
+    const float ordinary_geometry = Shot_Utility(100,100,.4f,.8f,0,false);
+    assert(better_geometry > ordinary_geometry);
+    assert(better_geometry * Resolver_Quality(.04f,.2f) < ordinary_geometry * Resolver_Quality(.2f,.2f));
+    const float no_history = Defense_Evidence_Loss(15,0,0,0,.25f);
+    assert(no_history == 15.f); // unknown empirical outcomes do not fabricate failures
+    const float modeled_favorite = Defense_Evidence_Loss(5,40,20,64,.25f);
+    const float observed_safer = Defense_Evidence_Loss(65,20,1,64,.25f);
+    assert(observed_safer < modeled_favorite); // measured failures can overrule favorable approximate geometry
     // Independent adversaries favor opposing arms. Pure best-average selection
     // would take a catastrophic 100-damage risk; minimax takes the balanced arm.
     float risk[4][5] = {{0,0,0,0,100}, {30,30,30,30,30}, {90,90,90,90,90}, {31,31,31,31,31}};
     int choices[4]{}; unsigned rng = 12345;
-    for (int i = 0; i < 4096; ++i) { rng = rng * 1664525u + 1013904223u; ++choices[Robust_Action(risk,rng,1)]; }
+    for (int i = 0; i < 4096; ++i) { rng = rng * 1664525u + 1013904223u; ++choices[Robust_Action(risk,rng,0)]; }
     assert(!choices[0] && !choices[2] && choices[1] > 500 && choices[3] > 500);
+    for (int learned = 0; learned < 4; ++learned) {
+        float flat[4][5] = {};
+        for (int a = 0; a < 4; ++a) for (int m = 0; m < 5; ++m) flat[a][m] = 20.f + a * .1f;
+        for (unsigned i = 0; i < 64; ++i) assert(Robust_Action(flat,i,learned) == learned);
+    }
+    assert(Robust_Action(risk,1,1) == 1); // learned action is already best
     // Hand-calculated legacy damage/armor reference values, including two walls.
     assert(Penetration_Math::Falloff(100,.5f,500) == 50.f);
     assert(Penetration_Math::Falloff(Penetration_Math::Falloff(100,.5f,500),.5f,1000) == 12.5f);
@@ -61,13 +120,7 @@ int main() {
     assert(Penetration_Math::Material_Trusted('F',true,false)); // flesh is the target, not an unknown wall
     assert(!Penetration_Math::Material_Trusted('F',false,false));
     assert(Penetration_Math::Material_Trusted(0,false,true));
-    Penetration_Math::Command_Trace_Cache<int, 2> cache;
-    float from[3] = {0,0,0}, to[3] = {100,0,0}; int result = -1, prop = 0;
-    cache.Store(from,to,nullptr,10); assert(cache.Find(from,to,nullptr,result) && result == 10);
-    assert(!cache.Find(from,to,&prop,result)); // reverse trace with a different excluded prop
-    to[1] = .001f; assert(!cache.Find(from,to,nullptr,result)); to[1] = 0;
-    cache.Reset(); assert(!cache.Find(from,to,nullptr,result)); // door state cannot cross a command
-    cache.Store(from,to,&prop,20); assert(cache.Find(from,to,&prop,result) && result == 20);
+    // v7.6.33: the per-command world-trace cache was removed (it never repeated a ray); nothing to check here.
     // Memory fixture exercises the same runtime snapshot guard, early return,
     // and order independence, with unrelated entity bytes kept intact.
     alignas(16) std::array<unsigned char, 4200> entity{};

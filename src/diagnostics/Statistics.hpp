@@ -1471,8 +1471,19 @@ void Statistics_Finalize_Shot()
 				if (Statistics_Shot.Impact == 1 || Statistics_Shot.Damage != 0)
 				{
 					float Taken = (float)min(Statistics_Shot.Damage, Statistics_Shot.Target_Health <= 0 ? 100 : Statistics_Shot.Target_Health);
-					if (auto* Result = Weapon_Aim_Results.Find(Statistics_Shot.Weapon_Aim_Key, Statistics_Shot.Target))
+					if (auto* Result = Weapon_Aim_Results.Find(Statistics_Shot.Weapon_Aim_Key, Statistics_Shot.Target)) {
 						Result->Observe(Statistics_Shot.Body != 0, Taken, Statistics_Shot.Head != 0 && Statistics_Shot.Damage != 0, Statistics_Shot.Killed != 0);
+                        if (!Statistics_Shot.Body && Statistics_Shot.Has_Angle && Statistics_Shot.Record_Path && !Statistics_Shot.Frozen && !Statistics_Shot.Override
+                            && Statistics_Shot.Resolver_Revision == Bruteforce_Angles_Revision
+                            && Result->Shot_Yield.Observe(Statistics_Shot.Target_Pitch_Used,Statistics_Shot.Angle_Index,
+                                Statistics_Shot.Wall != 0,Statistics_Shot.Predicted_Damage,
+                                Statistics_Shot.Target_Health > 0 ? (float)Statistics_Shot.Target_Health : 100.f,
+                                Taken,Statistics_Shot.Head != 0 && Statistics_Shot.Damage > 0,true))
+                            Statistics_Log("SHOT YIELD -> #%d | angle %.1f pitch %.1f wall %d | head conversion factor %.2f path damage factor %.2f | registered outcome; no claim about miss cause",
+                                Statistics_Shot.Target,Statistics_Shot.Angle,Statistics_Shot.Target_Pitch_Used,Statistics_Shot.Wall,
+                                Result->Shot_Yield.Pose_Factor(Statistics_Shot.Target_Pitch_Used,Statistics_Shot.Angle_Index,Statistics_Shot.Wall != 0),
+                                Result->Shot_Yield.Damage_Factor(Statistics_Shot.Target_Pitch_Used,Statistics_Shot.Wall != 0,Statistics_Shot.Angle_Index));
+                    }
 
 					if (Statistics_Shot.Body == 1)
 					{
@@ -1576,7 +1587,7 @@ void Statistics_Finalize_Shot()
 
 	snprintf(Pitch_Arm_Text, sizeof(Pitch_Arm_Text), " (pitch arm: aimed as %.0f)", Statistics_Shot.Target_Pitch_Used);
 
-	Statistics_Log("MY SHOT    -> %s (#%d) | aim %s%s%s | resolver angle %s%s | %s | his pitch %.2f%s | his choke %d, moved %.0f units%s, %s record | ping %.0f ms | interp %.0f ms | tick delta %d | distance %.0f | me: speed %.0f, %s%s", Name, Statistics_Shot.Target, Statistics_Shot.Body == 1 ? "BODY" : "head", Lethal_Text, Wall_Text, Angle_Text, Statistics_Shot.Memorized == 1 ? " (memorized)" : "", Result, Statistics_Shot.Target_Pitch, Statistics_Shot.Target_Pitch_Arm != 0 ? Pitch_Arm_Text : (Statistics_Shot.Target_Pitch_Resolved == 1 ? " (fake, resolved to 90)" : ""), Statistics_Shot.Target_Choked_Ticks, Statistics_Shot.Target_Update_Distance, Statistics_Shot.Target_Update_Distance > 64.f ? " (his lagcomp BROKEN)" : "", Record_Text, Statistics_Shot.Latency * 1000.f, Statistics_Shot.Interpolation * 1000.f, Statistics_Shot.Backtrack, Statistics_Shot.Distance, Statistics_Shot.My_Speed, Statistics_Shot.My_Air == 1 ? "in air" : "on ground", Lag_Text);
+	Statistics_Log("MY SHOT    -> %s (#%d) | aim %s%s%s | resolver angle %s%s | %s | his pitch %.2f%s | his choke %d, moved %.0f units%s, %s record | ping %.0f ms | interp %.0f ms | tick delta %d | distance %.0f | me: speed %.0f, %s%s | serial %d", Name, Statistics_Shot.Target, Statistics_Shot.Body == 1 ? "BODY" : "head", Lethal_Text, Wall_Text, Angle_Text, Statistics_Shot.Memorized == 1 ? " (memorized)" : "", Result, Statistics_Shot.Target_Pitch, Statistics_Shot.Target_Pitch_Arm != 0 ? Pitch_Arm_Text : (Statistics_Shot.Target_Pitch_Resolved == 1 ? " (fake, resolved to 90)" : ""), Statistics_Shot.Target_Choked_Ticks, Statistics_Shot.Target_Update_Distance, Statistics_Shot.Target_Update_Distance > 64.f ? " (his lagcomp BROKEN)" : "", Record_Text, Statistics_Shot.Latency * 1000.f, Statistics_Shot.Interpolation * 1000.f, Statistics_Shot.Backtrack, Statistics_Shot.Distance, Statistics_Shot.My_Speed, Statistics_Shot.My_Air == 1 ? "in air" : "on ground", Lag_Text, Statistics_Shot.Serial);
     if (Statistics_Shot.Shift_Id)
     {
         Statistics_Log("SHIFT SHOT RESULT -> session %u shift %d ordinal %d | serial %d | serialized %d | %s | model epoch %u current %d",
@@ -1884,7 +1895,7 @@ __int8 Statistics_Has_Events(Statistics_Shot_Structure* Shot)
 // known yet. Each counts as a miss until it is (a shot that already has its head hit doesn't; at most a second old,
 // so a shot the server never ran stops counting on its own).
 
-void Bruteforce_Pending_Counts(__int32 Player_Number, __int32 Context, float* Pending_Counts, float* Context_Counts, __int32 Count)
+void Bruteforce_Pending_Counts(__int32 Player_Number, __int32 Context, float* Pending_Counts, float* Context_Counts, __int32 Count, float Applied_Pitch)
 {
 	float Now = (*(Global_Variables_Structure**)607726732)->Real_Time;
 
@@ -1902,8 +1913,9 @@ void Bruteforce_Pending_Counts(__int32 Player_Number, __int32 Context, float* Pe
 		{
 			continue;
 		}
-        const float Current_Pitch = Pitch_Arm_Candidate(Players_Data[Player_Number].Network_Pitch,
-            Pitch_Arm_Current(&Players_Data[Player_Number]));
+        const float Current_Pitch = Applied_Pitch == 1000.f
+            ? Pitch_Arm_Candidate(Players_Data[Player_Number].Network_Pitch, Pitch_Arm_Current(&Players_Data[Player_Number]))
+            : Applied_Pitch;
         if (!Resolver_Pose_Evidence::Same_Pose(Shot->Target_Pitch_Used, Current_Pitch)) continue;
 
 		auto Reason = Boost_Combat_Policy::Classify_Miss(Shot->Extrapolated, Shot->Stale,
@@ -2503,6 +2515,12 @@ __int32 Statistics_Perf_Spikes[2];
 
 float Statistics_Perf_Last_Spike_Real_Time;
 
+// v7.6.33: the real time of the last connection or level change (V7 SESSION, Write_Events.hpp) or disconnect
+// (Shutdown.hpp). Both v7.6.32 spikes over 50 ms came there (56 ms at the 19:26:24 level change, 77 ms at quit)
+// and none during play, so SPIKE lines within 3 s of one say so.
+
+float Statistics_Transition_Real_Time = -100.f;
+
 double Statistics_Perf_Now()
 {
 	static LARGE_INTEGER Frequency;
@@ -2602,7 +2620,10 @@ void Statistics_Perf_Tick(__int8 In_Front)
 		{
 			Statistics_Perf_Last_Spike_Real_Time = Global_Variables->Real_Time;
 
-			Statistics_Log("SPIKE      -> frame took %.0f ms | cheat this tick: Copy_Command %.2f ms (aim scan %.2f ms), Move %.2f ms, ESP %.2f ms | game window in front: %s", Frame_Time * 1000.f, Statistics_Perf_Last[Statistics_Perf_Copy_Command], Statistics_Perf_Last[Statistics_Perf_Scan], Statistics_Perf_Last[Statistics_Perf_Move], Statistics_Perf_Last[Statistics_Perf_Visuals], In_Front == 1 ? "yes" : "no");
+			const float Since_Transition = Global_Variables->Real_Time - Statistics_Transition_Real_Time;
+			const bool Transition = Since_Transition >= 0.f && Since_Transition <= 3.f;
+
+			Statistics_Log("SPIKE      -> frame took %.0f ms%s | cheat this tick: Copy_Command %.2f ms (aim scan %.2f ms), Move %.2f ms, ESP %.2f ms | game window in front: %s", Frame_Time * 1000.f, Transition ? " | during connection or level change" : "", Statistics_Perf_Last[Statistics_Perf_Copy_Command], Statistics_Perf_Last[Statistics_Perf_Scan], Statistics_Perf_Last[Statistics_Perf_Move], Statistics_Perf_Last[Statistics_Perf_Visuals], In_Front == 1 ? "yes" : "no");
 		}
 	}
 

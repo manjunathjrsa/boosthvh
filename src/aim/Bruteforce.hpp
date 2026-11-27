@@ -357,7 +357,7 @@ void Bruteforce_Learn(__int32 Player_Number, float Angle, __int8 Head_Hit, __int
 // the burst (16 of 31 with three more assumed misses still beats 4 of 14), and with nothing known every shot in
 // flight pushes its angle down, so the burst walks through the list as before.
 
-void Bruteforce_Pending_Counts(__int32 Player_Number, __int32 Context, float* Pending, float* Context_Pending, __int32 Count);
+void Bruteforce_Pending_Counts(__int32 Player_Number, __int32 Context, float* Pending, float* Context_Pending, __int32 Count, float Applied_Pitch = 1000.f);
 
 __int32 Bruteforce_Next_Angle(__int32 Player_Number, __int32 Current, __int8 Include_Current = 0)
 {
@@ -696,6 +696,8 @@ void Bruteforce_Bind_Name(__int32 Player_Number)
 
 // On disk: Compitator_Ware_Resolver.bin next to the .cpl (header, then the entries as they are in memory)
 
+constexpr const wchar_t* Bruteforce_Memory_File_Name = L"Compitator_Ware_Resolver.bin";
+
 struct Bruteforce_Memory_File_Header
 {
 	unsigned __int32 Magic;
@@ -713,7 +715,7 @@ struct Bruteforce_Memory_File_Header
 
 constexpr unsigned __int32 Bruteforce_Memory_Magic = 0x31524D57;
 
-__int8 Bruteforce_Memory_Path(wchar_t* Path, DWORD Size)
+__int8 Bruteforce_Memory_Path(wchar_t* Path, DWORD Size, const wchar_t* File_Name)
 {
 	HMODULE Module = nullptr;
 
@@ -738,7 +740,7 @@ __int8 Bruteforce_Memory_Path(wchar_t* Path, DWORD Size)
 
 	Separator[1] = 0;
 
-	return wcsncat_s(Path, Size, L"Compitator_Ware_Resolver.bin", _TRUNCATE) == 0;
+	return wcsncat_s(Path, Size, File_Name, _TRUNCATE) == 0;
 }
 
 void Bruteforce_Memory_Save_File()
@@ -752,12 +754,17 @@ void Bruteforce_Memory_Save_File()
 
 	wchar_t Path[MAX_PATH];
 
-	if (Bruteforce_Memory_Path(Path, MAX_PATH) == 0)
+	wchar_t Temporary[MAX_PATH + 8];
+
+	if (Bruteforce_Memory_Path(Path, MAX_PATH, Bruteforce_Memory_File_Name) == 0 || swprintf_s(Temporary, L"%ls.tmp", Path) < 0)
 	{
 		return;
 	}
 
-	HANDLE File = CreateFileW(Path, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+	// Written beside the history and moved over it only when complete: a write cut short (disk full, the process
+	// ending) used to leave a truncated history in place of the old one
+
+	HANDLE File = CreateFileW(Temporary, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
 
 	if (File == INVALID_HANDLE_VALUE)
 	{
@@ -768,20 +775,28 @@ void Bruteforce_Memory_Save_File()
 
 	__builtin_memcpy(Header.Angles_Text, Bruteforce_Angles_Text, sizeof(Header.Angles_Text));
 
-	DWORD Written = 0;
+	const DWORD Body = sizeof(Bruteforce_Memory_Structure) * Bruteforce_Memory_Count;
 
-	WriteFile(File, &Header, sizeof(Header), &Written, nullptr);
+	DWORD Header_Written = 0, Body_Written = 0;
 
-	WriteFile(File, Bruteforce_Memory, sizeof(Bruteforce_Memory_Structure) * Bruteforce_Memory_Count, &Written, nullptr);
+	const bool Complete = WriteFile(File, &Header, sizeof(Header), &Header_Written, nullptr) != 0 && Header_Written == sizeof(Header)
+		&& WriteFile(File, Bruteforce_Memory, Body, &Body_Written, nullptr) != 0 && Body_Written == Body;
 
 	CloseHandle(File);
+
+	if (!Complete || MoveFileExW(Temporary, Path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) == 0)
+	{
+		DeleteFileW(Temporary);
+	}
 }
 
 void Bruteforce_Memory_Load_File()
 {
+	const wchar_t* File_Name = Bruteforce_Memory_File_Name;
+
 	wchar_t Path[MAX_PATH];
 
-	if (Bruteforce_Memory_Path(Path, MAX_PATH) == 0)
+	if (Bruteforce_Memory_Path(Path, MAX_PATH, File_Name) == 0)
 	{
 		return;
 	}
@@ -797,13 +812,18 @@ void Bruteforce_Memory_Load_File()
 
 	DWORD Read = 0;
 
-	if (ReadFile(File, &Header, sizeof(Header), &Read, nullptr) != 0 && Read == sizeof(Header))
+	LARGE_INTEGER File_Size = { };
+
+	if (GetFileSizeEx(File, &File_Size) != 0 && ReadFile(File, &Header, sizeof(Header), &Read, nullptr) != 0 && Read == sizeof(Header))
 	{
 		Header.Angles_Text[sizeof(Header.Angles_Text) - 1] = 0;
 
-		// Matching layout and angle prefix preserve every existing index when hypotheses are appended.
+		// Matching layout and angle prefix preserve every existing index when hypotheses are appended. The size must
+		// be exactly the header and Count entries: entries of another size would be read misaligned.
 
-		if (Header.Magic == Bruteforce_Memory_Magic && Header.Version == 1 && Header.Maximum_Angles == Bruteforce_Maximum_Angles && Header.Contexts == Bruteforce_Contexts && Header.Count > 0 && Header.Count <= Bruteforce_Memory_Size && Resolver_Angles_Prefix_Compatible(Header.Angles_Text, Bruteforce_Angles_Text))
+		if (Header.Magic == Bruteforce_Memory_Magic && Header.Version == 1 && Header.Maximum_Angles == Bruteforce_Maximum_Angles && Header.Contexts == Bruteforce_Contexts && Header.Count > 0 && Header.Count <= Bruteforce_Memory_Size
+			&& File_Size.QuadPart == (LONGLONG)sizeof(Header) + (LONGLONG)sizeof(Bruteforce_Memory_Structure) * Header.Count
+			&& Resolver_Angles_Prefix_Compatible(Header.Angles_Text, Bruteforce_Angles_Text))
 		{
 			DWORD Wanted = sizeof(Bruteforce_Memory_Structure) * Header.Count;
 
@@ -820,7 +840,7 @@ void Bruteforce_Memory_Load_File()
 					Bruteforce_Memory_Clock = max(Bruteforce_Memory_Clock, Bruteforce_Memory[Index].Last_Used);
 				}
 
-				wprintf(L"[ + ] Resolver memory -> %d players from Compitator_Ware_Resolver.bin\n", Bruteforce_Memory_Count);
+				wprintf(L"[ + ] Resolver memory -> %d players from %ls\n", Bruteforce_Memory_Count, File_Name);
 			}
 		}
 	}

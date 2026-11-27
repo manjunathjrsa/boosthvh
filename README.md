@@ -1,14 +1,30 @@
 # COMPITATOR WARE
 
-Counter-Strike: Source v34 application. Current retained build: **v7.6.25**.
+Counter-Strike: Source v34 application. Current retained build: **v7.6.33**.
 
-This release isolates animation inputs between candidate poses, builds three
-selected yaw poses by default, ranks usable record history, and compares useful
-damage across points and poses. It adds confirmed-contact geometry evidence,
-cooldown preparation, a bounded defensive risk planner, and consistent wall
-tracing with a command-local cache. Three compact status cards replace the large
-telemetry panel, below the top-right watermark. See [changes and validation](CHANGES.md).
-Gameplay gains are unmeasured; old logs do not contain alternative shot outcomes.
+v7.6.33 learns, per opponent, how far the lag-compensation-breaker forecast
+under-counts his packets before a shot runs (0-4 ticks, graded on every forecast
+shot), lets combat shift bursts climb their own size ladder instead of reusing
+the idle-trial window, and stops a single in-air position correction from
+disabling shifting. The 1,940-line aimbot scan is split into phase functions with
+unchanged logic. The world-trace cache, which never repeated a ray, is removed.
+Frame spikes at a level change or quit are labelled as such, and position/velocity
+corrections now log their size. Headshot_Only 1 stays forced.
+
+v7.6.32 charges only the application's own command-hook time to the shared
+2 ms optional-work budget, so the second command of a low-FPS frame no longer
+starts with the budget spent (one-record aim scans, trimmed records, planner
+fallbacks). Head-point preparation now runs until the fire gate opens, and the
+planner/preparation log counters separate their causes.
+
+v7.6.31 uses registered shot conversion to rank head-aim poses and adjust
+wall-shot damage estimates. Evidence is separated by weapon, opponent, applied
+pitch and path. Untried yaw probes and successful alternatives remain available.
+AA side learning now accounts fully for body health damage. Frame budgets,
+final geometry checks and compact HUD cards remain. Client-only estimates cannot
+reveal authoritative server hitboxes or guarantee immunity.
+See [changes and validation](CHANGES.md).
+Gameplay gains for this release have not yet been measured.
 
 ## Layout
 
@@ -33,7 +49,7 @@ Release/        The two retained application binaries and runtime data
 
 ## Retained builds
 
-- [Current application (v7.6.25)](Release/Compitator_Ware.cpl)
+- [Current application (v7.6.33)](Release/Compitator_Ware.cpl)
 - [Best baseline (v7.6.1)](Release/Compitator_Ware_v7_6_1_BEST.cpl)
 
 Keep these two `.cpl` files. The main filename is the current build; build directly

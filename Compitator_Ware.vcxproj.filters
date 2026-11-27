@@ -260,13 +260,25 @@
     <ClInclude Include="src\aim\Combat_Inference.hpp">
       <Filter>src\aim</Filter>
     </ClInclude>
+    <ClInclude Include="src\aim\Shot_Yield.hpp">
+      <Filter>src\aim</Filter>
+    </ClInclude>
     <ClInclude Include="src\aim\Penetration_Math.hpp">
       <Filter>src\aim</Filter>
+    </ClInclude>
+    <ClInclude Include="src\anti_aim\Defense_Game.hpp">
+      <Filter>src\anti_aim</Filter>
     </ClInclude>
     <ClInclude Include="src\anti_aim\Defense_Planner.hpp">
       <Filter>src\anti_aim</Filter>
     </ClInclude>
     <ClInclude Include="src\prediction\Animation_Snapshot.hpp">
+      <Filter>src\prediction</Filter>
+    </ClInclude>
+    <ClInclude Include="src\core\Frame_Work.hpp">
+      <Filter>src\core</Filter>
+    </ClInclude>
+    <ClInclude Include="src\prediction\Arrival_Calibration.hpp">
       <Filter>src\prediction</Filter>
     </ClInclude>
   </ItemGroup>

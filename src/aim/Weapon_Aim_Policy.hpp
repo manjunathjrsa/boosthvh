@@ -1,4 +1,5 @@
 #pragma once
+#include "Shot_Yield.hpp"
 #include <cstdint>
 #include <algorithm>
 
@@ -8,6 +9,7 @@ struct Weapon_Aim_Result
     float Body_Shots = 0.f, Body_Damage = 0.f;
     int Head_Misses = 0;
     float Head_Contact_Damage = 0.f;
+    Shot_Yield_Evidence Shot_Yield;
     constexpr void Observe(bool body, float damage, bool head_hit, bool killed)
     {
         if (killed || head_hit) Head_Misses = 0;

@@ -18,6 +18,7 @@ void __thiscall Redirected_Write_Events(void* Unknown_Parameter_1, void* Unknown
     V7_Manual_Direction = 0; V7_Invert = V7_Damage_Active = V7_Body_Active = false;
     for (auto& weapon : V7_Weapons) weapon.Observed_Cycle = 0.f;
     Statistics_Log("V7 SESSION -> %u | raw network samples, pending shots, model epochs and shift observations reset", V7_Session);
+    Statistics_Transition_Real_Time = (*(Global_Variables_Structure**)607726732)->Real_Time;
     __builtin_memset(V7_Model_Epoch, 0, sizeof(V7_Model_Epoch));
     for (auto& sequence : Combat_Resolver_Sequences) sequence = {};
     __builtin_memset(V7_Model_Headers, 0, sizeof(V7_Model_Headers));

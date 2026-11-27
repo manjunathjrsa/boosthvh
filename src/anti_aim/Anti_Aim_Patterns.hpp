@@ -37,6 +37,11 @@ inline void Anti_Aim_Defense_Profile(Anti_Aim_Pattern_Config& config, int arm, f
     config.Maximum_Desync = arm == 1 ? maximum : arm == 2 ? middle : interior;
 }
 
+inline float Anti_Aim_Sampled_Magnitude(const Anti_Aim_Pattern_Config& config, unsigned int random) {
+    const float low = std::clamp(config.Minimum_Desync, 0.f, 90.f), high = std::clamp(config.Maximum_Desync, low, 90.f);
+    return std::clamp(low + (high - low) * (random / 4294967295.0f), low, high);
+}
+
 inline float Anti_Aim_Bounded(float value, float fallback, float low, float high)
 {
     return Combat_Angle_Finite(value) ? std::clamp(value, low, high) : fallback;
@@ -63,10 +68,11 @@ struct Anti_Aim_Patterns
     float Held_Desync = 0.f;
     float Held_Pitch = 0.f;
     int Desync_Commands = 0;
+    bool Last_Choke_Guided = false;
     unsigned int Remaining_Yaws = 0;
     int Previous_Yaw = -1;
 
-    void Reset() { Active = false; Groups = 0; Remaining_Yaws = 0; Previous_Yaw = -1; Adaptive_Arm = -1; Adaptive_Family = 0; Applied_Yaw_Mode = 0; Held_Desync = 0.f; Held_Pitch = 0.f; Desync_Commands = 0; }
+    void Reset() { Active = false; Groups = 0; Remaining_Yaws = 0; Previous_Yaw = -1; Adaptive_Arm = -1; Adaptive_Family = 0; Applied_Yaw_Mode = 0; Held_Desync = 0.f; Held_Pitch = 0.f; Desync_Commands = 0; Last_Choke_Guided = false; }
     void Interrupt() { Active = false; }
     bool Begins(unsigned int command, int choked) const
     {
@@ -82,6 +88,7 @@ struct Anti_Aim_Patterns
             Applied_Yaw_Mode = config.Yaw_Mode;
             Held_Desync = 0.f;
             Desync_Commands = 0;
+            Last_Choke_Guided = false;
             const float range = Anti_Aim_Bounded(config.Yaw_Range, 25.f, 0.f, 180.f);
             const float step = Anti_Aim_Bounded(config.Spin_Step, 35.f, -180.f, 180.f);
             const unsigned int phase = Groups++;
@@ -126,7 +133,8 @@ struct Anti_Aim_Patterns
             {
                 case 1: Desync_Magnitude = (phase & 1u) ? high : low; break;
                 case 2: Desync_Magnitude = low + (high - low) * (phase % 3u) * .5f; break;
-                case 3: Desync_Magnitude = low + (high - low) * (random_desync / 4294967295.0f); break;
+                case 3: { auto bounded = config; bounded.Minimum_Desync = low; bounded.Maximum_Desync = high;
+                    Desync_Magnitude = Anti_Aim_Sampled_Magnitude(bounded, random_desync); break; }
                 case 4: Desync_Magnitude = low + (high - low) * (phase % 4u) / 3.f; break;
                 case 5: Desync_Magnitude = phase % 3u == 0 ? high : low; break;
                 default: Desync_Magnitude = -1.f; break;
