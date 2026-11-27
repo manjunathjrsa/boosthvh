@@ -39,12 +39,23 @@ float Pitch_Arm_Candidate(float Network_Pitch, __int32 Arm)
 	return std::clamp(Network_Pitch > 180.f ? Network_Pitch - 360.f : Network_Pitch, -90.f, 90.f);
 }
 
-// The slot of this network value, or -1 (Create 1: take the least recently seen one for it)
+void Statistics_Log(const char* Format, ...);
+
+// A slot holding something learned: a tried alternative arm, or a failed trial and its lock (v7.6.24)
+
+bool Pitch_Slot_Learned(const Player_Data_Structure* Player_Data, __int32 Index)
+{
+	const auto& Trial = Player_Data->Pitch_Slot_Trial[Index];
+
+	return Player_Data->Pitch_Slot_Seen[Index] != 0
+		&& (Player_Data->Pitch_Slot_Arm[Index] != 0 || Trial.Failures > 0 || Trial.Locked > 0);
+}
+
+// The slot of this network value, or -1 (Create 1: take the least recently seen one without a learned arm for it,
+// Combat_Pitch_Replace)
 
 __int32 Pitch_Arm_Slot(Player_Data_Structure* Player_Data, float Network_Pitch, __int8 Create)
 {
-	__int32 Oldest = 0;
-
 	for (__int32 Index = 0; Index != Pitch_Slot_Count; Index += 1)
 	{
 		if (Player_Data->Pitch_Slot_Seen[Index] != 0 && Pitch_Key_Matches(Player_Data->Pitch_Slot_Key[Index], Network_Pitch))
@@ -58,16 +69,22 @@ __int32 Pitch_Arm_Slot(Player_Data_Structure* Player_Data, float Network_Pitch, 
 
 			return Index;
 		}
-
-		if (Player_Data->Pitch_Slot_Seen[Index] < Player_Data->Pitch_Slot_Seen[Oldest])
-		{
-			Oldest = Index;
-		}
 	}
 
 	if (Create == 0)
 	{
 		return -1;
+	}
+
+	const __int32 Oldest = Combat_Pitch_Replace(Pitch_Slot_Count,
+		[&](int Index) { return Player_Data->Pitch_Slot_Seen[Index]; },
+		[&](int Index) { return Pitch_Slot_Learned(Player_Data, Index); });
+
+	if (Pitch_Slot_Learned(Player_Data, Oldest))
+	{
+		Statistics_Log("PITCH SLOT REPLACED -> #%d | all %d slots hold learned arms: dropped pitch %.2f (arm %d, failed trials %d) for new pitch %.2f",
+			(int)(Player_Data - Players_Data), Pitch_Slot_Count, Player_Data->Pitch_Slot_Key[Oldest],
+			Player_Data->Pitch_Slot_Arm[Oldest], Player_Data->Pitch_Slot_Trial[Oldest].Failures, Network_Pitch);
 	}
 
 	Player_Data->Pitch_Slot_Clock += 1;

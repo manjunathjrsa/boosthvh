@@ -66,6 +66,7 @@ void __thiscall Redirected_Write_Events(void* Unknown_Parameter_1, void* Unknown
     Statistics_Have_Submitted_Origin = false;
     Defense_Side_Results.Reset();
     __builtin_memset(Shots_At_Me, 0, sizeof(Shots_At_Me));
+    for (auto& Cadence : Enemy_Fire_Cadence) Cadence = {};
     Circle_Strafe_Was_Down = 0;
 	for (int Number = 1; Number < 65; ++Number) Prediction_Check_Reset(Number);
 

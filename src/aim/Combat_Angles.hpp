@@ -98,6 +98,23 @@ constexpr int Combat_Pitch_Next_Arm(float baseline, int current)
 
 constexpr int Pitch_Slot_Count = 8;
 
+// v7.6.24: a new pitch value replaces the least recently seen slot that holds nothing learned. Each shot of his
+// sends a new real pitch, and taking the oldest slot outright could drop the slot of his held fake pitch with its
+// tried arm and failed-trial lock (26 Nov 23:34:51 and 23:38:38: 88.99 switched to -90 twice, no revert between).
+// With nothing learned anywhere this is the old rule (first slot with the lowest Seen); with everything learned
+// the oldest slot still goes.
+template <typename Seen, typename Learned>
+constexpr int Combat_Pitch_Replace(int count, Seen seen, Learned learned)
+{
+    int oldest = 0, oldest_free = -1;
+    for (int index = 0; index < count; ++index)
+    {
+        if (seen(index) < seen(oldest)) oldest = index;
+        if (!learned(index) && (oldest_free < 0 || seen(index) < seen(oldest_free))) oldest_free = index;
+    }
+    return oldest_free >= 0 ? oldest_free : oldest;
+}
+
 // Exact head-only equivalent of a nearest-hitbox sweep. Head misses need no
 // body intersections; hits retain the original hitbox-order rule for ties.
 template <typename Group, typename Intersect>

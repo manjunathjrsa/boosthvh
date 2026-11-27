@@ -212,3 +212,76 @@ struct Combat_Resolver_Feedback
             && (!Has_Success || (serial != Last_Success && serial - Last_Success < 0x80000000u));
     }
 };
+
+// v7.6.24 record maintenance order. Only the first visit runs without a budget check, so it is the one build a
+// command is sure of. It goes to the aimed target, unless another target's new update has waited
+// Combat_Record_Starve_Limit commands in a row and the aimed one was not left waiting last command: then that
+// target takes the first visit and the aimed one comes second. When one build alone overruns the budget, the
+// aimed target is still built at least every other command and the others take turns, longest waiting first
+// (before, a first visit pinned to list index 0 built 100 / 0 / 0 over three such targets). The rest follow by
+// commands waited (most first), then when each was last built (oldest first), ties in list order.
+// At most 64 entries; returns how many were ordered.
+constexpr int Combat_Record_Starve_Limit = 2;
+
+// The aimed target is the first one the aimbot can scan (Valid), not list index 0: the list is sorted by
+// priority, threat and value, and the scan skips a target outside the record window. None valid: index 0.
+template <typename Valid>
+constexpr int Combat_Record_Aimed(int count, Valid valid)
+{
+    if (count > 64) count = 64;
+    for (int index = 0; index < count; ++index) if (valid(index)) return index;
+    return 0;
+}
+
+template <typename Waited, typename Key>
+constexpr int Combat_Record_Order(int count, int aimed, Waited waited, Key key, int* order)
+{
+    if (count <= 0) return 0;
+    if (count > 64) count = 64;
+    if (aimed < 0 || aimed >= count) aimed = 0;
+    const auto before = [&](int x, int y) { return waited(x) != waited(y) ? waited(x) > waited(y) : key(x) < key(y); };
+    order[0] = aimed;
+    int size = 1;
+    for (int index = 0; index < count; ++index)
+    {
+        if (index == aimed) continue;
+        int at = size;
+        while (at > 1 && before(index, order[at - 1])) { order[at] = order[at - 1]; --at; }
+        order[at] = index;
+        ++size;
+    }
+    if (size > 1 && waited(aimed) == 0 && waited(order[1]) >= Combat_Record_Starve_Limit)
+    {
+        order[0] = order[1];
+        order[1] = aimed;
+    }
+    return size;
+}
+
+// v7.6.24: per-enemy weapon_fire arrival summary, one log line per enemy per 10 s instead of one per shot.
+// A negative gap is a first event or a reset; zero means several events arrived in one batch.
+struct Combat_Fire_Cadence
+{
+    int Events = 0, Batched = 0, Spaced = 0, First = 0;
+    float Gap_Sum = 0.f, Gap_Min = 0.f, Next_Log = 0.f;
+    constexpr void Observe(float gap_ms)
+    {
+        ++Events;
+        if (gap_ms < 0.f) ++First;
+        else if (gap_ms == 0.f) ++Batched;
+        else
+        {
+            Gap_Min = Spaced == 0 || gap_ms < Gap_Min ? gap_ms : Gap_Min;
+            Gap_Sum += gap_ms;
+            ++Spaced;
+        }
+    }
+    constexpr bool Due(float now) const { return Events > 0 && (now >= Next_Log || now < Next_Log - 20.f); }
+    constexpr float Mean() const { return Spaced ? Gap_Sum / Spaced : 0.f; }
+    constexpr void Logged(float now)
+    {
+        const float next = now + 10.f;
+        *this = {};
+        Next_Log = next;
+    }
+};

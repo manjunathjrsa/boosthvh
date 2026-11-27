@@ -149,9 +149,11 @@ struct Shot_At_Me_Structure
 
 Shot_At_Me_Structure Shots_At_Me[65];
 
+Combat_Fire_Cadence Enemy_Fire_Cadence[65];
+
 void Event_Reset_Incoming_Shot(int Number)
 {
-    if (Number > 0 && Number < 65) Shots_At_Me[Number] = {};
+    if (Number > 0 && Number < 65) { Shots_At_Me[Number] = {}; Enemy_Fire_Cadence[Number] = {}; }
 }
 
 void Note_Shot_At_Me(__int32 Enemy, __int8 Hurt, float Distance, bool Head = false, int Damage = 0, bool Fatal = false)
@@ -699,14 +701,24 @@ void Event_Processor_Handle(void* Event)
                         const float Previous = Players_Data[Shooter_Number].Fire_Real_Time;
                         const bool Has_Previous = Previous > 0.f && Now >= Previous;
                         const float Gap = Has_Previous ? (Now - Previous) * 1000.f : -1.f;
-                        void** Table = *(void***)Event;
-                        if (Table[1] == (void*)537579280 && Table[6] == (void*)537579136)
+                        // v7.6.24: one summary per enemy per 10 s (Combat_Fire_Cadence); v7.6.23 wrote a line per
+                        // shot, 275 lines in an 8-minute session against 35 shots at me.
+                        auto& Cadence = Enemy_Fire_Cadence[Shooter_Number];
+                        Cadence.Observe(Gap);
+                        if (Cadence.Due(Now))
                         {
-                            using Get_String = const char*(__thiscall*)(void*, const char*, const char*);
-                            const char* Weapon_Name = Get_String(Table[8])(Event, "weapon", "unknown");
-                            Statistics_Log("ENEMY FIRE CADENCE -> #%d | weapon %s | event arrival gap %.0f ms | %s | arrival timing is not server shot timing",
-                                Shooter_Number, Weapon_Name ? Weapon_Name : "unknown", Gap,
-                                !Has_Previous ? "first/reset" : Gap == 0.f ? "batched events" : "separate arrivals");
+                            const char* Weapon_Name = "unknown";
+                            void** Table = *(void***)Event;
+                            if (Table[1] == (void*)537579280 && Table[6] == (void*)537579136)
+                            {
+                                using Get_String = const char*(__thiscall*)(void*, const char*, const char*);
+                                const char* Read_Name = Get_String(Table[8])(Event, "weapon", "unknown");
+                                if (Read_Name) Weapon_Name = Read_Name;
+                            }
+                            Statistics_Log("ENEMY FIRE CADENCE -> #%d | weapon %s | %d fire events: %d separate arrivals (min gap %.0f ms, mean %.0f ms), %d batched, %d first/reset | arrival timing is not server shot timing",
+                                Shooter_Number, Weapon_Name, Cadence.Events, Cadence.Spaced, Cadence.Gap_Min, Cadence.Mean(),
+                                Cadence.Batched, Cadence.First);
+                            Cadence.Logged(Now);
                         }
                         Players_Data[Shooter_Number].Fire_Real_Time = Now;
 					}

@@ -111,11 +111,21 @@ bool Bruteforce_Yaw_Ready(int Number, int State)
     return Total >= 6.f;
 }
 
+extern __int32 Bruteforce_Angles_Count;
+
+// The opponent's head rate pooled over every angle: the prior of an angle he has no shots at yet (v7.6.24)
+
+float Bruteforce_Pooled_Prior(int Number)
+{
+    return Boost_Combat_Policy::Resolver_Pooled_Prior(Bruteforce_Angle_Shots[Number], Bruteforce_Angle_Head_Hits[Number],
+        std::clamp(Bruteforce_Angles_Count, 0, Bruteforce_Maximum_Angles));
+}
+
 float Bruteforce_Resolver_Mean(int Number, int Context, int State, int Index, float Applied_Pitch = 1000.f)
 {
     float Prior = Boost_Combat_Policy::Resolver_Mean(Bruteforce_Angle_Shots[Number][Index],
         Bruteforce_Angle_Head_Hits[Number][Index], Bruteforce_Context_Shots[Number][Context][Index],
-        Bruteforce_Context_Head_Hits[Number][Context][Index]);
+        Bruteforce_Context_Head_Hits[Number][Context][Index], Bruteforce_Pooled_Prior(Number));
     State = std::clamp(State, 0, 3);
     if (Bruteforce_Yaw_Ready(Number, State))
         Prior = (Bruteforce_Yaw_Hits[Number][State][Index] + 4.f * Prior)
@@ -371,6 +381,8 @@ __int32 Bruteforce_Next_Angle(__int32 Player_Number, __int32 Current, __int8 Inc
 
 	float Best_Score = -1.f;
 
+	const float Pooled_Prior = Bruteforce_Pooled_Prior(Player_Number);
+
 	for (__int32 Step = 1; Step != Bruteforce_Angles_Count + Include_Current; Step += 1)
 	{
 		__int32 Index = (Current + Step) % Bruteforce_Angles_Count;
@@ -378,12 +390,13 @@ __int32 Bruteforce_Next_Angle(__int32 Player_Number, __int32 Current, __int8 Inc
 		float Shots = Bruteforce_Angle_Shots[Player_Number][Index] + Pending[Index];
 
 		float Score = Boost_Combat_Policy::Resolver_Score(Shots, Bruteforce_Angle_Head_Hits[Player_Number][Index],
-			Bruteforce_Context_Shots[Player_Number][Context][Index] + Context_Pending[Index], Bruteforce_Context_Head_Hits[Player_Number][Context][Index], Context_Total);
+			Bruteforce_Context_Shots[Player_Number][Context][Index] + Context_Pending[Index], Bruteforce_Context_Head_Hits[Player_Number][Context][Index], Context_Total,
+			Pooled_Prior);
 
 
         float Context_Mean = Boost_Combat_Policy::Resolver_Mean(Bruteforce_Angle_Shots[Player_Number][Index],
             Bruteforce_Angle_Head_Hits[Player_Number][Index], Bruteforce_Context_Shots[Player_Number][Context][Index],
-            Bruteforce_Context_Head_Hits[Player_Number][Context][Index]);
+            Bruteforce_Context_Head_Hits[Player_Number][Context][Index], Pooled_Prior);
         Score += Bruteforce_Resolver_Mean(Player_Number, Context, Players_Data[Player_Number].Yaw_State, Index) - Context_Mean;
 		if (Score > Best_Score + 1e-4f)
 		{

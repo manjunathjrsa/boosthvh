@@ -247,6 +247,31 @@ int main()
 		Check(Center_Fallback(-INFINITY), "head point: negative infinity returns the exact center");
 	}
 
+	// v7.6.24: an angle with no shots starts at the opponent's pooled head rate, not 0.5.
+	{
+		Check(Boost_Combat_Policy::Resolver_Score(8.f, 4.f, 4.f, 3.f, 12.f) == Boost_Combat_Policy::Resolver_Score(8.f, 4.f, 4.f, 3.f, 12.f, .5f),
+			"pooled prior: default prior is the old Laplace prior");
+		Check(Boost_Combat_Policy::Resolver_Mean(0.f, 0.f, 0.f, 0.f, .25f) == .25f, "pooled prior: an untried angle starts at the pooled rate");
+		const float No_Data[8] = {}, Shots[8] = {10.f}, Hits[8] = {3.f};
+		Check(Boost_Combat_Policy::Resolver_Pooled_Prior(No_Data, No_Data, 8) == .5f, "pooled prior: no data keeps 0.5");
+		const float Pooled = Boost_Combat_Policy::Resolver_Pooled_Prior(Shots, Hits, 8);
+		Check(Pooled > .33f && Pooled < .34f, "pooled prior: 3 heads in 10 shots pools to 4/12");
+		// Known angle 3 of 10, one appended angle with no shots: misses it takes before the known angle is back.
+		auto Exploratory_Misses = [](float Prior) -> int
+		{
+			for (int Misses = 0; Misses < 10; ++Misses)
+			{
+				const float Total = 10.f + Misses;
+				const float New = Boost_Combat_Policy::Resolver_Score((float)Misses, 0.f, (float)Misses, 0.f, Total, Prior);
+				const float Known = Boost_Combat_Policy::Resolver_Score(10.f, 3.f, 10.f, 3.f, Total, Prior);
+				if (New < Known) return Misses;
+			}
+			return 10;
+		};
+		Check(Exploratory_Misses(.5f) == 2, "pooled prior: the old prior spent two misses per appended angle");
+		Check(Exploratory_Misses(Pooled) == 1, "pooled prior: one exploratory miss per appended angle");
+	}
+
 	std::printf("%d checks, %d failures\n", Checks, Failures);
 	return Failures == 0 ? 0 : 1;
 }

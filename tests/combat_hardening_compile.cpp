@@ -380,3 +380,120 @@ constexpr bool Submission_Staging_Window()
     return !pending.Staging(10.2f);
 }
 static_assert(Submission_Staging_Window(), "Unmatched submissions count only while commands are being staged");
+
+// v7.6.24 record maintenance: the aimed target first, then longest waiting, then least recently built (ties in list order).
+constexpr bool Record_Order_Aimed_First()
+{
+    const float built[5] = {5.f, 1.f, 9.f, 0.f, 1.f};
+    int order[64]{};
+    const int count = Combat_Record_Order(5, 0, [](int) { return 0; }, [&](int index) { return built[index]; }, order);
+    return count == 5 && order[0] == 0 && order[1] == 3 && order[2] == 1 && order[3] == 4 && order[4] == 2;
+}
+static_assert(Record_Order_Aimed_First(), "The aimed target is built first, then the least recently built");
+constexpr bool Record_Order_Skipped_Leads()
+{
+    // Targets 1 and 2 were built last command, 3 and 4 were skipped by the budget once.
+    const float built[5] = {10.f, 10.f, 10.f, 4.f, 6.f};
+    const int waited[5] = {0, 0, 0, 1, 1};
+    int order[64]{};
+    Combat_Record_Order(5, 0, [&](int index) { return waited[index]; }, [&](int index) { return built[index]; }, order);
+    return order[0] == 0 && order[1] == 3 && order[2] == 4;
+}
+static_assert(Record_Order_Skipped_Leads(), "A target the budget skipped leads the next command after the aimed one");
+constexpr bool Record_Order_Bounds()
+{
+    int order[64]{};
+    const auto none = [](int) { return 0; };
+    if (Combat_Record_Order(0, 0, none, [](int) { return 0.f; }, order) != 0) return false;
+    if (Combat_Record_Order(1, 0, none, [](int) { return 0.f; }, order) != 1 || order[0] != 0) return false;
+    if (Combat_Record_Order(3, 7, none, [](int) { return 0.f; }, order) != 3 || order[0] != 0) return false;
+    if (Combat_Record_Aimed(0, [](int) { return true; }) != 0) return false;
+    return Combat_Record_Order(70, 0, none, [](int index) { return static_cast<float>(-index); }, order) == 64
+        && order[0] == 0 && order[1] == 63;
+}
+static_assert(Record_Order_Bounds(), "Record order handles empty, single, out-of-range and oversized lists");
+constexpr bool Record_Order_First_Valid()
+{
+    // List index 0 is outside the record window (the aimbot skips it); index 2 is what it scans first.
+    const bool valid[4] = {false, false, true, true};
+    const bool invalid[3] = {};
+    const float built[4] = {1.f, 2.f, 3.f, 0.f};
+    const int aimed = Combat_Record_Aimed(4, [&](int index) { return valid[index]; });
+    if (aimed != 2 || Combat_Record_Aimed(3, [&](int index) { return invalid[index]; }) != 0) return false;
+    int order[64]{};
+    Combat_Record_Order(4, aimed, [](int) { return 0; }, [&](int index) { return built[index]; }, order);
+    return order[0] == 2 && order[1] == 3 && order[2] == 0 && order[3] == 1;
+}
+static_assert(Record_Order_First_Valid(), "The budget's guaranteed build goes to the first valid target, not list index 0");
+constexpr bool Record_Order_Waiting_Swap()
+{
+    const float built[3] = {9.f, 1.f, 2.f};
+    int order[64]{};
+    // Target 1 has waited two commands and the aimed one was built last command: 1 takes the first visit.
+    const int long_wait[3] = {0, 2, 1};
+    Combat_Record_Order(3, 0, [&](int index) { return long_wait[index]; }, [&](int index) { return built[index]; }, order);
+    if (order[0] != 1 || order[1] != 0 || order[2] != 2) return false;
+    // The aimed one was left waiting last command: it keeps the first visit.
+    const int both_wait[3] = {1, 3, 0};
+    Combat_Record_Order(3, 0, [&](int index) { return both_wait[index]; }, [&](int index) { return built[index]; }, order);
+    if (order[0] != 0 || order[1] != 1) return false;
+    // One command of waiting is not enough to displace it.
+    const int short_wait[3] = {0, 1, 1};
+    Combat_Record_Order(3, 0, [&](int index) { return short_wait[index]; }, [&](int index) { return built[index]; }, order);
+    return order[0] == 0 && order[1] == 1 && order[2] == 2;
+}
+static_assert(Record_Order_Waiting_Swap(), "A target waiting two commands takes the guaranteed build from a freshly built aimed target");
+constexpr bool Record_Order_Overload_Shares()
+{
+    // Three targets with a new update every command, and each build alone overruns the budget: only the first
+    // visit is built. With the first visit pinned to the aimed target this was 100 / 0 / 0.
+    int waited[3]{}, builds[3]{}, longest = 0;
+    float built[3]{};
+    for (int command = 1; command <= 100; ++command)
+    {
+        int order[64]{};
+        const int count = Combat_Record_Order(3, 0, [&](int index) { return waited[index]; },
+            [&](int index) { return built[index]; }, order);
+        for (int visit = 0; visit < count; ++visit)
+        {
+            const int target = order[visit];
+            if (visit == 0) { ++builds[target]; built[target] = static_cast<float>(command); waited[target] = 0; }
+            else { ++waited[target]; longest = waited[target] > longest ? waited[target] : longest; }
+        }
+    }
+    return builds[0] >= 50 && builds[1] >= 24 && builds[2] >= 24 && builds[0] + builds[1] + builds[2] == 100 && longest <= 4;
+}
+static_assert(Record_Order_Overload_Shares(), "An overrunning build keeps the aimed target at half the commands and starves no one");
+
+// v7.6.24 pitch slots: a new value never takes a slot with a learned arm while an unlearned one exists.
+constexpr bool Pitch_Replace_Keeps_Learned()
+{
+    const int seen[4] = {5, 2, 9, 3};
+    const bool learned[4] = {false, true, false, false};
+    const bool none[4] = {};
+    const bool all[4] = {true, true, true, true};
+    if (Combat_Pitch_Replace(4, [&](int i) { return seen[i]; }, [&](int i) { return learned[i]; }) != 3) return false;
+    if (Combat_Pitch_Replace(4, [&](int i) { return seen[i]; }, [&](int i) { return none[i]; }) != 1) return false;
+    if (Combat_Pitch_Replace(4, [&](int i) { return seen[i]; }, [&](int i) { return all[i]; }) != 1) return false;
+    const int fresh[4] = {4, 0, 0, 7};
+    return Combat_Pitch_Replace(4, [&](int i) { return fresh[i]; }, [&](int i) { return none[i]; }) == 1;
+}
+static_assert(Pitch_Replace_Keeps_Learned(), "Learned pitch slots survive new values; unused slots go first");
+
+// v7.6.24 enemy fire summary: one line per enemy per 10 s.
+constexpr bool Fire_Cadence_Summary()
+{
+    Combat_Fire_Cadence cadence;
+    cadence.Observe(-1.f);
+    if (!cadence.Due(5.f)) return false; // The first event is reported at once.
+    cadence.Logged(5.f);
+    cadence.Observe(150.f); cadence.Observe(0.f); cadence.Observe(100.f);
+    if (cadence.Due(9.f)) return false; // Inside the 10 s window.
+    if (!cadence.Due(15.f) || cadence.Events != 3 || cadence.Spaced != 2 || cadence.Batched != 1) return false;
+    if (cadence.Gap_Min != 100.f || cadence.Mean() != 125.f) return false;
+    cadence.Logged(15.f);
+    if (cadence.Events != 0 || cadence.Due(16.f)) return false;
+    cadence.Observe(50.f);
+    return cadence.Due(-30.f); // A clock rewind reports instead of waiting.
+}
+static_assert(Fire_Cadence_Summary(), "Enemy fire events are summarized per 10 s window");

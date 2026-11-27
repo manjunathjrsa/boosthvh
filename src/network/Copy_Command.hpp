@@ -708,20 +708,24 @@ void __thiscall Redirected_Copy_Command(void* Unknown_Parameter, Command_Structu
 
 		std::sort(Sorted_Target_List.begin(), Sorted_Target_List.end(), Target_List_Sort);
 
-		// Build complete records within a separate cooperative budget. Rotate
-        // the first target, with a priority-first pass every fourth command.
+		// Build complete records within a separate cooperative budget. v7.6.24: the aimed target (the first valid one,
+        // the one the aimbot scans first) is built first, then the rest longest waiting first (Combat_Record_Order).
+        // A target whose new update has waited two commands takes the first visit when the aimed one was built last
+        // command, so a single build that overruns the budget can no longer starve everyone behind it. Before, three
+        // commands in four started at a cursor into a list that is re-sorted every command, so the budget could skip
+        // the target being aimed at; 26 Nov 23:32: up to 481 deferred visits per 10 s, 3.3-5.5 ms per command at peak.
 
 		__int8 Records_Enabled = (Interface_Backtrack.Integer == 1 || V7_Effective.Coverage != 0) && Lag_Records_Auto_Off == 0;
 
-        static size_t Record_Cursor = 0;
-        static unsigned int Record_Deferred = 0, Record_Passes = 0;
+        static unsigned int Record_Deferred = 0, Record_Passes = 0, Record_Waiting_First = 0, Record_Wait_Max = 0;
+        static unsigned char Record_Waited[65];
         static double Record_Total_Ms = 0., Record_Max_Ms = 0.;
         static float Record_Log_Time = 0.f;
         static unsigned int Record_Session = 0;
         if (Record_Session != V7_Session)
         {
-            Record_Cursor = 0;
-            Record_Deferred = Record_Passes = 0;
+            Record_Deferred = Record_Passes = Record_Waiting_First = Record_Wait_Max = 0;
+            __builtin_memset(Record_Waited, 0, sizeof(Record_Waited));
             Record_Total_Ms = Record_Max_Ms = 0.;
             Record_Log_Time = 0.f;
             Record_Session = V7_Session;
@@ -731,29 +735,51 @@ void __thiscall Redirected_Copy_Command(void* Unknown_Parameter, Command_Structu
             const double Start = Statistics_Perf_Now();
             const float Requested = Interface_Record_Budget_Ms.Floating_Point;
             const float Budget = Combat_Angle_Finite(Requested) ? std::clamp(Requested, 0.f, 8.f) : 1.5f;
-            const size_t Count = Sorted_Target_List.size();
-            const size_t First = (Command->Command_Number & 3) == 0 ? 0 : Record_Cursor % Count;
-            for (size_t Visit = 0; Visit < Count; ++Visit)
+            const int Count = (std::min)(static_cast<int>(Sorted_Target_List.size()), 64);
+            const auto Number_Of = [&](int Index) { return *(__int32*)((unsigned __int32)Sorted_Target_List[Index].Self + 80); };
+            const int Aimed = Combat_Record_Aimed(Count, [&](int Index) { return Sorted_Target_List[Index].Valid != 0; });
+            int Order[64];
+            const int Ordered = Combat_Record_Order(Count, Aimed, [&](int Index)
             {
-                if (Visit && Budget > 0.f && Statistics_Perf_Now() - Start >= Budget)
-                { Record_Deferred += static_cast<unsigned int>(Count - Visit); break; }
-                const size_t Index = (First + Visit) % Count;
-                auto& Candidate = Sorted_Target_List[Index];
-                Lag_Records_Store(Candidate.Self, *(__int32*)((unsigned __int32)Candidate.Self + 80));
-                Record_Cursor = (Index + 1) % Count;
+                const int Number = Number_Of(Index);
+                return Number > 0 && Number < 65 ? static_cast<int>(Record_Waited[Number]) : 0;
+            }, [&](int Index)
+            {
+                const int Number = Number_Of(Index);
+                return Number > 0 && Number < 65 ? Lag_Records_Last_Real_Time[Number] : 0.f;
+            }, Order);
+            Record_Waiting_First += Ordered > 1 && Order[0] != Aimed;
+            int Visited = Ordered;
+            for (int Visit = 0; Visit < Ordered; ++Visit)
+            {
+                if (Visit && Budget > 0.f && Statistics_Perf_Now() - Start >= Budget) { Visited = Visit; break; }
+                Lag_Records_Store(Sorted_Target_List[Order[Visit]].Self, Number_Of(Order[Visit]));
             }
+            // Only enemies with an update newer than their newest record are actually waiting; a visit, or no new
+            // update, clears the count, and so does leaving the list.
+            unsigned char Waited_Now[65] = {};
+            for (int Rest = Visited; Rest < Ordered; ++Rest)
+            {
+                const int Number = Number_Of(Order[Rest]);
+                if (!Lag_Records_Pending(Number)) continue;
+                ++Record_Deferred;
+                Waited_Now[Number] = Record_Waited[Number] < 255 ? Record_Waited[Number] + 1 : 255;
+                Record_Wait_Max = (std::max)(Record_Wait_Max, static_cast<unsigned int>(Waited_Now[Number]));
+            }
+            __builtin_memcpy(Record_Waited, Waited_Now, sizeof(Record_Waited));
             const double Elapsed = Statistics_Perf_Now() - Start;
             Record_Total_Ms += Elapsed;
             Record_Max_Ms = (std::max)(Record_Max_Ms, Elapsed);
             ++Record_Passes;
         }
+        else __builtin_memset(Record_Waited, 0, sizeof(Record_Waited));
         if (Global_Variables->Real_Time >= Record_Log_Time || Global_Variables->Real_Time < Record_Log_Time - 11.f)
         {
-            Statistics_Log("ANIMATION WORK -> complete records %u | record bone calls %u failures %u | deferred visits %u | maintenance avg/max %.2f/%.2f ms | cooperative budget %.2f ms | hitbox bone mask 0x100",
-                Lag_Records_Builds, Lag_Records_Bone_Calls, Lag_Records_Bone_Failures, Record_Deferred,
+            Statistics_Log("ANIMATION WORK -> complete records %u | record bone calls %u failures %u | deferred new updates %u | longest wait %u commands | waiting target built first %u times | maintenance avg/max %.2f/%.2f ms | cooperative budget %.2f ms | hitbox bone mask 0x100 | aimed (first valid) target first",
+                Lag_Records_Builds, Lag_Records_Bone_Calls, Lag_Records_Bone_Failures, Record_Deferred, Record_Wait_Max, Record_Waiting_First,
                 Record_Passes ? Record_Total_Ms / Record_Passes : 0., Record_Max_Ms, Interface_Record_Budget_Ms.Floating_Point);
             Lag_Records_Builds = Lag_Records_Bone_Calls = Lag_Records_Bone_Failures = 0;
-            Record_Deferred = Record_Passes = 0;
+            Record_Deferred = Record_Passes = Record_Waiting_First = Record_Wait_Max = 0;
             Record_Total_Ms = Record_Max_Ms = 0.;
             Record_Log_Time = Global_Variables->Real_Time + 10.f;
         }

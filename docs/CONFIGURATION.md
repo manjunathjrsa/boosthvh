@@ -2,10 +2,17 @@
 
 Builds as `Release/Compitator_Ware.cpl` from `Compitator_Ware.vcxproj`. Based on Segregation by qwertyuiop3; its original branches are listed below.
 
-Current release: **v7.6.23**. Telemetry is centred at the top, wraps long rows,
-and shows submitted AA estimates. On narrow screens the watermark sits below
-the telemetry. Tickbase-only differences retain yaw tracking. Movement
-corrections, command gaps and failed serialization still reset its estimate.
+Current release: **v7.6.24**. The aimed target (the first valid one the aimbot
+scans) has its lag records built first under `Record_Budget_Ms`; the rest follow
+longest waiting first. A target whose new update has waited 2 commands takes the
+first build when the aimed one was built last command, so one build that overruns
+the budget cannot starve the others. An untried resolver angle starts at the opponent's pooled head rate (0.5
+with no data). A new pitch value no longer replaces a pitch slot holding a learned
+arm while an unlearned slot exists. `ENEMY FIRE CADENCE` is one summary per enemy
+per 10 s. Telemetry is centred at the top, wraps long rows, and shows submitted
+AA estimates. On narrow screens the watermark sits below the telemetry.
+Tickbase-only differences retain yaw tracking. Movement corrections, command gaps
+and failed serialization still reset its estimate.
 
 The default resolver list is `0, 90, 45, -90, 135, -45, -135, 180`. Appending
 angles preserves compatible saved history. Recent yaw outcomes are separated

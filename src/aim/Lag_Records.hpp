@@ -527,6 +527,14 @@ __int32 Lag_Records_First_Group(Lag_Record_Structure* Record, __int32 Candidate,
 	return Group;
 }
 
+// An update newer than his newest stored record is waiting to be built (record maintenance accounting, v7.6.24)
+
+bool Lag_Records_Pending(__int32 Number)
+{
+    if (Number <= 0 || Number >= 65 || Players_Data[Number].Updated == 0) return false;
+    return Lag_Records_Count[Number] == 0 || Players_Data[Number].Update_Simulation_Time != Lag_Records_Last_Simulation_Time[Number];
+}
+
 bool Lag_Records_Head_First(Lag_Record_Structure* record, int candidate, float* start, float* direction, float* distance)
 {
     return Combat_Head_First(record->Hitbox_Count,

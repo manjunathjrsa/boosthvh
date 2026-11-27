@@ -1,5 +1,59 @@
 # Changes compared to the original code
 
+## V7.6.24 - record order, pooled resolver prior and kept pitch slots (27 November 2026)
+
+- Reviewed the played v7.6.23 session, 23:32:56-23:40:42 (snapshot
+  `logs/runtime/V7_6_23_REVIEW_2026_11_26.txt`). 27 shots: 1 head contact,
+  9 body contacts, 13 misses, 4 unknown; 2 kills. All 7 deaths were body kills
+  (BODY COUNTS confirmed; Headshot_Only 1 keeps head-only aiming, as chosen).
+  Enemy `weapon_fire` events arrived (275 lines), so the v7.6.23 trigger works.
+  Of 7,179 differing prediction snapshots, 6,981 were taken while dead or
+  observing; while alive 198 of 4,454 differed (4.4%). 44 of 45 guided packets
+  went out exactly at the planned choke. Too short a session for verdicts.
+- Record maintenance order. Three commands in four started at a cursor into
+  `Sorted_Target_List`, which is re-sorted every command, so the 1.5 ms budget
+  could skip the target being aimed at; the session logged up to 481 deferred
+  visits per 10 s and 3.3-5.5 ms per command at peak. Now the aimed target, the
+  first one with `Valid` set (the one the aimbot scans first; list index 0 can
+  be outside the record window and skipped), is built first, then the others
+  longest waiting first, then least recently built (`Combat_Record_Aimed`,
+  `Combat_Record_Order`). The first visit is the only one not checked against
+  the budget, so a target whose new update has waited 2 commands takes it when
+  the aimed one was built last command. Without that, one build overrunning the
+  budget on every command starved everyone else: 100 / 0 / 0 builds over three
+  such targets in a 100-command probe; now 51 / 25 / 24, the aimed target built
+  at least every other command and the longest wait 2 x (targets - 1) commands.
+  A skipped record is only delayed: the newest update stays until it is built.
+  `ANIMATION WORK` now counts deferred new updates (`Lag_Records_Pending`)
+  instead of every unvisited enemy, plus the longest wait in commands and how
+  often a waiting target took the first visit.
+- Resolver prior for untried angles. An angle with no shots started at 0.5
+  (`(Hits + 1) / (Shots + 2)`) even when the opponent's known angles hit 20-30%,
+  and the exploration term ranked it first, so each angle appended in v7.6.23
+  cost a remembered opponent 2-3 misses. The prior is now his head rate pooled
+  over all angles (`Resolver_Pooled_Prior`), in angle selection, safe-point
+  weights, probes and pose weights alike. With no data it is still 0.5, so new
+  opponents are unchanged. Known 3 of 10: 2 exploratory misses per new angle
+  become 1; 2 of 10 and 5 of 20: 3 become 2; never more than before.
+- Pitch slots. A new pitch value took the least recently seen slot outright,
+  which could drop his held fake pitch's slot with its tried arm and failed-trial
+  lock: 88.99 switched to -90 at 23:34:51 and again at 23:38:38 with no revert in
+  between. A new value now replaces the oldest slot holding nothing learned
+  (`Combat_Pitch_Replace`); with nothing learned anywhere this is the old rule.
+  `PITCH SLOT REPLACED` logs the rare case where all 8 slots hold learned arms.
+- `ENEMY FIRE CADENCE` is one summary per enemy per 10 s (fire events, separate
+  arrivals with minimum/mean gap, batched, first/reset) instead of a line per
+  enemy shot.
+- Not changed: animation-guided desync's `AA ANIMATION` error compares the model
+  with its own target, so it cannot test the 720 deg/s feet assumption. A session
+  with **Anti-aim > Animation-guided desync** off, compared on deaths and head
+  hits taken, is the available test; no code change needed for it.
+- Validation: 76 compile-time assertions in `tests/combat_hardening_compile.cpp`
+  (8 new, including the overload probe), 104 checks in `tests/boost_combat_policy.cpp` (6 new), all 14 C++
+  regression tests (clang-cl Win32 /O2 /fp:fast /W3 /WX, asserts enabled), 5
+  Python tests, and a Release Win32 build with zero errors and zero warnings
+  (`logs/build/V7_6_24_BUILD.log`, `V7_6_24_CHECKS.log`). Not yet played.
+
 ## V7.6.23 - pitch-conditioned resolver and staged command windows (26 November 2026)
 
 - Reviewed the v7.6.22 session from 22:55:46 through 23:07:36. Its 56 completed

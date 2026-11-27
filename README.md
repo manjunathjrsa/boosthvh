@@ -1,14 +1,13 @@
 # COMPITATOR WARE
 
-Counter-Strike: Source v34 application. Current retained build: **v7.6.23**.
+Counter-Strike: Source v34 application. Current retained build: **v7.6.24**.
 
-The resolver now uses eight yaw hypotheses and recent feedback separated by
-applied pitch. Adaptive defense explores continuous interior angles alongside
-a maximum-angle profile. Automatic command-window trials progress through
-2, 4, 8, 14 and 21 extra commands, with acknowledgement and prediction checks.
-Telemetry remains at the top centre. New logs record local readiness and enemy
-fire-event arrival spacing. See [changes](CHANGES.md). Gameplay gains and the
-server's accepted command window remain unmeasured for this build.
+This release builds the aimed (first valid) target's lag records first without
+starving the others when one build overruns the budget, starts
+untried resolver angles at each opponent's pooled head rate instead of 0.5,
+keeps pitch slots that hold a learned arm, and summarizes enemy fire events
+per 10 s. The v7.6.23 eight-angle resolver, defense profiles and top-centre
+telemetry remain. See [changes](CHANGES.md). Gameplay gains are unmeasured.
 
 ## Layout
 
@@ -33,7 +32,7 @@ Release/        The two retained application binaries and runtime data
 
 ## Retained builds
 
-- [Current application (v7.6.23)](Release/Compitator_Ware.cpl)
+- [Current application (v7.6.24)](Release/Compitator_Ware.cpl)
 - [Best baseline (v7.6.1)](Release/Compitator_Ware_v7_6_1_BEST.cpl)
 
 Keep these two `.cpl` files. The main filename is the current build; build directly
