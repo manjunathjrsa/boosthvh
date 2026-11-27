@@ -1,5 +1,57 @@
 # Changes compared to the original code
 
+## V7.6.34 - forecast geometry, pressure-aware groups and persistent ESP (27 November 2026)
+
+Built forward from user commit 7765c16. The phase-split `Aimbot_Scan`, learned
+arrival shift, combat ladder, atomic resolver persistence, uncached world traces
+and command-hook frame accounting remain. Forced head-only aim remains enabled.
+
+The frozen current log is `logs/runtime/CURRENT_USER_REVIEW_2026_11_27_2027.txt`
+(SHA-256 f06118facb1ae4fa23163006f388d3711951e4e41bc30cbd5c776b981ba45e7a).
+Its latest v7.6.33 session, 20:18:03-20:27:40, has 47 outcomes: 7 head, 14 body,
+19 misses and 7 unknown; 12 deaths, including 7 headshots. Ten shots were
+extrapolated, with one head hit. Five of seven packet-count checks agreed.
+Four combat bursts passed cleanly, but bursts of four and three extra commands
+were corrected by -7 and -6 ticks. Six of seven matched incoming head contacts
+occurred despite agreement with the client's yaw model. Those estimates cannot
+establish the server hitbox or which historical record an enemy selected.
+
+- Forecast accuracy: compensated head rays could skip head-first testing when
+  spread sampling was off. They must now pass either the existing pose mixture
+  or the same saved/live geometry that supplied the forecast. Saved geometry
+  translates from the record origin, rather than the current render origin.
+  Spread samples use that same geometry; unavailable geometry rejects the shot.
+  `FORECAST GEOMETRY` reports mandatory head-first rejections.
+- Auto combat shifts: a correction of at least extra ticks plus two stops combat
+  retries for the connection, keeping idle trials and ordinary commands. This
+  would have prevented the later three-extra retry after the logged -7/4
+  correction. Manual mode and clean combat ladder progression are retained.
+- AA pressure: exposed low-speed alternative desync groups use a four/five
+  requested cap, stable within a group, from cached visibility, recent incoming
+  damage or the last shot. High-speed displacement, explicit minimums, fake duck
+  and lag exploit retain their settings. Feedback still requires a completed
+  group matching its cap; serialized submission age is logged. This changes
+  requested stale-position duration, not the server's stored history.
+- ESP: main HUD paint removes dependency on crosshair visibility. Distant boxes
+  stay readable; known offscreen enemies get edge markers and weapon labels.
+  Dormant positions are dimmed, age-labelled and expire after eight seconds by
+  default. Slot/session/model changes clear them; never-received positions are
+  unknown. Metadata is read without registering enemy weapons in combat caches.
+  One cosmetic bone refresh, four visibility traces and two metadata refreshes
+  per frame share a .30 ms cooperative deadline, with fair player traversal.
+- Arrival input validation uses a finite check that survives `/fp:fast`, so NaN
+  and negative timing cannot poison learned arrival scores.
+
+Validation uses optimized Win32 regressions, five ESP viewport sizes, identity
+and expiry cases, recorded shift correction fixtures and the historical audit.
+Offline checks cannot reconstruct missing native bones, server history or
+counterfactual hit/health/FPS improvements. The latest log's four gameplay spikes
+and one transition spike are not evidence that every frame drop came from ESP.
+
+Valve's [reference lag-compensation implementation](https://github.com/ValveSoftware/source-sdk-2013/blob/master/src/game/server/player_lagcompensation.cpp)
+stores server-side position and animation history. The modified v34 server's
+exact behavior remains unknown with client access only.
+
 
 
 

@@ -1,6 +1,7 @@
 // v7.6.33: per-opponent elapsed shift of the packet-arrival model (src/prediction/Arrival_Calibration.hpp)
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include "../src/prediction/Arrival_Calibration.hpp"
 
 using namespace Boost_Combat_Policy;
@@ -8,6 +9,11 @@ using namespace Boost_Combat_Policy;
 static void Check(bool ok, const char* name)
 {
 	if (!ok) { std::printf("FAIL %s\n", name); std::exit(1); }
+}
+
+__declspec(noinline) void Inject_NaN(float* value)
+{
+    volatile unsigned bits=0x7fc00000u;unsigned observed=bits;std::memcpy(value,&observed,4);
 }
 
 static int Likeliest(const float* C, float Age, float Sigma, int Elapsed)
@@ -29,6 +35,10 @@ int main()
 
 	Arrival_Calibration Calibration;
 	Check(Calibration.Shift() == 0 && Calibration.Margin() == 0.f, "no checks, no shift");
+    float invalid=0.f;Inject_NaN(&invalid);
+    Calibration.Observe(C,invalid,.9f,27,2);Calibration.Observe(C,1.f,invalid,27,2);
+    Calibration.Observe(C,-1.f,.9f,27,2);Calibration.Observe(C,1.f,-1.f,27,2);
+    Check(Calibration.Checks==0,"nonfinite and negative timing cannot poison learned scores under fast math");
 
 	// The model's own count at elapsed 27 is 2; reality keeps showing one more (the 27 Nov under-count)
 	const int Model = Likeliest(C, 1.f, .9f, 27);

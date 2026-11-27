@@ -1,4 +1,21 @@
 #pragma once
+#include "../aim/Combat_Angles.hpp"
+#include <algorithm>
+
+struct Defense_Exposure_Pressure {
+    unsigned int Session=0;int Enemy=0;float Time=-1.f;
+    void Observe(unsigned int session,int enemy,float now) {
+        if(enemy>0&&enemy<65&&Combat_Angle_Finite(now)){Session=session;Enemy=enemy;Time=now;}
+    }
+    bool Recent(unsigned int session,float now)const{
+        return Enemy>0&&Enemy<65&&Session==session&&Combat_Angle_Finite(now)&&now>=Time&&now-Time<=.12f;
+    }
+};
+inline int Defense_Pressure_Cap(int requested,float speed,float interval,bool pressure,unsigned int random,int minimum) {
+    if(!pressure||minimum>4||requested<4||!Combat_Angle_Finite(speed)||speed<0.f||speed>=300.f
+        ||!Combat_Angle_Finite(interval)||interval<=0.f||interval>.05f)return requested;
+    return (std::min)(requested,4+(int)(random&1u));
+}
 
 // Outgoing head-only aiming is independent of incoming health loss. One body
 // kill or a positive health-damage event is sufficient defensive evidence.

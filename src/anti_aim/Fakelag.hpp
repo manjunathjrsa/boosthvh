@@ -7,7 +7,10 @@
 // Where the server has me: the origin of the last sent command (was a static in Copy_Command)
 
 float Local_Networked_Origin[3];
+extern float Crosshair_Shot_Time;
 int Fakelag_Exposure_Arm = -1;
+unsigned int Fakelag_Pressure_Trims=0;
+bool Fakelag_Pressure_Guarded=false;
 
 struct Fakelag_Structure
 {
@@ -45,6 +48,8 @@ void Fakelag_Decide(void* Local_Player, float* Local_Origin, float* Local_Previo
 	// into 8-9. Choke_Jitter still varies the short (unbroken) groups.
 
 	static __int32 Choke_Jitter;
+    static unsigned int Pressure_Sample;
+    Fakelag_Pressure_Guarded=false;
 
 	// Break_Lag_Jitter: extra commands to choke once this group is past 64 units (drawn per group)
 	static __int32 Break_Extra_Left;
@@ -52,6 +57,7 @@ void Fakelag_Decide(void* Local_Player, float* Local_Origin, float* Local_Previo
 	if (Choked_Commands == 0)
 	{
 		Choke_Jitter = Choke_Random_U32() % 4;
+        Pressure_Sample=Choke_Random_U32();
 
 		__int32 Break_Jitter = std::clamp(Interface_Break_Lag_Jitter.Integer, 0, 6);
 
@@ -128,6 +134,22 @@ void Fakelag_Decide(void* Local_Player, float* Local_Origin, float* Local_Previo
 
 		Maximum_Choked_Commands = Lag_Exploit_Target;
 	}
+
+    if(Interface_AA_Exposure_Guard.Integer==1&&Interface_Alternative.Integer==1&&!Lag_Exploit_Active
+        &&Interface_Desync.Integer==1&&Interface_Fake_Duck.Integer==0&&*(unsigned char*)((unsigned int)Local_Player+308)==2){
+        const auto* exposure_globals=*(Global_Variables_Structure**)607726732;
+        const float now=exposure_globals->Real_Time;
+        const bool pressure=Defense_Pressure.Recent(V7_Session,now)
+            ||(V7_Last_Incoming>0.f&&now>=V7_Last_Incoming&&now-V7_Last_Incoming<=.35f)
+            ||(Crosshair_Shot_Time>0.f&&now>=Crosshair_Shot_Time&&now-Crosshair_Shot_Time<=.25f);
+        const int cap=Defense_Pressure_Cap(Maximum_Choked_Commands,Choke_Speed,exposure_globals->Interval_Per_Tick,
+            pressure,Pressure_Sample,Interface_Minimum_Choked_Commands.Integer);
+        if(cap<Maximum_Choked_Commands){
+            ++Fakelag_Pressure_Trims;Fakelag_Pressure_Guarded=true;
+            Maximum_Choked_Commands=cap;
+            if(Fakelag_Exposure_Arm>=0)Fakelag_Exposure_Arm=cap-4;
+        }
+    }
 
 	// Hide_Shot can turn this command's "send" back into a choke: the origin recorded as sent is then put back
 

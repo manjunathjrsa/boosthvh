@@ -2,7 +2,7 @@
 
 Builds as `Release/Compitator_Ware.cpl` from `Compitator_Ware.vcxproj`. Based on Segregation by qwertyuiop3; its original branches are listed below.
 
-Current release: **v7.6.33**. Record maintenance keeps the aimed target and
+Current release: **v7.6.34**. Record maintenance keeps the aimed target and
 waiting targets responsive under `Record_Budget_Ms`. Each record builds three
 selected yaw candidates by default; `Safe_Point 2` builds all eight. The current
 pose builds first. On a busy frame, optional candidates are trimmed and remain
@@ -59,6 +59,11 @@ minimum. Direct record shots keep their native readiness/timing checks. This
 can wait for a better opportunity when the only available forecast is weak;
 the model confidence is not a measured server hit probability. `FORECAST POLICY`
 reports candidate declines and the last applied threshold.
+
+Forecast head rays must now pass head-first geometry after compensation even
+when spread sampling is disabled. A saved pose is translated from its own
+origin to the predicted feet; live geometry uses the render origin. The same
+geometry supplies spread samples. `FORECAST GEOMETRY` counts these rejections.
 
 `Yaw_Pattern 11` combines learned profile outcomes with a two-threat risk
 estimate at packet-group boundaries (.60 ms cooperative budget). With
@@ -119,11 +124,19 @@ head point and final shot validation still run. Native engine calls cannot be
 preempted, so this is not a hard frame-time guarantee. Strict safe-point mode
 keeps its full coverage requirement.
 
-ESP culls offscreen models before bone/visibility work. Cosmetic head offsets
-refresh at up to 30 Hz per enemy, with a maximum of one bone refresh and four
-visibility traces per frame under a .30 ms cooperative budget. Names refresh
-at 2 Hz. If a refresh must wait, boxes use the current origin and a recent head
-offset or a height estimate. Cosmetic samples never supply combat hitboxes.
+ESP paints once per rendered frame through the main HUD panel, including when
+the crosshair is hidden. Distant boxes have a minimum 18-pixel height. Known
+enemies outside the camera get edge markers; dormant enemies retain only their
+last received origin for `ESP_Last_Seen` seconds (default 8, 0 disables), dimmed
+and explicitly labelled with age. No position is invented for never-received
+players. Entity, session and model-epoch changes clear cosmetic observations.
+Offscreen and dormant models skip bone/visibility work. Cosmetic head offsets
+refresh at up to 30 Hz per enemy, with a maximum of one bone refresh, four
+visibility traces and two metadata refreshes per frame under a .30 ms
+cooperative budget. Names refresh at 2 Hz and weapon labels at 5 Hz. If a refresh
+must wait, boxes use the current origin and a cached head offset or a height
+estimate. Cosmetic samples never supply combat hitboxes. A single engine call
+can overrun this cooperative budget.
 `COMBAT WORK` logs bone reuse, trimmed pose sets and skipped optional work;
 `RENDER WORK` logs cosmetic refreshes, reuse, culling and deferrals.
 
@@ -131,7 +144,7 @@ offset or a height estimate. Cosmetic samples never supply combat hitboxes.
 cards below it. Detailed diagnostics stay in the log, including `COMBAT PLANNER`
 (preparation builds and reuse; fire scans offered a prepared point, with stale
 and failed-check counts; defense fallbacks split into no threat, budget and
-state; trace-cache hits) and `POSE LIKELIHOOD`. Preparation runs until the fire
+state; world trace count) and `POSE LIKELIHOOD`. Preparation runs until the fire
 gate opens (the later next-attack clock plus the fire margin).
 The cards wrap long result text. Dead players show spectating/idle status.
 
@@ -163,6 +176,24 @@ snapshots, with or without a shift) is a strike: that shift is not counted as
 clean, and two strikes in the last three checked shifts disable shifting.
 `SHIFT COMBAT` logs each combat burst with its cap, ceiling and how long the
 charge was held; `SHIFT MOVEMENT` logs strikes.
+
+Since v7.6.34 Auto additionally stops combat retries for this connection when
+the absolute tickbase correction reaches the burst's extra ticks plus two.
+The latest four-extra burst was corrected by seven ticks; the later three-extra
+retry was corrected by six. Idle trials and ordinary commands remain available;
+explicit manual mode retains the ladder. This avoids repeating a rejected
+clock window and does not establish faster server firing.
+
+`AA_Exposure_Guard 1` (default) limits requested low-speed packet groups to a
+stable per-group cap of four or five commands under recently visible pressure
+(120 ms), incoming damage (350 ms), or after firing (250 ms). It uses existing
+visibility evidence without extra world traces. It applies to alternative
+desync on foot below 300 u/s; explicit minimums above four, fake duck and lag
+exploit are respected. A mid-group trim learns an exposure arm only if the
+completed group matches its actual cap. `AA PRESSURE` logs trim decisions and
+the age of the last real submission. Native rate limits can delay submissions;
+shortening requests does not erase the server's earlier history or confer
+backtrack immunity.
 
 `FIRE CADENCE` records local weapon-cycle estimates and readiness slack.
 `ENEMY FIRE CADENCE` records weapon names and arrival gaps, marking batched
@@ -307,7 +338,11 @@ bind space +conditional_jump
 |`First_Choked_Angle_Y`|First choked yaw of the body relative to the target.<br>While moving, the resulting difference is limited to [`m_flMaxBodyYawDegrees`](https://github.com/rom4s/hl2sdk-ep1c/blob/game-cstrike-1/game/shared/sdk/sdk_playeranimstate.cpp#L146); while standing, with no [updates](https://github.com/rom4s/hl2sdk-ep1c/blob/game-cstrike-1/game/shared/base_playeranimstate.cpp#L816-L817) from `m_flEyeYaw`, it is limited by how far [`ConvergeAngles`](https://github.com/rom4s/hl2sdk-ep1c/blob/game-cstrike-1/game/shared/base_playeranimstate.cpp#L775-L785) can accumulate, up to the working range.|[-180.0, 180.0]|
 |`Second_Choked_Angle_Y`|Second choked yaw of the body relative to the target, used to keep up the [standing difference](https://github.com/rom4s/hl2sdk-ep1c/blob/game-cstrike-1/game/shared/base_playeranimstate.cpp#L840-L849) ([`m_flLastTurnTime`](https://github.com/rom4s/hl2sdk-ep1c/blob/game-cstrike-1/game/shared/base_playeranimstate.cpp#L833-L837)) while choking.|[-180.0, 180.0]|
 |`Angle_Y`|The fake yaw of the body relative to the target, which the receiver uses to [compute](https://github.com/rom4s/hl2sdk-ep1c/blob/game-cstrike-1/game/shared/base_playeranimstate.cpp#L854-L860) `m_flGoalFeetYaw`. The visible part (the desync) can be seen with `thirdperson;sv_showhitboxes N`, where `N` is the local index, or `sv_showanimstate N`, where `body_yaw` shows the offset.|[-180.0, 180.0]|
-|`ESP`|A box on enemies (red - visible, yellow - behind a wall), a health bar (from `player_hurt`), name, health and distance in meters, and a head dot (where the resolver places it). Drawn together with the crosshair. Matrix: `WorldToScreenMatrix` (index 38 of the engine client table).|[0, 1]|
+|`ESP`|Enemy boxes, known health, name, distance and a live cached head dot. Red means recently visible; yellow means unconfirmed visibility; grey means last seen. Paints through the main HUD, with crosshair fallback only if the HUD hook is unavailable.|[0, 1]|
+|`ESP_Weapon`|Show the last received active weapon class. Unknown metadata stays labelled unknown. Default 1.|[0, 1]|
+|`ESP_Offscreen`|Edge markers for known enemies outside the camera. Default 1.|[0, 1]|
+|`ESP_Last_Seen`|Seconds to retain a dim, age-labelled dormant position. Default 8; 0 disables.|[0, 15]|
+|`AA_Exposure_Guard`|Shorten exposed low-speed requested packet groups to four/five commands. Default 1; see conditions above.|[0, 1]|
 |`Hud`|Top-right watermark (version, FPS, latency, tickrate), with compact combat readiness, shot results and defense cards underneath. Full diagnostics remain in the log.|[0, 1]|
 |`Player_Chams`|Enemy team player models (`models/player/`) are drawn through walls (`MATERIAL_VAR_IGNOREZ`) and tinted: T - orange, CT - blue. My own team (including my own model) is unchanged: the material is shared by the whole team, and `IGNOREZ` makes the model look semi-transparent. Applied immediately and on team change.|[0, 1]|
 |`Wall_Alpha`|Opacity of world textures (default 1, opaque; was 0.6, and a fixed 0.25 originally). Under 1 every world surface is drawn in the engine's translucent pass, which costs frame rate. Applied immediately.|[0.0, 1.0]|

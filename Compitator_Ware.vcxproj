@@ -158,6 +158,7 @@
     <ClInclude Include="src\render\Precache.hpp" />
     <ClInclude Include="src\render\Studio_Model.hpp" />
     <ClInclude Include="src\render\Visuals.hpp" />
+    <ClInclude Include="src\render\ESP_Layout.hpp" />
     <ClInclude Include="third_party\Byte_Manager\Byte_Manager.hpp" />
     <ClInclude Include="third_party\Redirection_Manager\Redirection_Manager.hpp" />
     <ClInclude Include="src\aim\Combat_Inference.hpp" />

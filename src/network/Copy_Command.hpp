@@ -803,6 +803,9 @@ void __thiscall Redirected_Copy_Command(void* Unknown_Parameter, Command_Structu
             Statistics_Log("FORECAST POLICY -> low-confidence declines %u | last modeled chance %.1f%% minimum %.1f%% | known slow-cycle head forecasts need 20-30%%; direct records keep native firing gates",
                 Aimbot_Forecast_Declines,Aimbot_Last_Forecast_Chance*100.f,Aimbot_Last_Forecast_Minimum*100.f);
             Aimbot_Forecast_Declines = 0;
+            Statistics_Log("FORECAST GEOMETRY -> compensated head-first rejects %u | active even with spread minimum 0 | forecast uses its source record/live pose translated to estimated feet; server pose unverified",
+                Aimbot_Forecast_Geometry_Rejects);
+            Aimbot_Forecast_Geometry_Rejects=0;
             Autowall_Trace_Calls = 0;
             Statistics_Log("COMBAT WORK -> native bone builds %u reused %u | optional work skipped %u pose sets trimmed %u | shared optional budget 2.0 ms of command-hook time per rendered frame | cache expires each command",
                 Combat_Bone_Misses, Combat_Bone_Reused, Combat_Optional_Skips, Combat_Bone_Trims);
@@ -1219,8 +1222,14 @@ void __thiscall Redirected_Copy_Command(void* Unknown_Parameter, Command_Structu
             Statistics_Log("AA SIDE -> opponent #%d | intended signed desync %.1f held for %d choked commands | positive prior %.0f%% | evidence %s | side learn %d (joint defense may override prior)",
                 Anti_Aim_Primary, Anti_Aim_Pattern_State.Held_Desync, Anti_Aim_Pattern_State.Desync_Commands,
                 Positive * 100.f, Side_Ready ? "ready" : "sparse", Interface_Anti_Aim_Side_Learn.Integer);
-            Statistics_Log("AA EXPOSURE -> selected low-speed cap %d (-1 inactive) | eligible below 300 u/s | historical outcome weights; all four caps remain explored",
+            Statistics_Log("AA EXPOSURE -> selected low-speed cap %d (-1 inactive) | eligible below 300 u/s | learned caps 4-7; visible/incoming pressure may shorten to 4-5",
                 Fakelag_Exposure_Arm >= 0 ? Fakelag_Exposure_Arm + 4 : -1);
+            const float Submitted_Age=Statistics_Have_Submitted_Origin
+                &&Global_Variables->Real_Time>=Statistics_Last_Defense_Context.Time
+                ?(Global_Variables->Real_Time-Statistics_Last_Defense_Context.Time)*1000.f:-1.f;
+            Statistics_Log("AA PRESSURE -> guard %d active %d | trimmed command decisions %u | actual last submission age %.0f ms | visible/incoming/post-shot pressure caps low-speed groups at 4-5; server history remains unknown",
+                Interface_AA_Exposure_Guard.Integer,Fakelag_Pressure_Guarded,Fakelag_Pressure_Trims,Submitted_Age);
+            Fakelag_Pressure_Trims=0;
             const auto& Submitted = Statistics_Last_Defense_Context;
             const bool Have_Model = Statistics_Have_Submitted_Origin && Submitted.Anti_Aim && Submitted.Animation_Valid;
             const float Error = Have_Model ? __builtin_fabsf(__builtin_remainderf(Submitted.Modeled_Desync - Submitted.Desired_Desync, 360.f)) : 0.f;

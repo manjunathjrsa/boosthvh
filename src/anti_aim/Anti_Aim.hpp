@@ -71,6 +71,7 @@ void Anti_Aim_Reset_Patterns()
     for (auto& count : Defense_Game_Choices) count = 0;
     Defense_Game_Last_Worst = Defense_Game_Last_Cover = 0.f;
     Defense_Game_Learned_Kept = 0;
+    Defense_Pressure = {};
 }
 
 Heading_Filter Anti_Aim_Bearing = {};
@@ -162,6 +163,7 @@ __int8 Anti_Aim_Compute_Base(void* Local_Player, float* Local_Origin, float View
                 cached.Weight = Trace.Fraction == 1.f ? 1.f : .25f;
             }
             Weight = cached.Weight;
+            if(cached.Weight>=1.f)Defense_Pressure.Observe(V7_Session,Number,Global_Variables->Real_Time);
 		}
 
 		if (Threat_Recent == 1 && Number == Anti_Aim_Threat)

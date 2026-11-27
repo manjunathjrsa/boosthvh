@@ -7,6 +7,19 @@
 using namespace Combat_Inference;
 
 int main() {
+    // A forecast translates the saved pose, not the current render pose.
+    float eye[3]{0,5,64},source[3]{100,0,0},feet[3]{200,5,0},translated[3];
+    assert(Forecast_Eye(eye,source,feet,translated));
+    assert(translated[0]==-100&&translated[1]==0&&translated[2]==64);
+    float first=0.f;
+    const int group[2]{1,2};
+    // The +X ray hits the saved head at x=98 (distance 198), but a torso
+    // at x=90 wins. The same head-first primitive is mandatory in Try_Forecast.
+    auto enter=[&](int box){return (box?90.f:98.f)-translated[0];};
+    assert(!Combat_Head_First(2,[&](int box){return group[box];},enter,first));
+    assert(Combat_Head_First(2,[&](int box){return group[box];},
+        [&](int box){return box?-1.f:enter(box);},first)&&first==198.f);
+    feet[1]=0;assert(Forecast_Eye(eye,source,feet,translated)&&translated[1]==5);
     float captured[3] = {100.f, 200.f, 50.f}, current[3] = {100.02f, 200.f, 50.f};
     assert(Prepared_View_Valid(captured,current,10.f,10.01f)); // stationary AA micro movement
     current[0] = 102.5f; assert(Prepared_View_Valid(captured,current,10.f,10.01f)); // walking 250 u/s

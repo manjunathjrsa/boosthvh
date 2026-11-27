@@ -25,5 +25,21 @@ int main()
     Check(!history.Find(5.9f, out), "clock rewind clears old epoch");
     history.Reset();
     Check(!history.Find(.1f, out), "spawn reset");
+    Defense_Exposure_Pressure pressure;
+    Check(!pressure.Recent(1,10.f), "no invented visible threat");
+    pressure.Observe(1,4,10.f);
+    Check(pressure.Recent(1,10.1f)&&!pressure.Recent(2,10.1f)
+        &&!pressure.Recent(1,10.13f)&&!pressure.Recent(1,9.f), "visible pressure expires and respects session and clock");
+    Check(Defense_Pressure_Cap(7,2.f,.01f,true,0,4)==4
+        &&Defense_Pressure_Cap(7,2.f,.01f,true,1,4)==5, "exposed low-speed groups use stable four/five cap");
+    Check(Defense_Pressure_Cap(7,2.f,.01f,false,0,4)==7
+        &&Defense_Pressure_Cap(7,300.f,.01f,true,0,4)==7
+        &&Defense_Pressure_Cap(7,2.f,.01f,true,0,6)==7
+        &&Defense_Pressure_Cap(3,2.f,.01f,true,0,4)==3, "unpressured, fast, explicit-minimum and already-short groups are preserved");
+    Defense_Context context{};context.Anti_Aim=true;context.Desync_Commands=3;
+    context.Condition=0;context.Exposure_Arm=0;context.Choked=4;
+    Check(Defense_Exposure_Eligible(context), "completed four-command cap can learn");
+    context.Choked=6;
+    Check(!Defense_Exposure_Eligible(context), "mid-group trim cannot mislabel six actual commands as four");
     std::puts("Defense history regressions passed");
 }

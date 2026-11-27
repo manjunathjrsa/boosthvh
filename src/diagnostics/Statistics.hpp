@@ -10,6 +10,7 @@ Anti_Aim_Adaptive Adaptive_Defense_Learner;
 Anti_Aim_Adaptive Adaptive_Exposure_Learner;
 Combat_Threat_State Combat_Threat;
 Defense_History Defense_Packet_History;
+Defense_Exposure_Pressure Defense_Pressure;
 Defense_Submission_History Defense_Submissions;
 Defense_Context Statistics_Last_Defense_Context;
 Defense_Side_Learner Defense_Side_Results;

@@ -8,6 +8,14 @@
 namespace Combat_Inference {
 inline float Clamp(float v, float a, float b) { return (std::max)(a, (std::min)(v, b)); }
 inline int Band(float pitch) { return pitch < -45.f ? 0 : pitch > 45.f ? 2 : 1; }
+inline bool Forecast_Eye(const float* eye,const float* source_origin,const float* predicted_feet,float* translated) {
+    for(int a=0;a<3;++a){
+        if(!Combat_Angle_Finite(eye[a])||!Combat_Angle_Finite(source_origin[a])||!Combat_Angle_Finite(predicted_feet[a]))return false;
+        translated[a]=eye[a]+source_origin[a]-predicted_feet[a];
+        if(!Combat_Angle_Finite(translated[a]))return false;
+    }
+    return true;
+}
 
 // The point is only a preparation hint. The current world, head-first geometry
 // and compensated bullet are checked again before a command can fire.

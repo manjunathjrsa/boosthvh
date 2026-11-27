@@ -23,6 +23,10 @@ const wchar_t* Menu_Description(const Menu_Item_Structure& item)
     if (item.Interface == &Interface_Body_Aim_Lethal) return L"Lethal body fallback after the head scan fails.";
     if (item.Interface == &Interface_Prediction_Poses) return L"Experimental translated head/body geometry scoring.";
     if (item.Interface == &Interface_Anti_Aim_Side_Learn) return L"Learn matched sides; adaptive defense chooses profile and side together.";
+    if (item.Interface == &Interface_AA_Exposure_Guard) return L"Shorten low-speed groups under visible, incoming or post-shot pressure.";
+    if (item.Interface == &Interface_ESP_Weapon) return L"Show the last received active weapon below enemy labels.";
+    if (item.Interface == &Interface_ESP_Offscreen) return L"Show edge markers for known enemies outside the camera.";
+    if (item.Interface == &Interface_ESP_Last_Seen) return L"Keep dim, age-labeled observations after dormancy. Zero disables them.";
     if (item.Interface == &Interface_Extrapolate_Wait_Ticks) return L"Optional hold. Zero keeps immediate valid shots.";
     if (item.Interface == &Interface_Hide_Shot) return L"Legacy one-command hold; separate from shifted hide-shots.";
     if (item.Interface == &Interface_Circle_Strafe) return L"Insomnia steering: accumulated movement yaw and fixed sidemove.";
@@ -86,7 +90,7 @@ void Menu_Render(int page, const int* items, int count, int selected, int x, int
     ui.Glass(x,y,right,bottom,14);
     ui.Round(x+8,y+8,x+Menu_Side-1,bottom-8,10,{13,17,27,220});
     ui.Label(L"COMPITATOR",x+20,y+20,Midnight::Text,3);
-    ui.Label(L"V7.6.33  /  MIDNIGHT",x+20,y+47,Midnight::Muted,1);
+    ui.Label(L"V7.6.34  /  MIDNIGHT",x+20,y+47,Midnight::Muted,1);
     for (int i=0;i<8;++i)
     {
         const int top=y+88+i*Menu_Nav_Height;

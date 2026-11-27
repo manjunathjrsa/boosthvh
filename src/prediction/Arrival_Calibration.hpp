@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include "../aim/Boost_Combat_Policy.hpp"
+#include "../aim/Combat_Angles.hpp"
 
 // v7.6.33: a per-opponent shift of the elapsed ticks the packet-arrival model (Extrapolate_Mode 2,
 // Boost_Combat_Policy::Last_Arrival) is evaluated at.
@@ -83,7 +84,7 @@ struct Arrival_Calibration
 	void Observe(const float* Cycle_Chance, float Age_Ticks, float Sigma_Ticks, int Elapsed_Ticks, int Real_Packets)
 	{
 		if (Elapsed_Ticks < 1 || Elapsed_Ticks > Boost_Combat_Policy::Arrival_Maximum_Ticks || Real_Packets < 0
-			|| !std::isfinite(Age_Ticks) || !std::isfinite(Sigma_Ticks))
+			|| !Combat_Angle_Finite(Age_Ticks) || !Combat_Angle_Finite(Sigma_Ticks) || Age_Ticks<0.f || Sigma_Ticks<0.f)
 		{
 			return;
 		}

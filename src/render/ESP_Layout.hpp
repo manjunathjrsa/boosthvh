@@ -13,7 +13,8 @@ struct Projection {
 };
 inline Projection Project(const float* matrix,const float* point,int width,int height) {
     Projection p;
-    if(width<64||height<64)return p;
+    if(!matrix||!point||width<64||height<64)return p;
+    for(int a=0;a<16;++a)if(!Combat_Angle_Finite(matrix[a]))return p;
     for(int a=0;a<3;++a)if(!Combat_Angle_Finite(point[a]))return p;
     p.Clip_X=matrix[0]*point[0]+matrix[1]*point[1]+matrix[2]*point[2]+matrix[3];
     p.Clip_Y=matrix[4]*point[0]+matrix[5]*point[1]+matrix[6]*point[2]+matrix[7];

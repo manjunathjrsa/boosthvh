@@ -70,6 +70,7 @@ Menu_Item_Structure Menu_Items[] =
     {2,L"Animation-guided desync",&Interface_Animation_Desync,0,0,1,1,nullptr},
     {2,L"Desync pattern",&Interface_Desync_Pattern,4,0,5,1,nullptr},
     {2,L"Learn desync side",&Interface_Anti_Aim_Side_Learn,0,0,1,1,nullptr},
+    {2,L"Shorten exposed packet groups",&Interface_AA_Exposure_Guard,0,0,1,1,nullptr},
     {2,L"Global yaw range",&Interface_Yaw_Range,1,0,180,1,nullptr},
     {2,L"Global desync minimum",&Interface_Desync_Minimum,1,0,90,1,nullptr},
     {2,L"Global desync maximum",&Interface_Desync_Maximum,1,0,90,1,nullptr},
@@ -965,7 +966,7 @@ void Menu_Draw_Hud()
     static float Next_Watermark = -100.f;
     if (Global_Variables->Real_Time >= Next_Watermark || Global_Variables->Real_Time < Next_Watermark - .1f)
     {
-        swprintf_s(Line, L"COMPITATOR V7.6.33 |   %.0f fps   |   %.0f ms   |   %.0f tick", Frame_Time > 0.f ? 1.f / Frame_Time : 0.f, Latency * 1000.f, 1.f / Global_Variables->Interval_Per_Tick);
+        swprintf_s(Line, L"COMPITATOR V7.6.34 |   %.0f fps   |   %.0f ms   |   %.0f tick", Frame_Time > 0.f ? 1.f / Frame_Time : 0.f, Latency * 1000.f, 1.f / Global_Variables->Interval_Per_Tick);
         Wide = Text_Width(Line);
         Next_Watermark = Global_Variables->Real_Time + .05f;
     }

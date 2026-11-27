@@ -251,6 +251,9 @@
     <ClInclude Include="src\render\Visuals.hpp">
       <Filter>src\render</Filter>
     </ClInclude>
+    <ClInclude Include="src\render\ESP_Layout.hpp">
+      <Filter>src\render</Filter>
+    </ClInclude>
     <ClInclude Include="third_party\Byte_Manager\Byte_Manager.hpp">
       <Filter>third_party\Byte_Manager</Filter>
     </ClInclude>

@@ -54,6 +54,7 @@ unsigned int Aimbot_Prepared_Uses = 0, Aimbot_Prepared_Builds = 0;
 // Builds count every cooldown rebuild, so builds against uses never measured reuse.
 unsigned int Aimbot_Prepared_Offered = 0, Aimbot_Prepared_Stale = 0, Aimbot_Prepared_Failed_Check = 0;
 unsigned int Aimbot_Forecast_Declines = 0;
+unsigned int Aimbot_Forecast_Geometry_Rejects=0;
 float Aimbot_Last_Forecast_Chance = 0.f, Aimbot_Last_Forecast_Minimum = 0.f;
 
 // Work is bounded independently of record maintenance. Prepares on cooldown;
@@ -1912,22 +1913,32 @@ __int8 Lead_Head = Prefer_Body(Candidate_Number) ? 0 : 1;
 		if (!Compensate_Angles(Angles, Direction)) { Rejected |= 4; return false; }
         Vector_Normalize(Direction);
         const float Compensated_Pose_Score = Pose_Model_Active ? Pose_Model.Score(Eye_Position, Direction) : 0.f;
+        auto* Forecast_Record=Head_From_Record&&Lag_Records_Count[Candidate_Number]>0
+            ?&Lag_Records[Candidate_Number][Lag_Records_Newest[Candidate_Number]]:nullptr;
+        Studio_Model_View Forecast_Model;
+        const bool Forecast_Live_Valid=(!Lead_Head||!Forecast_Record)&&Forecast_Model.Read(Candidate.Self);
+        float Forecast_Eye[3]{};
+        const float* Source_Origin=Forecast_Record?Forecast_Record->Origin:Render_Origin;
+        const bool Forecast_Translated=Combat_Inference::Forecast_Eye(Eye_Position,Source_Origin,Feet,Forecast_Eye);
+        auto Forecast_Intersects=[&](float* ray){
+            if(Lead_Head&&Pose_Model_Active)return Pose_Model.Score(Eye_Position,ray)>0.f;
+            if(!Forecast_Translated)return false;
+            if(Lead_Head&&Forecast_Record){float distance=0.f;
+                return Lag_Records_Head_First(Forecast_Record,Head_Record_Candidate,Forecast_Eye,ray,&distance)!=0;}
+            if(!Forecast_Live_Valid)return false;
+            if(Lead_Head)return V7_Model_Head_First(Forecast_Model,Bones,Forecast_Eye,ray);
+            const int group=V7_Model_First_Group(Forecast_Model,Bones,Forecast_Eye,ray);
+            return group>=2&&group<=7;
+        };
+        // Head-only remains head-first even with spread sampling disabled.
+        // Use the same record/translation that supplied the forecasted point.
+        if(Lead_Head&&(Pose_Model_Active?Compensated_Pose_Score<=0.f:!Forecast_Intersects(Direction))){
+            ++Aimbot_Forecast_Geometry_Rejects;Rejected|=4;return false;
+        }
         if (V7_Effective.Spread > 0.f)
         {
-            Studio_Model_View Spread_Model;
-            if (Spread_Model.Read(Candidate.Self))
-            {
-                float Translated_Eye[3];
-                for (int Axis = 0; Axis < 3; ++Axis) Translated_Eye[Axis] = Eye_Position[Axis] + Render_Origin[Axis] - Feet[Axis];
-                auto Intersects = [&](float* Ray)
-                {
-                    if (Lead_Head) return V7_Model_Head_First(Spread_Model, Bones, Translated_Eye, Ray);
-                    const int Group = V7_Model_First_Group(Spread_Model, Bones, Translated_Eye, Ray);
-                    return Lead_Head ? Group == 1 : Group >= 2 && Group <= 7;
-                };
-                if (!V7_Spread.Allow(V7_Effective.Spread, V7_Spread_Amount,
-                    V7_Forward, V7_Right, V7_Up, Intersects, Scan_Over_Limit)) { Rejected |= 4; return false; }
-            }
+            if (!V7_Spread.Allow(V7_Effective.Spread, V7_Spread_Amount,
+                V7_Forward, V7_Right, V7_Up, Forecast_Intersects, Scan_Over_Limit)) { Rejected |= 4; return false; }
         }
         if (Pose_Model_Active && Compensated_Pose_Score
             < Forecast_Minimum)

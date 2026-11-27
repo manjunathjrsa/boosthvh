@@ -1,6 +1,16 @@
 # COMPITATOR WARE
 
-Counter-Strike: Source v34 application. Current retained build: **v7.6.33**.
+Counter-Strike: Source v34 application. Current retained build: **v7.6.34**.
+
+v7.6.34 validates compensated forecast head rays even with spread sampling off,
+uses the saved pose's origin for translated geometry, and stops Auto combat
+shift retries after corrections beyond the extra-command window. Low-speed AA
+groups shorten under visible, incoming or post-shot pressure. ESP now paints
+through the main HUD, with weapon names, readable distant boxes, offscreen
+markers and expiring, labelled last-seen positions. Cosmetic refresh work stays
+bounded. The v7.6.33 scan structure, arrival calibration and v7.6.32 command-time
+budget remain. Gameplay improvement and server hitboxes cannot be reconstructed
+from these client logs.
 
 v7.6.33 learns, per opponent, how far the lag-compensation-breaker forecast
 under-counts his packets before a shot runs (0-4 ticks, graded on every forecast
@@ -49,7 +59,7 @@ Release/        The two retained application binaries and runtime data
 
 ## Retained builds
 
-- [Current application (v7.6.33)](Release/Compitator_Ware.cpl)
+- [Current application (v7.6.34)](Release/Compitator_Ware.cpl)
 - [Best baseline (v7.6.1)](Release/Compitator_Ware_v7_6_1_BEST.cpl)
 
 Keep these two `.cpl` files. The main filename is the current build; build directly

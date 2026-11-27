@@ -1,6 +1,7 @@
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 
 unsigned int V7_Session = 1;
 void Statistics_Log(const char*, ...) {}
@@ -94,5 +95,13 @@ int main()
     Submit(shift, 2, 201, 300, 3.f);
     shift.Movement_Corrected = true; shift.Observe_Ack(203); shift.Observe_Prediction(302, 3.2f);
     Check(shift.Faulted, "two corrections in the last three checked shifts roll back");
-    std::puts("PASS shift acceptance stages, combat ladder, weapon-cycle limits, serialization bounds, movement strikes and rollback");
+    shift.Reset();shift.Local_Ready=true;shift.Mode=3;shift.Extra=4;
+    shift.Combat_Rejected(-7);
+    Check(shift.Combat_Ceiling==0&&!shift.Faulted&&std::strcmp(shift.Status(),"idle trials only")==0,
+        "logged auto burst corrected beyond its window stops combat retries while idle remains available");
+    shift.Reset(false);shift.Local_Ready=true;shift.Mode=3;shift.Armed=true;shift.Charge=21;
+    Check(shift.Combat_Ceiling==0&&!shift.Request_Shot(501,500,0,23), "same connection cannot re-arm the rejected auto window");
+    shift.Reset();shift.Local_Ready=true;shift.Mode=2;shift.Extra=4;shift.Combat_Rejected(-7);
+    Check(shift.Combat_Ceiling==3, "explicit manual mode retains its observed combat ladder");
+    std::puts("PASS shift acceptance stages, combat ladder, weapon-cycle limits, serialization bounds, movement strikes and auto clock rejection");
 }
