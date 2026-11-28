@@ -527,6 +527,8 @@ int main()
 
 	// At 940+ u/s the contextual arms are cap 4 (short/intact where speed permits)
 	// and cap 14 (break). They learn separately from the medium-speed arms.
+	// Synthetic 25% / 37% rates exercise learning, not Kaise-specific efficacy:
+	// those historical rates pooled all airborne speeds, including speed 2.
 	{
 		Break_Lag_Forget_Enemies();
 
@@ -566,7 +568,7 @@ int main()
 
 		std::printf("break lag fast per opponent: on cap 4 %.1f%% of the last 30 min\n", On_Best * 100.f / Blocks);
 
-		Check(On_Best * 10 >= Blocks * 6, "break lag fast: learns cap 4 against the observed Kaise rates");
+		Check(On_Best * 10 >= Blocks * 6, "break lag fast: learns cap 4 under synthetic 25% / 37% rates");
 
 		Check(Break_Lag_Current(30000.f, 1250.f) == 4 || Break_Lag_Current(30000.f, 1250.f) == 14, "break lag fast: valid arm");
 	}

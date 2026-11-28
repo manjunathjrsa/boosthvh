@@ -16,11 +16,15 @@ struct Prediction_Poses
     int Count = 0;
     int Head = -1;
     int Selected = 0;
+    int Selected_Yaw = -1;
+    int Record_Index = -1;
+    int Path_Kind[6]{};
     float Head_Minimum[3]{};
     float Head_Maximum[3]{};
 
     bool Build(int number, const float (*path)[3], const float* probability, int ticks,
-        const float* correction, const float* travel, const float* motion, bool resolved)
+        const float* correction, const float* travel, const float* motion, bool resolved, float now, unsigned epoch,
+        const float (*alternative)[3] = nullptr, const float* alternative_travel = nullptr)
     {
         *this = {};
         if (number <= 0 || number >= 65 || Lag_Records_Count[number] == 0 || Lag_Records_Auto_Off) return false;
@@ -38,6 +42,7 @@ struct Prediction_Poses
             if (record->Group[box] == 1) { Head = box; break; }
         if (Head < 0) return false;
         Record = record;
+        Record_Index = Lag_Records_Newest[number];
         for (int axis = 0; axis < 3; ++axis) Motion[axis] = motion[axis];
         for (int axis = 0; axis < 3; ++axis)
         {
@@ -46,9 +51,12 @@ struct Prediction_Poses
             Head_Maximum[axis] = record->Maximum[Head][axis] - margin;
         }
         int context = Boost_Combat_Policy::Resolver_Context(record->Choked_Ticks, record->Network_Pitch, record->Movement_Context);
+        auto& learner = Forecast_Learners[number];
+        learner.Bind(epoch, Bruteforce_Angles_Revision);
         float total = 0.f;
         for (int yaw = 0; yaw < record->Candidate_Count; ++yaw)
         {
+            if (!(record->Candidate_Mask & (1u << yaw))) continue;
             for (int axis = 0; axis < 3; ++axis)
             {
                 Head_Center[yaw][axis] = record->Matrix[yaw][Head][axis][3];
@@ -57,27 +65,38 @@ struct Prediction_Poses
                         * (record->Minimum[Head][local] + record->Maximum[Head][local]) * .5f;
             }
             Yaw_Weight[yaw] = record->Candidate_Count == 1 ? 1.f
-                : Bruteforce_Resolver_Mean(number, context, record->Yaw_State, yaw, record->Aim_Pitch);
+                : Bruteforce_Resolver_Mean(number, context, record->Yaw_State, yaw, record->Aim_Pitch)
+                    * learner.Belief.Factor(record->Aim_Pitch, context, yaw,
+                        now);
             total += Yaw_Weight[yaw];
         }
         if (total <= 0.f) return false;
-        for (int yaw = 0; yaw < record->Candidate_Count; ++yaw) Yaw_Weight[yaw] /= total;
-        for (int slot = 0; slot < 6; ++slot)
-        {
-            int best = -1;
-            for (int tick = 0; tick <= ticks; ++tick)
-            {
-                bool used = false;
-                for (int previous = 0; previous < Count; ++previous) used |= Ticks[previous] == tick;
-                if (!used && probability[tick] > 0.f && (best < 0 || probability[tick] > probability[best])) best = tick;
-            }
-            if (best < 0) break;
-            Ticks[Count] = best;
-            Time_Weight[Count] = probability[best];
-            Travel[Count] = travel[best];
-            for (int axis = 0; axis < 3; ++axis) Feet[Count][axis] = path[best][axis] + correction[axis];
-            ++Count;
+        for (int yaw = 0; yaw < record->Candidate_Count; ++yaw) {
+            if (!(record->Candidate_Mask & (1u << yaw)))
+                total += Bruteforce_Resolver_Mean(number, context, record->Yaw_State, yaw, record->Aim_Pitch);
         }
+        for (int yaw = 0; yaw < record->Candidate_Count; ++yaw) Yaw_Weight[yaw] /= total;
+        // Fixed six-slot joint model: two path alternatives, three times each.
+        // The alternative keeps only a 25% hedge; missing timing mass stays unknown.
+        const int paths = alternative ? 2 : 1;
+        const int times = alternative ? 3 : 6;
+        for (int branch = 0; branch < paths; ++branch)
+            for (int slot = 0; slot < times; ++slot) {
+                int best = -1;
+                for (int tick = 0; tick <= ticks; ++tick) {
+                    bool used = false;
+                    for (int previous = 0; previous < Count; ++previous)
+                        used |= Path_Kind[previous] == branch && Ticks[previous] == tick;
+                    if (!used && probability[tick] > 0.f && (best < 0 || probability[tick] > probability[best])) best = tick;
+                }
+                if (best < 0) break;
+                Ticks[Count] = best; Path_Kind[Count] = branch;
+                Time_Weight[Count] = probability[best] * (alternative ? (branch ? .25f : .75f) : 1.f);
+                Travel[Count] = branch ? alternative_travel[best] : travel[best];
+                for (int axis = 0; axis < 3; ++axis)
+                    Feet[Count][axis] = (branch ? alternative[best][axis] : path[best][axis]) + correction[axis];
+                ++Count;
+            }
         return Count > 0;
     }
 
@@ -92,6 +111,7 @@ struct Prediction_Poses
             for (int axis = 0; axis < 3; ++axis) translated_eye[axis] = eye[axis] + Record->Origin[axis] - Feet[time][axis];
             for (int yaw = 0; yaw < Record->Candidate_Count; ++yaw)
             {
+                if (Yaw_Weight[yaw] <= 0.f) continue;
                 float distance;
                 float ray[3] = {direction[0], direction[1], direction[2]};
                 // Most rays miss a yaw's head. Reject those before scanning its body.
@@ -118,7 +138,7 @@ struct Prediction_Poses
         int yaws[3] = {-1, -1, -1};
         for (int slot = 0; slot < 3; ++slot)
             for (int yaw = 0; yaw < Record->Candidate_Count; ++yaw)
-                if (yaw != yaws[0] && yaw != yaws[1] && yaw != yaws[2]
+                if (Yaw_Weight[yaw] > 0.f && yaw != yaws[0] && yaw != yaws[1] && yaw != yaws[2]
                     && (yaws[slot] < 0 || Yaw_Weight[yaw] > Yaw_Weight[yaws[slot]])) yaws[slot] = yaw;
         float best = -1.f;
         for (int time = 0; time < Count; ++time)
@@ -143,6 +163,7 @@ struct Prediction_Poses
                 {
                     best = score;
                     Selected = time;
+                    Selected_Yaw = yaw;
                     for (int axis = 0; axis < 3; ++axis) point[axis] = candidate[axis];
                 }
             }
@@ -150,3 +171,31 @@ struct Prediction_Poses
         return best;
     }
 };
+
+// v7.6.38, for PREDICT CHECK (Post_Data_Update.hpp): the first hit group of the fired ray on each built yaw of the
+// record that supplied a forecast shot, with that record moved to his true feet when the shot ran. Returns the
+// candidate count, or 0 to abstain when no learning row waits for this serial, or the ring slot was overwritten or
+// rebuilt since the shot (simulation time, angle layout or applied pitch differ).
+int Forecast_Truth_Groups(int number, unsigned serial, const float* eye, const float* ray, const float* feet, signed char* groups)
+{
+    for (int yaw = 0; yaw < 8; ++yaw) groups[yaw] = -1;
+    if (number <= 0 || number >= 65 || Lag_Records_Count[number] == 0) return 0;
+    const auto* row = Forecast_Learners[number].Waiting(serial);
+    if (row == nullptr || row->Record < 0 || row->Record >= Lag_Records_Maximum) return 0;
+    auto* record = &Lag_Records[number][row->Record];
+    if (record->Simulation_Time != row->Record_Time || record->Angles_Revision != Bruteforce_Angles_Revision
+        || std::fabs(record->Aim_Pitch - row->Pitch) > .01f
+        || record->Candidate_Count <= 0 || record->Candidate_Count > Lag_Records_Maximum_Candidates)
+        return 0;
+    float translated[3];
+    if (!Combat_Inference::Forecast_Eye(eye, record->Origin, feet, translated)) return 0;
+    const int count = (std::min)((int)record->Candidate_Count, 8);
+    for (int yaw = 0; yaw < count; ++yaw)
+    {
+        float start[3] = {translated[0], translated[1], translated[2]};
+        float direction[3] = {ray[0], ray[1], ray[2]};
+        float distance;
+        groups[yaw] = (signed char)Lag_Records_First_Group(record, yaw, start, direction, &distance);
+    }
+    return count;
+}

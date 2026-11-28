@@ -968,7 +968,7 @@ void Menu_Draw_Hud()
     static float Next_Watermark = -100.f;
     if (Global_Variables->Real_Time >= Next_Watermark || Global_Variables->Real_Time < Next_Watermark - .1f)
     {
-        swprintf_s(Line, L"COMPITATOR V7.6.36 |   %.0f fps   |   %.0f ms   |   %.0f tick", Frame_Time > 0.f ? 1.f / Frame_Time : 0.f, Latency * 1000.f, 1.f / Global_Variables->Interval_Per_Tick);
+        swprintf_s(Line, L"COMPITATOR V7.6.38 |   %.0f fps   |   %.0f ms   |   %.0f tick", Frame_Time > 0.f ? 1.f / Frame_Time : 0.f, Latency * 1000.f, 1.f / Global_Variables->Interval_Per_Tick);
         Wide = Text_Width(Line);
         Next_Watermark = Global_Variables->Real_Time + .05f;
     }

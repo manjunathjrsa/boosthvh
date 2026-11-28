@@ -2,6 +2,7 @@
 #include "Resolver_Pose_Evidence.hpp"
 #include "Combat_Inference.hpp"
 Combat_Inference::Pose_Belief Bruteforce_Geometry_Belief[65];
+Combat_Inference::Forecast_Learner Forecast_Learners[65];
 Combat_Inference::Yaw_Track Bruteforce_Yaw_Track[65];
 void Statistics_Log(const char* Format, ...);
 int Pitch_Arm_Current(Player_Data_Structure* Player_Data);
@@ -151,6 +152,7 @@ void Bruteforce_Forget()
 {
     for (auto& evidence : Bruteforce_Pose_Evidence) evidence.Reset();
     for (auto& belief : Bruteforce_Geometry_Belief) belief.Reset();
+    for (auto& learner : Forecast_Learners) learner = {};
     for (auto& track : Bruteforce_Yaw_Track) track = {};
     __builtin_memset(Bruteforce_Yaw_Shots, 0, sizeof(Bruteforce_Yaw_Shots));
     __builtin_memset(Bruteforce_Yaw_Hits, 0, sizeof(Bruteforce_Yaw_Hits));
@@ -584,6 +586,7 @@ void Bruteforce_Reset_Player_History(int Number)
 	if (Number <= 0 || Number >= 65) return;
     Bruteforce_Pose_Evidence[Number].Reset();
     Bruteforce_Geometry_Belief[Number].Reset();
+    Forecast_Learners[Number] = {};
     Bruteforce_Yaw_Track[Number] = {};
 	__builtin_memset(Bruteforce_Context_Failures[Number], 0, sizeof(Bruteforce_Context_Failures[Number]));
     __builtin_memset(Bruteforce_Yaw_Shots[Number], 0, sizeof(Bruteforce_Yaw_Shots[Number]));
@@ -635,6 +638,7 @@ void Bruteforce_Bind_Name(__int32 Player_Number)
 
     Bruteforce_Pose_Evidence[Player_Number].Reset();
     Bruteforce_Geometry_Belief[Player_Number].Reset();
+    Forecast_Learners[Player_Number] = {};
     Bruteforce_Yaw_Track[Player_Number] = {};
 	__builtin_memset(Bruteforce_Slot_Name[Player_Number], 0, sizeof(Bruteforce_Slot_Name[Player_Number]));
 

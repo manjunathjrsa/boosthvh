@@ -1685,6 +1685,15 @@ void Statistics_Extrapolate_Result(Statistics_Shot_Structure* Shot)
 		return;
 	}
 
+    if (Shot->Model_Epoch == V7_Model_Epoch[Shot->Target]
+        && Shot->Resolver_Revision == Bruteforce_Angles_Revision && Shot->Damage > 0) {
+        auto& learner = Forecast_Learners[Shot->Target];
+        learner.Bind(Shot->Model_Epoch, Shot->Resolver_Revision);
+        if (learner.Outcome((unsigned)Shot->Serial, Shot->Hitgroup,
+            (*(Global_Variables_Structure**)607726732)->Real_Time))
+            Statistics_Log("FORECAST LEARN -> #%d serial %d | differential contact at his true position", Shot->Target, Shot->Serial);
+    }
+
 	Statistics_Extrapolate_Shots += 1;
 
 	Statistics_Extrapolate_Hits += Shot->Damage != 0 && (Shot->Body == 1 || Shot->Head == 1);

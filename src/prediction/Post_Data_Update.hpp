@@ -132,6 +132,10 @@ __int8 Prediction_Check_Add(__int32 Target, float Base_Simulation_Time, const fl
 	return 1;
 }
 
+// Prediction_Poses.hpp (included after the lag records): forecast learning's hit groups at his true position
+
+int Forecast_Truth_Groups(int number, unsigned serial, const float* eye, const float* ray, const float* feet, signed char* groups);
+
 // Each accepted update of a player (below): a packet newer than the shot's server time ends the check
 
 void Prediction_Check_On_Update(__int32 Number, float Simulation_Time, const float* Origin, __int8 Moved, float Real_Time)
@@ -185,6 +189,23 @@ void Prediction_Check_On_Update(__int32 Number, float Simulation_Time, const flo
 	float Side = Error[1] * Check->Direction[0] - Error[0] * Check->Direction[1];
 
 	float Size = __builtin_sqrtf(Error[0] * Error[0] + Error[1] * Error[1] + Error[2] * Error[2]);
+
+    // v7.6.38: the forecast learner is graded with the hit groups at his true feet (Last_Origin: his last packet
+    // before the shot ran), so a registered forecast contact teaches his yaw however far off the path was
+    auto& forecast_learner = Forecast_Learners[Number];
+    forecast_learner.Bind(V7_Model_Epoch[Number], Bruteforce_Angles_Revision);
+    if (forecast_learner.Waiting((unsigned)Check->Serial) != nullptr) {
+        signed char Truth_Groups[8];
+        const int Truth_Count = Forecast_Truth_Groups(Number, (unsigned)Check->Serial, Check->Eye, Check->Ray, Check->Last_Origin, Truth_Groups);
+        const bool Learned = forecast_learner.Grade((unsigned)Check->Serial, Truth_Groups, Truth_Count, Real_Time);
+        Statistics_Log("FORECAST GRADE -> #%d serial %d | %s | true-position groups %d %d %d %d %d %d %d %d | feet %.0f units off",
+            Number, Check->Serial, Truth_Count > 0 ? "record kept" : "record gone or rebuilt, abstained",
+            Truth_Groups[0], Truth_Groups[1], Truth_Groups[2], Truth_Groups[3],
+            Truth_Groups[4], Truth_Groups[5], Truth_Groups[6], Truth_Groups[7], Size);
+        if (Learned) {
+            Statistics_Log("FORECAST LEARN -> #%d serial %d | differential contact at his true position", Number, Check->Serial);
+        }
+    }
 
 	Prediction_Check_Count += 1;
 

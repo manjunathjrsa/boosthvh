@@ -1,7 +1,11 @@
 # Only the selected current and best binaries are versioned.
 /Release/*
 !/Release/Compitator_Ware.cpl
-!/Release/Compitator_Ware_v7_6_1_BEST.cpl
+# The v7.6.1 baseline lives in its own folder: it writes its log and resolver file beside itself,
+# so it can no longer overwrite the current build's Compitator_Ware_Resolver.bin.
+!/Release/baseline/
+/Release/baseline/*
+!/Release/baseline/Compitator_Ware_v7_6_1_BEST.cpl
 /build/
 /logs/
 /Debug/

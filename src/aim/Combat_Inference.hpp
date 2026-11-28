@@ -87,6 +87,63 @@ struct Pose_Belief {
     }
 };
 
+// Forecast evidence has its own clock and rows. v7.6.38: a registered contact is
+// attributed with the hit groups the fired ray meets on each yaw of the record
+// that supplied the forecast, moved to where he really was when the shot ran
+// (PREDICT CHECK's last packet before it; Forecast_Truth_Groups). v7.6.37 took
+// the groups at the predicted feet and learned only within 8 units of the real
+// ones: 32 of 492 logged checks, against a 25-37 unit median path error, so it
+// almost never learned. Misses never punish a pose.
+struct Forecast_Learner {
+    Pose_Belief Belief;
+    // All defaults are zero so the 65-player array stays zero-initialized (a -1
+    // default put 281 KB of it into the DLL's initialized data). Record is read
+    // only for a reserved serial, after Reserve sets it.
+    struct Pending {
+        unsigned Serial = 0;
+        float Pitch = 0.f, Time = 0.f, Record_Time = 0.f;
+        int Context = 0, Count = 0, Actual = 0, Record = 0;
+        signed char Groups[8]{};
+        bool Graded = false, Reliable = false, Done = false;
+    } Rows[32]{};
+    unsigned Epoch = 0, Revision = 0;
+    void Bind(unsigned epoch, unsigned revision) {
+        if (Epoch != epoch || Revision != revision) { *this = {}; Epoch = epoch; Revision = revision; }
+    }
+    // record: ring index and simulation time of the record that supplied the
+    // forecast, so the grade can find the same geometry or abstain
+    void Reserve(unsigned serial, float pitch, int context, int record, float record_time, float now) {
+        auto& row = Rows[serial % 32]; row = {};
+        row.Serial = serial; row.Pitch = pitch; row.Context = context; row.Time = now;
+        row.Record = record; row.Record_Time = record_time;
+    }
+    // The row still waiting for its position grade (nullptr: none, reused, graded)
+    const Pending* Waiting(unsigned serial) const {
+        const auto& row = Rows[serial % 32];
+        return serial && row.Serial == serial && !row.Graded && !row.Done ? &row : nullptr;
+    }
+    bool Apply(Pending& row, float now) {
+        if (row.Done || !row.Graded || !row.Actual || now < row.Time || now - row.Time > 1.5f) return false;
+        row.Done = true;
+        return row.Reliable && Belief.Contact(row.Pitch, row.Context, row.Groups, row.Count, row.Actual, now);
+    }
+    // groups: per yaw, the first hit group of the fired ray at his true position
+    // (-1: not built or not crossed). count 0 (the record is gone or changed)
+    // abstains. A second grade of the same serial changes nothing.
+    bool Grade(unsigned serial, const signed char* groups, int count, float now) {
+        auto& row = Rows[serial % 32]; if (!serial || row.Serial != serial || row.Graded) return false;
+        row.Graded = true;
+        row.Count = groups != nullptr ? (std::max)(0, (std::min)(count, 8)) : 0;
+        for (int i = 0; i < row.Count; ++i) row.Groups[i] = groups[i];
+        row.Reliable = row.Count > 0;
+        return Apply(row, now);
+    }
+    bool Outcome(unsigned serial, int actual, float now) {
+        auto& row = Rows[serial % 32]; if (!serial || row.Serial != serial || actual < 1 || actual > 7) return false;
+        row.Actual = actual; return Apply(row, now);
+    }
+};
+
 struct Yaw_Track {
     float Error[4]{}, Last = 0.f, Delta = 0.f, Time = 0.f;
     int Count = 0;

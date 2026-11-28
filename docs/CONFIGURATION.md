@@ -2,7 +2,7 @@
 
 Builds as `Release/Compitator_Ware.cpl` from `Compitator_Ware.vcxproj`. Based on Segregation by qwertyuiop3; its original branches are listed below.
 
-Current release: **v7.6.36**. Record maintenance keeps the aimed target and
+Current release: **v7.6.38**. Record maintenance keeps the aimed target and
 waiting targets responsive under `Record_Budget_Ms`. Each record builds three
 selected yaw candidates by default; `Safe_Point 2` builds all eight. The current
 pose builds first. On a busy frame, optional candidates are trimmed and remain
@@ -406,3 +406,34 @@ had five observed non-head outcomes among matching choices.
 Frozen model counters are compiled into `Offline_Resolver_Model.hpp`.
 Regenerate them with `tests/resolver_offline_replay.py LOG SESSION --export-header Offline_Resolver_Model.hpp`.
 The runtime checks cover 51 exported-model choices plus invalid inputs.
+
+
+V7.6.37 forecast changes: `Prediction_Poses` defaults to 1. Explicit profile
+values still apply. The selector uses only built yaw matrices and leaves missing
+pose/timing mass unknown. At most one alternative hull-tested path is evaluated
+inside the existing command budget: half-turn continuation, or grounded landing
+instead of immediate jumping. Six joint timing/path slots and three proposed yaw
+centers cap the geometry work. The alternate path has a 25% modeling weight;
+this is a heuristic hedge, not measured server probability.
+
+`Extrapolate_Minimum_Hit` remains the positional threshold (default 0.04).
+Joint pose scores rank rays and require positive head-first overlap; they do
+not add a new absolute confidence floor. `FORECAST SELECT` logs chosen yaw,
+path, time and both scores. `FORECAST LEARN` requires a registered differential
+contact and its serial-matched `PREDICT CHECK`, both within 1.5 seconds. Since
+v7.6.38 the hit groups come from the record that supplied the forecast, moved to
+his true position when the shot ran (the check's last packet before it), so no
+path-error bar applies. The record must still be in the ring, unchanged. Each
+graded check logs `FORECAST GRADE`. Learning keeps separate pitch/context rows,
+clears on identity or model changes, and never treats a miss as proof of the
+wrong pose. This remains client evidence. Final native timing, obstruction,
+spread and geometry checks apply.
+
+V7.6.38 hedge path: computed only after the pose model builds, over the ticks it
+reads. The no-jump landing is tried only when the main path jumped again (a
+landing over 300 u/s). Half the turn is tried only when it can move him at least
+4 units. The hedge is kept only when its probability-weighted RMS distance from
+the main path is at least 4 units. Otherwise the main path keeps all six timing
+slots. On the ground, the no-jump hedge slows with stock `sv_friction` 4 down to
+250 u/s. The main path's auto-jump now leaves the ground, so a grounded start
+over 300 u/s follows the game's jump arc.

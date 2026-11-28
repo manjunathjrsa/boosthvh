@@ -1704,7 +1704,7 @@ __int8 Lead_Head = Prefer_Body(Candidate_Number) ? 0 : 1;
 			__int32 Path_Ticks = Elapsed_Ticks + Mixture_Wait_Ticks;
 
 			int First_Obstruction = -1;
-			Motion_Flags = Boost_Combat_Policy::Simulate_Motion(Candidate_Data->Update_Origin, Start_Velocity, Turn, Path_Ticks * Interval, Interval, Motion_Trace, Feet, Path, Path_Ticks + 1, &First_Obstruction);
+			Motion_Flags = Boost_Combat_Policy::Simulate_Motion(Candidate_Data->Update_Origin, Start_Velocity, Turn, Path_Ticks * Interval, Interval, Motion_Trace, Feet, Path, Path_Ticks + 1, &First_Obstruction, true, Candidate_Data->Movement_Context != 2);
 
 			if ((Motion_Flags & (Boost_Combat_Policy::Motion_Stuck | Boost_Combat_Policy::Motion_Wall)) != 0
 				&& (First_Obstruction < 0 || First_Obstruction <= Elapsed_Ticks))
@@ -1755,16 +1755,72 @@ __int8 Lead_Head = Prefer_Body(Candidate_Number) ? 0 : 1;
 
 			Arrival_Ready = 1;
 
+            static float Alternative_Path[Boost_Combat_Policy::Arrival_Maximum_Ticks + 1][3];
+            static float Alternative_Travel[Boost_Combat_Policy::Arrival_Maximum_Ticks + 1];
+            bool Alternative_Ready = false;
+
             if (Lead_Head == 1 && Records_Enabled == 1 && Interface_Prediction_Poses.Integer != 0)
             {
                 float Correction[3] = {Start_Velocity[0] * Lead_Calibration_Ticks * Interval,
                     Start_Velocity[1] * Lead_Calibration_Ticks * Interval, 0.f};
+                const bool Resolved = Lag_Records_Resolved(Candidate.Self, Candidate_Number) != 0;
                 Pose_Model_Active = Pose_Model.Build(Candidate_Number, Path, Last, Elapsed_Ticks,
-                    Correction, Travel, Motion, Lag_Records_Resolved(Candidate.Self, Candidate_Number) != 0);
+                    Correction, Travel, Motion, Resolved, Global_Variables->Real_Time, V7_Model_Epoch[Candidate_Number]);
+
+                // One additional hull-tested path (v7.6.37). v7.6.38: only once the pose model can use it, and only
+                // when it can put him somewhere else (Boost_Combat_Policy::Alternative_Path_Distinct): a no-jump
+                // landing when the main path jumped again, or half the turn when that moves him far enough. It covers
+                // the ticks the pose model reads, not the wait extension. A copy cost half the main path's timing
+                // slots and traces from the frame budget the anti-aim planner shares.
+                const bool Jumped = (Motion_Flags & Boost_Combat_Policy::Motion_Jumped) != 0;
+                if (Pose_Model_Active && Elapsed_Ticks > 0 && !Scan_Over_Limit()
+                    && (Jumped || Boost_Combat_Policy::Half_Turn_Can_Separate(Horizontal, Turn, Elapsed_Ticks * Interval)))
+                {
+                    int obstruction = -1; float end[3];
+                    bool alternative_exhausted = false;
+                    auto alternative_trace = [&](float* start, float* finish, Boost_Combat_Policy::Motion_Trace_Result* result) {
+                        if (Scan_Over_Limit()) { alternative_exhausted = true; *result = {}; result->Start_Solid = 1; return; }
+                        Motion_Trace(start, finish, result);
+                    };
+                    const int flags = Boost_Combat_Policy::Simulate_Motion(Candidate_Data->Update_Origin,
+                        Start_Velocity, Jumped ? Turn : Turn * .5f, Elapsed_Ticks * Interval, Interval,
+                        alternative_trace, end, Alternative_Path, Elapsed_Ticks + 1, &obstruction,
+                        !Jumped, Candidate_Data->Movement_Context != 2);
+                    Alternative_Ready = !alternative_exhausted
+                        && !(flags & (Boost_Combat_Policy::Motion_Stuck | Boost_Combat_Policy::Motion_Wall))
+                        && Boost_Combat_Policy::Alternative_Path_Distinct(Path, Alternative_Path, Last, Elapsed_Ticks);
+                    for (int tick = 0; Alternative_Ready && tick <= Elapsed_Ticks; ++tick)
+                        Alternative_Travel[tick] = tick == 0 ? 0.f : Alternative_Travel[tick-1]
+                            + __builtin_hypotf(Alternative_Path[tick][0]-Alternative_Path[tick-1][0],
+                                Alternative_Path[tick][1]-Alternative_Path[tick-1][1]);
+                    // Same record and inputs as the build above, so this cannot fail on its own; if it ever does,
+                    // the single-path model is restored instead of losing the pose model for this shot
+                    if (Alternative_Ready && !Pose_Model.Build(Candidate_Number, Path, Last, Elapsed_Ticks,
+                        Correction, Travel, Motion, Resolved, Global_Variables->Real_Time, V7_Model_Epoch[Candidate_Number],
+                        Alternative_Path, Alternative_Travel))
+                    {
+                        Alternative_Ready = false;
+                        Pose_Model_Active = Pose_Model.Build(Candidate_Number, Path, Last, Elapsed_Ticks,
+                            Correction, Travel, Motion, Resolved, Global_Variables->Real_Time, V7_Model_Epoch[Candidate_Number]);
+                    }
+                }
                 if (Pose_Model_Active)
                 {
-                    Mixture_Chance = Pose_Model.Aim(Eye_Position, Mixture_Aim, Scan_Over_Limit);
-                    Pose_Model_Active = Mixture_Chance >= 0.f;
+                    const float pose_score = Pose_Model.Aim(Eye_Position, Mixture_Aim, Scan_Over_Limit);
+                    Pose_Model_Active = pose_score > 0.f;
+                    // Joint pose score ranks rays; the explicit threshold retains
+                    // its existing positional-model units, avoiding yaw starvation.
+                    if (Pose_Model_Active) {
+                        const int yaw = Pose_Model.Selected_Yaw;
+                        const bool alternative = Pose_Model.Path_Kind[Pose_Model.Selected] != 0;
+                        for (int tick = 0; tick <= Elapsed_Ticks; ++tick)
+                            for (int axis = 0; axis < 3; ++axis)
+                                Head[tick][axis] = (alternative ? Alternative_Path[tick][axis] : Path[tick][axis])
+                                    + Pose_Model.Head_Center[yaw][axis] - Pose_Model.Record->Origin[axis] + Correction[axis];
+                        Mixture_Chance = Boost_Combat_Policy::Mixture_Hit(Head,
+                            alternative ? Alternative_Travel : Travel, Last,
+                            Elapsed_Ticks + 1, Eye_Position, Mixture_Aim, Motion, Radius);
+                    }
                 }
             }
             if (!Pose_Model_Active)
@@ -1969,8 +2025,7 @@ __int8 Lead_Head = Prefer_Body(Candidate_Number) ? 0 : 1;
             if (!V7_Spread.Allow(V7_Effective.Spread, V7_Spread_Amount,
                 V7_Forward, V7_Right, V7_Up, Forecast_Intersects, Scan_Over_Limit)) { Rejected |= 4; return false; }
         }
-        if (Pose_Model_Active && Compensated_Pose_Score
-            < Forecast_Minimum)
+        if (Pose_Model_Active && Compensated_Pose_Score <= 0.f)
         {
             Forecast_Declined(Compensated_Pose_Score);
             Rejected |= 4;
@@ -1986,6 +2041,20 @@ __int8 Lead_Head = Prefer_Body(Candidate_Number) ? 0 : 1;
 Statistics_Shot_Structure* Recorded_Shot = Statistics_Record_Shot(Candidate_Number, Lead_Head ^ 1, 0, 0.f, 0, 0.f, 0, Global_Variables->Time, Latency, Interpolation_Time, Global_Variables->Tick_Number - Candidate.Tick_Number, __builtin_sqrtf(Candidate.Distance), 0, 0.f, Candidate_Data->Health <= 0 ? 100 : Candidate_Data->Health);
 
 		Recorded_Shot->Extrapolated = 1;
+        if (Pose_Model_Active) {
+            // v7.6.38: only the record's identity is kept here. Its hit groups are taken once PREDICT CHECK knows where
+            // he really was when the shot ran (Forecast_Truth_Groups, Prediction_Poses.hpp), so no ray work at the shot
+            const int context = Boost_Combat_Policy::Resolver_Context(Pose_Model.Record->Choked_Ticks,
+                Pose_Model.Record->Network_Pitch, Pose_Model.Record->Movement_Context);
+            Forecast_Learners[Candidate_Number].Reserve((unsigned)Recorded_Shot->Serial,
+                Pose_Model.Record->Aim_Pitch, context, Pose_Model.Record_Index, Pose_Model.Record->Simulation_Time,
+                Global_Variables->Real_Time);
+            Statistics_Log("FORECAST SELECT -> #%d serial %d | yaw %d path %d tick %d | sparse mask %u | joint rank %.4f positional chance %.4f | graded at his true position",
+                Candidate_Number, Recorded_Shot->Serial, Pose_Model.Selected_Yaw,
+                Pose_Model.Path_Kind[Pose_Model.Selected], Pose_Model.Ticks[Pose_Model.Selected],
+                Pose_Model.Record->Candidate_Mask, Compensated_Pose_Score, Mixture_Chance);
+        }
+
         if (Pose_Model_Active) Statistics_Log("POSE PREDICT -> #%d serial %d | %d timing hypotheses | %d yaw candidates | selected tick %d | yaw state %d | modeled head score %.1f%%",
             Candidate_Number, Recorded_Shot->Serial, Pose_Model.Count, Pose_Model.Record->Candidate_Count,
             Pose_Model.Ticks[Pose_Model.Selected], Pose_Model.Record->Yaw_State, Compensated_Pose_Score * 100.f);

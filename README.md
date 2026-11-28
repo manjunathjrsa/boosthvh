@@ -1,6 +1,20 @@
 # COMPITATOR WARE
 
-Counter-Strike: Source v34 application. Current retained build: **v7.6.36**.
+Counter-Strike: Source v34 application. Current retained build: **v7.6.38**.
+
+v7.6.38 fixes the v7.6.37 forecast. Forecast hits now teach the pose model
+using the target's true position when the shot ran. Before, that happened only
+when the path guess was within 8 units, which was 6.5% of logged checks. A
+grounded fast target now jumps with gravity. The hedge path runs only when it
+can differ, and on the ground the no-jump hedge slows with the game's friction.
+Copies no longer cost timing slots or anti-aim planner budget.
+
+v7.6.37 enables forecast pose selection over valid cached yaw geometry and up to
+six timing/path hypotheses. A bounded turn or landing alternative uses remaining
+command budget. Forecast contacts learn separate pose evidence only after a
+matching reliable position grade; large path errors and misses do not punish yaw.
+No extra firing cooldown is added. Scores rank client hypotheses and require
+live verification against Kaise and other opponents.
 
 v7.6.36 removes the additional accuracy-recovery delay, adjacent-input delay and
 automatic precision/slow-weapon forecast floors. Only the explicit forecast
@@ -75,8 +89,9 @@ Release/        The two retained application binaries and runtime data
 
 ## Retained builds
 
-- [Current application (v7.6.36)](Release/Compitator_Ware.cpl)
-- [Best baseline (v7.6.1)](Release/Compitator_Ware_v7_6_1_BEST.cpl)
+- [Current application (v7.6.38)](Release/Compitator_Ware.cpl)
+- [Staged application (v7.6.38)](build/review/v38_build/Compitator_Ware.cpl)
+- [Best baseline (v7.6.1)](Release/baseline/Compitator_Ware_v7_6_1_BEST.cpl)
 
 Keep these two `.cpl` files. The main filename is the current build; build directly
 into it instead of creating additional versioned or `latest` copies. Both retained
@@ -86,6 +101,12 @@ contains previous source revisions and releases.
 `Compitator_Ware_Resolver.bin` contains learned resolver data and is retained.
 The application writes its live log and resolver data beside the loaded binary.
 Earlier runtime logs are preserved in `logs/runtime/`.
+
+The v7.6.1 baseline is kept in `Release/baseline/` for that reason. It rejects
+the current 8-angle resolver file, starts empty, and on exit used to overwrite
+the shared `Compitator_Ware_Resolver.bin` with only that session's players. That
+happened four times on 27 November. Loaded from its own folder, it keeps its own
+log and resolver file there. Its sessions no longer appear in the main log either.
 
 ## Build
 

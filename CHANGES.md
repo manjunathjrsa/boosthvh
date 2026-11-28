@@ -1,5 +1,141 @@
 # Changes compared to the original code
 
+## V7.6.38 - true-position forecast learning, jump gravity, distinct-only hedge paths (27 November 2026)
+
+Built forward from the uncommitted v7.6.37 after reviewing it. Scope was limited, at the user's request, to fixes
+that improve the resolver or anti-aim. Forced head-only aim, AA policy and all firing thresholds are unchanged.
+
+- **Forecast pose learning now learns.** v7.6.37 captured each yaw's hit groups at the *predicted* feet. It learned
+  only when the delayed `PREDICT CHECK` put the real feet within 8 units (4 vertical). That bar was met by 32 of 492
+  checks (6.5%) in the two current logs (v7.6.1 sessions excluded); the median path error is 25-37 units. The shot
+  now reserves only the identity of the record that supplied the forecast (ring index, simulation time, applied
+  pitch). The grade then takes the hit groups along the fired ray with that record moved to his *true* feet: the
+  check's last packet before the shot ran. Any registered contact whose groups differ between built yaws can teach
+  his yaw, however far off the path was. An overwritten or rebuilt record abstains. Misses still never punish a
+  pose, and pitch/context rows, the 1.5 s pairing window and identity resets are kept. The fire-time ray work (8
+  group traces per shot) is gone. New `FORECAST GRADE` line per graded check (record kept/abstained, the eight
+  true-position groups, path error). `FORECAST LEARN` text updated.
+- **Grounded-start jump gravity.** The main forecast path starts grounded when his update was on the ground (new in
+  v7.6.37). At over 300 u/s the simulator then auto-jumped him with `On_Ground` still set. The next 4-tick segment
+  rose without gravity, so the jump arc and his head came out high. Measured on the same fixture, the apex was
+  69.08 units instead of the game's 57.00, so the head was up to 12 units too high. The jump now leaves the ground;
+  the regression passes at 57.00 and fails with the old line.
+- **Hedge paths only when distinct.** In v7.6.37 the alternative path ran for any landing or any turn over 0.1 rad/s.
+  A slow landing (where the no-jump flag changes nothing) and small turns produced copies of the main path. Each
+  copy took three of the main path's six timing slots and up to 32 hull traces from the shared frame budget, which
+  the anti-aim defense planner also uses. Now the alternative is computed only after the pose model builds, and only
+  over the ticks it reads. The no-jump landing runs only when the main path actually jumped again (new
+  `Motion_Jumped` flag). Half the turn runs only when it can move him at least 4 units (speed × |turn| × T² / 4). The
+  path is kept only at a probability-weighted RMS distance of 4 units or more from the main path. A rebuild failure
+  falls back to the single-path model.
+- **No-jump hedge friction.** The no-jump landing hedge slid on at bhop speed on the ground. It now slows with Source
+  ground friction (stock `sv_friction` 4) down to 250 u/s. From a 1000 u/s landing after 0.3 s it ends 27 units
+  short of the jump path instead of level with it. The main path keeps its intentionally frictionless runner.
+
+Not changed (reviewed, no resolver/AA gain): the alternative path's positional chance at full probability (weighting
+it would add a firing veto), README/CONFIGURATION placement, `review_latest_session.py` FORECAST counts.
+
+Validation: Release/Win32 build with zero warnings/errors, 1,646,592 bytes (`.data` unchanged; an early -1 default
+had moved the 281 KB learner array into initialized data and was reverted to zero). 23 C++ regression executables,
+one compile-only check and 18 Python tests pass. New fixtures cover true-position groups (a ray that meets no pose
+at the record's own position but separates yaw 2's head from yaw 5's body at his real feet), ring-slot overwrite,
+pitch rebuild, idempotent grades, either feedback order, the jump apex, the `Motion_Jumped` flag, friction to
+run speed, and hedge distinctness. Gameplay gains are not measured; check `FORECAST GRADE` / `FORECAST LEARN`
+counts and forecast head hits in the next session.
+
+## V7.6.37 - forecast pose learning and bounded movement alternatives (27 November 2026)
+
+Implemented forward from v7.6.36 and the corrected Kaise audit. His available
+historical encounter remains zero kills/zero head hits; this release has not
+been tested against him live.
+
+- Enabled `Prediction_Poses` by default. Sparse record masks are now respected
+  while building, scoring and proposing yaw centers. Unbuilt matrices are never
+  read and their prior mass stays unknown. The prior implementation assumed a
+  complete candidate array even though current record maintenance is sparse.
+- Added separate opponent/pitch/context forecast evidence. Reserve geometry
+  groups at firing, pair delayed contact and position grades by serial in either
+  order, and learn only differential contacts when reconstructed feet error is
+  <=8 units and vertical error <=4. Unknowns, misses, stale feedback, serial reuse,
+  model/angle-revision changes and unrelated opponents cannot penalize a pose.
+  No persistent resolver file layout changes. These bounds are conservative
+  client heuristics, not proof of the server pose.
+- Joint ranking retains six slots: up to three times across two paths, or six
+  times for one path. The optional second path uses half the observed turn, or
+  keeps the player grounded after landing. It has a 25% hedge weight and can be
+  abandoned before any additional native trace when the shared budget expires.
+  Geometry capture for learning is also skipped when budget is exhausted.
+- Collision simulation now accepts explicit initial grounded state and an
+  optional no-jump landing branch. Existing callers keep their default behavior.
+- Positional confidence remains separate from the joint score. Enabling eight
+  yaw hypotheses must not divide an existing 4% positional chance into a new
+  automatic firing veto. Mandatory compensated head-first geometry, native range,
+  native weapon timing and explicit user thresholds remain. No cooldown added.
+- `FORECAST SELECT`, `POSE PREDICT` and `FORECAST LEARN` report choices/evidence.
+  Existing AA learning and speed-specific audit cohorts remain; this build does
+  not force an AA cap based on two intact-history Kaise shots.
+
+Validation: complete optimized Win32 checks, new tests of the actual pose builder
+with sparse geometry, feedback ordering/identity/expiry, and landing behavior.
+Open-space replay uses the runtime motion integrator and only pre-shot history:
+397 earlier coherent-airborne samples, six samples in the later session. The
+half-turn branch was closer on 42.1% and 66.7%, respectively. Earlier median
+horizontal error was 35.12 full-turn versus 37.35 half-turn; later 35.76 versus
+35.52. This is a sensitivity diagnostic without map traces or head geometry,
+not a replay of the final selector or evidence of improved kills/FPS. Retained
+25% hedge is an implementation assumption, not fitted to these outcomes.
+Report: `logs/build/V7_6_37_PATH_SENSITIVITY.json`.
+
+
+## Kaise encounter audit - corrected evidence and next priorities (27 November 2026)
+
+Kaise remains an unmet benchmark: **zero recorded kills and zero head hits** in
+the available exact-alias encounter. The only matching session is 21 November
+21:37:48, with a DEFENSE v5.2 startup header, in
+`logs/runtime/Compitator_Ware_Log.1.txt`. It is not a v7.6.36 Kaise evaluation.
+The source hash and event line references are in
+`logs/build/KAISE_ENCOUNTER_REVIEW_2026_11_27.json`.
+
+- 47 outcomes: 16 body contacts (14 chest, two arm), 25 misses, six unknown;
+  six deaths, all headshots. 43 shots were forecasts (zero head, 15 body),
+  four were record shots. The only explicit record-age field is newest/0;
+  increasing backtrack depth has no demonstrated benefit on these attempts.
+- The old audit stopped at the last named death and omitted the following
+  prediction check. The complete session has 24 checks, 16 correct packet
+  counts, median feet error 30.5 units. Even the correct-count subset has a
+  25.5-unit median error. Packet-count accuracy does not establish path accuracy.
+- The earlier fast-air projections pooled all airborne speeds: 2/8 intact
+  versus 10/27 broken includes speed 2 and 99. At actual speed >=940 the
+  observations are 0/2 intact and 9/24 broken. Those two intact shots cannot
+  support the earlier claimed defensive improvement. Monte Carlo output and
+  the synthetic C++ test now label their assumptions explicitly. They do not
+  validate Kaise-specific gains or recommend forcing one choke cap.
+- The replacement audit uses exact aliases, one session, all delayed session
+  diagnostics, actual speed cohorts, separate unknown outcomes and separate
+  hurt/shot matching counts. Reused named slots exclude anonymous diagnostics.
+  It no longer invents head-hit conversions or future kill probabilities.
+
+Current-code follow-up: v7.6.36 session 27 November 21:51:41 contains no Kaise.
+It has 30 head hits among 86 outcomes overall, but zero heads among 11 forecast
+shots. All 11 forecast motion diagnostics use record resolver candidate 1;
+`Prediction_Poses` is 0, and the recent-arc fit was not ready on those attempts.
+The forecast call records no yaw attribution (`Has_Angle=0`), so ordinary
+record-yaw feedback does not adapt that forecast choice. A failure of position
+prediction must not be blindly learned as a wrong yaw.
+
+Next implementation priorities are a separate forecast-pose selection/feedback
+path, bounded joint timing/path/pose candidate ranking, and turn/landing model
+comparison on chronological raw PATH replays. Record yaw learning, head-first
+geometry, native firing timing and the existing command budget must remain.
+Use current geometry to reject impossible candidates; avoid another automatic
+confidence floor or cooldown. The Kaise archive lacks raw PATH data and server
+hitboxes, so it cannot certify alternate hits. Test generalization on other
+opponents and later sessions rather than claiming a single-opponent improvement
+will dominate everyone. AA comparisons must match speed and firing exposure.
+
+This review changes audit tools and their interpretation, not runtime combat
+settings. The installed v7.6.36 and BEST binaries remain byte-for-byte intact.
+
 ## V7.6.36 - remove added firing delays and forecast starvation (27 November 2026)
 
 Built forward from user commit 8b7c9f4. Reviewed the v7.6.35 session

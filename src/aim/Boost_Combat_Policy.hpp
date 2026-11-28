@@ -571,6 +571,14 @@ namespace Boost_Combat_Policy
 
 	constexpr float Motion_Jump_Speed = 301.993377f;
 
+	// v7.6.38: ground friction for the no-jump hedge path (Source PlayerMove::Friction with the stock sv_friction 4):
+	// a bhopper who lands and stays down loses 6% of his speed per tick at 66 tick until he is back at run speed,
+	// where his held keys keep him. The main path keeps its frictionless runner on purpose.
+
+	constexpr float Motion_Ground_Friction = 4.f;
+
+	constexpr float Motion_Run_Speed = 250.f;
+
 	inline void Velocity_At_Update(const float* Average, float Cycle, float Turn, float* Velocity)
 	{
 		float Angle = Turn * Cycle * 0.5f;
@@ -613,6 +621,10 @@ namespace Boost_Combat_Policy
 
 	constexpr __int32 Motion_Stuck = 4;
 
+	// v7.6.38: a landing over 300 u/s jumped again (the bhop continuation a no-jump hedge path differs from)
+
+	constexpr __int32 Motion_Jumped = 8;
+
 	inline void Byte_Copy_3(float* Destination, const float* Source)
 	{
 		Destination[0] = Source[0];
@@ -625,7 +637,7 @@ namespace Boost_Combat_Policy
 	// Path (optional, forty-third round): Path[t] gets his feet after t ticks, t = 0 .. Steps (at most Path_Capacity - 1;
 	// ticks past the end of the simulation repeat the last position)
 
-	template <typename Trace_Type> __int32 Simulate_Motion(const float* Start, const float* Start_Velocity, float Turn, float Time, float Interval, Trace_Type&& Trace, float* End, float (*Path)[3] = nullptr, __int32 Path_Capacity = 0, int* First_Obstruction = nullptr)
+	template <typename Trace_Type> __int32 Simulate_Motion(const float* Start, const float* Start_Velocity, float Turn, float Time, float Interval, Trace_Type&& Trace, float* End, float (*Path)[3] = nullptr, __int32 Path_Capacity = 0, int* First_Obstruction = nullptr, bool Auto_Jump = true, bool Initially_Grounded = false)
 	{
 		if (First_Obstruction != nullptr) *First_Obstruction = -1;
 		constexpr float Lift = 2.f;
@@ -655,7 +667,7 @@ namespace Boost_Combat_Policy
 
 		Record(0, Position);
 
-		__int8 On_Ground = 0;
+		__int8 On_Ground = Initially_Grounded ? 1 : 0;
 
 		__int32 Steps = (__int32)(Time / Interval + 0.5f);
 
@@ -677,6 +689,25 @@ namespace Boost_Combat_Policy
 			Vector[0] = X;
 		};
 
+		// v7.6.38: on the ground the no-jump hedge (Auto_Jump false) slows down as the game's friction does, instead
+		// of sliding on at bhop speed (see Motion_Ground_Friction). Once per tick, before the move, as PlayerMove does.
+
+		auto Ground_Friction = [&](float* Vector) -> void
+		{
+			const float Speed = std::sqrt(Vector[0] * Vector[0] + Vector[1] * Vector[1]);
+
+			if (!(Speed > Motion_Run_Speed))
+			{
+				return;
+			}
+
+			const float Slowed = (std::max)(Motion_Run_Speed, Speed * (1.f - Motion_Ground_Friction * Interval));
+
+			Vector[0] *= Slowed / Speed;
+
+			Vector[1] *= Slowed / Speed;
+		};
+
 		for (__int32 Done = 0; Done < Steps;)
 		{
 			__int32 Count = (std::min)(Segment, Steps - Done);
@@ -694,6 +725,10 @@ namespace Boost_Combat_Policy
 				if (On_Ground == 0)
 				{
 					Next_Velocity[2] -= 0.5f * Motion_Gravity * Interval;
+				}
+				else if (!Auto_Jump)
+				{
+					Ground_Friction(Next_Velocity);
 				}
 
 				Next[0] += Next_Velocity[0] * Interval;
@@ -839,7 +874,17 @@ namespace Boost_Combat_Policy
 				{
 					if (std::hypot(Velocity[0], Velocity[1]) > 300.f)
 					{
-						Velocity[2] = Motion_Jump_Speed;
+						// v7.6.38: the jump leaves the ground. A grounded start (v7.6.37) jumped here with On_Ground
+						// still 1, so the next segment rose without gravity and the head came out several units high.
+
+						Velocity[2] = Auto_Jump ? Motion_Jump_Speed : 0.f;
+
+						On_Ground = Auto_Jump ? 0 : 1;
+
+						if (Auto_Jump)
+						{
+							Flags |= Motion_Jumped;
+						}
 					}
 					else
 					{
@@ -876,6 +921,49 @@ namespace Boost_Combat_Policy
 		}
 
 		return Flags;
+	}
+
+	// v7.6.38: the forecast's hedge path (Aimbot.hpp, Prediction_Poses.hpp) costs the main path half of its six timing
+	// slots and up to 32 hull traces of the frame budget the anti-aim planner shares. It is kept only when it puts him
+	// somewhere else: at the ticks that carry the timing mass (probability-weighted RMS distance) the two feet must be
+	// at least this far apart. Closer than this, both heads are the same target. In v7.6.37 a slow landing (where the
+	// no-jump flag changes nothing) and any turn over 0.1 rad/s produced copies of the main path.
+
+	constexpr float Alternative_Minimum_Separation = 4.f;
+
+	// Before any trace: a half turn moves him sideways by about Speed * |Turn| * Horizon^2 / 4 against the full turn
+	// (small angles; it overstates larger ones, so this never skips a path that could be distinct)
+
+	inline bool Half_Turn_Can_Separate(float Speed, float Turn, float Horizon)
+	{
+		return Speed * std::fabs(Turn) * Horizon * Horizon * 0.25f >= Alternative_Minimum_Separation;
+	}
+
+	inline bool Alternative_Path_Distinct(const float (*Main)[3], const float (*Alternative)[3], const float* Probability, __int32 Ticks)
+	{
+		float Mass = 0.f;
+
+		float Spread = 0.f;
+
+		for (__int32 Tick = 0; Tick <= Ticks; Tick += 1)
+		{
+			const float Weight = Probability[Tick] > 0.f ? Probability[Tick] : 0.f;
+
+			float Squared = 0.f;
+
+			for (__int32 Axis = 0; Axis != 3; Axis += 1)
+			{
+				const float Delta = Alternative[Tick][Axis] - Main[Tick][Axis];
+
+				Squared += Delta * Delta;
+			}
+
+			Mass += Weight;
+
+			Spread += Weight * Squared;
+		}
+
+		return Mass > 0.f && Spread >= Mass * Alternative_Minimum_Separation * Alternative_Minimum_Separation;
 	}
 
 	// Will_Break for a short or slow-looking update: he is moving fast enough that his longest recent choke cycle
