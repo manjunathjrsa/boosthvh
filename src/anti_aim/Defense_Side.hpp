@@ -7,15 +7,17 @@ struct Defense_Side_Feedback
 {
     float Weight[4][2]{};
     float Known = 0.f;
+    unsigned int Configuration = 0;
 
-    void Capture(const Defense_History& history, float time)
+    constexpr void Capture(const Defense_History& history, float time, unsigned int configuration = 0)
     {
         *this = {};
+        Configuration = configuration;
         // The event timestamp is an estimate. Preserve ambiguity across the
         // same historical window used by the existing defensive state learner.
         history.Visit(time - .15f, time + .03f, [&](const Defense_Context& context, float weight)
         {
-            if (!context.Anti_Aim || context.Firing || context.Condition < 0 || context.Condition >= 4
+            if (context.Configuration != configuration || !context.Anti_Aim || context.Firing || context.Condition < 0 || context.Condition >= 4
                 || context.Desync_Side < 0 || context.Desync_Side >= 2) return;
             Weight[context.Condition][context.Desync_Side] += weight;
             Known += weight;
@@ -37,12 +39,10 @@ struct Defense_Side_Learner
         if (enemy <= 0 || enemy >= 65) return;
         for (auto& state : Results[enemy]) for (auto& side : state) side = {};
     }
-    void Observe(int enemy, const Defense_Side_Feedback& feedback, bool head, bool fatal, int damage)
+    constexpr void Observe(int enemy, const Defense_Side_Feedback& feedback, bool head, bool fatal, int damage)
     {
         if (enemy <= 0 || enemy >= 65) return;
-        // Positive body health loss matters on this HvH server too. Previously
-        // 80 body damage cost only .28, teaching a side to accept near-lethal hits.
-        const float risk = head || fatal ? 1.f : std::clamp(damage / 100.f, 0.f, 1.f);
+        const float risk = head || fatal ? 1.f : .35f * std::clamp(damage / 100.f, 0.f, 1.f);
         for (int target : {0, enemy})
             for (int condition = 0; condition < 4; ++condition)
             {
@@ -64,7 +64,7 @@ struct Defense_Side_Learner
                     }
             }
     }
-    float Positive_Probability(int enemy, int condition, bool* ready = nullptr) const
+    constexpr float Positive_Probability(int enemy, int condition, bool* ready = nullptr) const
     {
         if (ready) *ready = false;
         if (enemy < 0 || enemy >= 65 || condition < 0 || condition >= 4) return .5f;
@@ -72,7 +72,19 @@ struct Defense_Side_Learner
         const auto* pool = Results[0][condition];
         const bool personal_ready = enemy && personal[0].Shots >= 3.f && personal[1].Shots >= 3.f;
         const bool pool_ready = pool[0].Shots >= 3.f && pool[1].Shots >= 3.f;
-        if (!personal_ready && !pool_ready) return .5f;
+        if (!personal_ready && !pool_ready)
+        {
+            // Short duels may never supply three weighted outcomes per side.
+            // Symmetric Beta(1,4) shrinkage allows a small early response.
+            // Unknown and firing history contributes no weight through Capture.
+            const float total = personal[0].Shots + personal[1].Shots;
+            if (total <= 0.f) return .5f;
+            if (ready) *ready = true;
+            const float negative = (personal[0].Risk + 1.f) / (personal[0].Shots + 5.f);
+            const float positive = (personal[1].Risk + 1.f) / (personal[1].Shots + 5.f);
+            const float confidence = std::clamp(total * .5f, 0.f, 1.f);
+            return .5f + .10f * confidence * std::clamp((negative - positive) * 4.f, -1.f, 1.f);
+        }
         if (ready) *ready = true;
         float mean[2], variance[2];
         for (int side = 0; side < 2; ++side)

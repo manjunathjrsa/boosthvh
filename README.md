@@ -1,140 +1,103 @@
 # COMPITATOR WARE
 
-Counter-Strike: Source v34 application. Current retained build: **v7.6.38**.
+Current source and build: **v7.6.1-r6**, with the classic anti-aim and fakelag from the old Segregation source enabled by default (`Anti_Aim_Classic 1`). r6 keeps it on while no enemy is sent and mirrors it after a head hit. The r4 predictive-defense pipeline is still in the build and comes back with `Anti_Aim_Classic 0`. The saved v7.6.1 BEST build remains available for rollback.
 
-v7.6.38 fixes the v7.6.37 forecast. Forecast hits now teach the pose model
-using the target's true position when the shot ran. Before, that happened only
-when the path guess was within 8 units, which was 6.5% of logged checks. A
-grounded fast target now jumps with gravity. The hedge path runs only when it
-can differ, and on the ground the no-jump hedge slows with the game's friction.
-Copies no longer cost timing slots or anti-aim planner budget.
+- [Current CPL](Release/Compitator_Ware.cpl)
+- [Saved BEST CPL](Release/baseline/Compitator_Ware_v7_6_1_BEST.cpl)
+- [Baseline configuration and build instructions](docs/CONFIGURATION.md)
 
-v7.6.37 enables forecast pose selection over valid cached yaw geometry and up to
-six timing/path hypotheses. A bounded turn or landing alternative uses remaining
-command budget. Forecast contacts learn separate pose evidence only after a
-matching reliable position grade; large path errors and misses do not punish yaw.
-No extra firing cooldown is added. Scores rank client hypotheses and require
-live verification against Kaise and other opponents.
+The saved BEST CPL remains unchanged, with SHA256 `EE96D26D031CF0C9A7AE500937B75E55514BD7A578EF3F2936C7567846129C43`. The current CPL identifies itself as `v7.6.1-r6` in its session header; its SHA256 is `A1A842CBE77A0215F4F214720970A8F0E0C188CA7599A30FBC5DD60F506C5A48`. The r5 CPL (SHA256 `89DDA897D205AA38F217B26A978E8C0891633C1955E9D7A34BAED280311B3E5E`) is kept in `logs/rollback/20261128-classic-r5/`. The r4 CPL (SHA256 `3577C3410F8D54BE106AF54E170C86058D389D8551E596BB04719AE7C8211346`) was overwritten by the r5 build without a copy; r4's anti-aim is reproduced by the settings line in the r5 section. The r1 CPL (SHA256 `D1BA8EDA443D3247F4C5F60DF5C28A68EEDCDB673D8F7940C5ACFCF5EFEB9613`) and its source are kept in `logs/rollback/20261128-aa-r2/`.
 
-v7.6.36 removes the additional accuracy-recovery delay, adjacent-input delay and
-automatic precision/slow-weapon forecast floors. Only the explicit forecast
-minimum remains (default 4%), with native readiness and head-first/world checks.
-The optional forecast range cap now defaults to zero; predicted points are still
-checked against the native weapon range. Firing blockers now identify forecast
-confidence, range, timing and motion instead of masking them as record validity.
+## r6 - Classic anti-aim against [T-B] Gamer CSS v34
 
-v7.6.35 adds precision single-shot firing: native-ready attack pulses, at most
-six additional ready ticks for worsening measured spread, and a 25% modeled
-head-forecast floor. It permits only one attack in a generated burst. Arrival
-calibration can explore +8/+12 timing hypotheses only after repeated boundary
-under-counts. Near-equal AA actions gain a small independent mixture while
-retaining learned preferences. Auto stops combat retries when a correction
-absorbs the whole extra-command window. Offline arrival comparisons now respect
-the time feedback actually arrived. Runtime hit/health gains remain unmeasured.
+Why: in the r5 log, the classic anti-aim did well against most players but badly against [T-B] Gamer CSS v34. Leaving out BY Insomnia's 562 shots, enemies hit 24% of their shots at me, the lowest of any build in the logs (r2 57%, r3 25%, v7.6.40 32%, v7.6.44 37%). Head hits were 22% of the hits I took, against 36-48% before.
 
-v7.6.34 validates compensated forecast head rays even with spread sampling off,
-uses the saved pose's origin for translated geometry, and stops Auto combat
-shift retries after corrections beyond the extra-command window. Low-speed AA
-groups shorten under visible, incoming or post-shot pressure. ESP now paints
-through the main HUD, with weapon names, readable distant boxes, offscreen
-markers and expiring, labelled last-seen positions. Cosmetic refresh work stays
-bounded. The v7.6.33 scan structure, arrival calibration and v7.6.32 command-time
-budget remain. Gameplay improvement and server hitboxes cannot be reconstructed
-from these client logs.
+| Against [T-B] | his shots | hits | head hits | my deaths |
+|---|---|---|---|---|
+| r5, 21:42-21:47 | 25 | 14 (56%) | 10 | 8, all headshots |
+| BEST v7.6.1, 21:47-21:50 | 11 | 4 (36%) | 3 | 3 |
+| v7.6.40, 14:27-14:40 | 26 | 7 (27%) | 2 | 2 |
 
-v7.6.33 learns, per opponent, how far the lag-compensation-breaker forecast
-under-counts his packets before a shot runs (0-4 ticks, graded on every forecast
-shot), lets combat shift bursts climb their own size ladder instead of reusing
-the idle-trial window, and stops a single in-air position correction from
-disabling shifting. The 1,940-line aimbot scan is split into phase functions with
-unchanged logic. The world-trace cache, which never repeated a ray, is removed.
-Frame spikes at a level change or quit are labelled as such, and position/velocity
-corrections now log their size. Headshot_Only 1 stays forced.
+Two causes, two fixes:
 
-v7.6.32 charges only the application's own command-hook time to the shared
-2 ms optional-work budget, so the second command of a low-FPS frame no longer
-starts with the budget spent (one-record aim scans, trimmed records, planner
-fallbacks). Head-point preparation now runs until the fire gate opens, and the
-planner/preparation log counters separate their causes.
+- **No anti-aim while no enemy was sent.** In r5, `COMMAND DEFENSE` counted "no base" on 42% of the commands I was alive (r2-r4: 0%). He killed me twice right after a 5 s window with no anti-aim at all (21:44:28, 21:45:10), so on this server an enemy I'm not receiving can still shoot me. The old source had this gap. Classic mode now follows `Anti_Aim_Always` like r4: it faces the last enemy for 10 s, then the view, with the same classic offsets. `Anti_Aim_Always 0` restores the old behaviour.
+- **The offsets never changed.** Sent -135 and choked +46/+136 are fixed relative to the faced enemy, and once he found them he hit 6 of his last 7 shots, all headshot kills. `Anti_Aim_Classic_Flip 1` (default) mirrors them after each head or fatal hit on me: sent +135, choked -46/-136, then back on the next one. Misses and body hits keep the side that worked. `Anti_Aim_Classic_Flip 0` keeps them fixed.
 
-v7.6.31 uses registered shot conversion to rank head-aim poses and adjust
-wall-shot damage estimates. Evidence is separated by weapon, opponent, applied
-pitch and path. Untried yaw probes and successful alternatives remain available.
-AA side learning now accounts fully for body health damage. Frame budgets,
-final geometry checks and compact HUD cards remain. Client-only estimates cannot
-reveal authoritative server hitboxes or guarantee immunity.
-See [changes and validation](CHANGES.md).
-Gameplay gains for this release have not yet been measured.
+Both have menu rows under "Classic AA". The log shows `AA CLASSIC -> facing #N (enemy|last seen|view|none) | side +1, flips N`, an `AA CLASSIC FLIP` line on each flip, and the side in the `aa classic` state of `SHOT AT ME` / `HURT BY`.
 
-## Layout
+Not changed: the 21-command choke. Packets with lag compensation intact were hit 37% in r5, still lower than r2 (64%) or v7.6.40 (45%). Also not changed: `Hide_Shot`. My hits on him were 5/23 in r5 against 14/28 in v7.6.40, but "record timing" misses are a similar share in both builds (9/23 against 8/28).
 
-```text
-src/
-  aim/          Aiming, resolver, backtrack and weapon policies
-  anti_aim/     Anti-aim patterns and defensive history
-  core/         Initialization, configuration and utility keys
-  diagnostics/  Statistics and path logging
-  movement/     Strafe and movement hooks
-  network/      Commands, packets and game events
-  prediction/   Motion, animation and prediction
-  render/       Menu, HUD, visuals and materials
-  Entry_Point.cpp
-third_party/    Byte_Manager and Redirection_Manager helpers
-tests/          C++ checks and Python log-analysis tools
-docs/           Configuration, implementation notes and references
-logs/           Preserved runtime logs and build/audit records
-build/          Generated compiler intermediates
-Release/        The two retained application binaries and runtime data
-```
+Validation: Release/Win32 with zero warnings/errors (`logs/build/V7_6_1_R6_BUILD.log`), and all 25 checks (`logs/build/V7_6_1_R6_CHECKS.log`). `tests/anti_aim_classic.cpp` adds the mirrored yaws and the fallback choice to its old-source comparisons. What to check in play: the "no base" count should be about 0, and his head hits should come one at a time, each followed by a flip.
 
-## Retained builds
+## r5 - Classic anti-aim
 
-- [Current application (v7.6.38)](Release/Compitator_Ware.cpl)
-- [Staged application (v7.6.38)](build/review/v38_build/Compitator_Ware.cpl)
-- [Best baseline (v7.6.1)](Release/baseline/Compitator_Ware_v7_6_1_BEST.cpl)
+Why: in the r2-r4 sessions of `Release/Compitator_Ware_Log.txt`, enemies hit the head on 32 of 178 logged shots at me (18%; r4 alone 4 of 12), and the recent deaths are headshots.
 
-Keep these two `.cpl` files. The main filename is the current build; build directly
-into it instead of creating additional versioned or `latest` copies. Both retained
-binaries were preserved byte for byte during this reorganization. Git history
-contains previous source revisions and releases.
+`Anti_Aim_Classic 1` (default, top of the Anti-aim menu page) runs the anti-aim and fakelag of the old Segregation source (`Segregation-master old`, `Copy_User_Command.hpp`), ported in [Anti_Aim_Classic.hpp](src/anti_aim/Anti_Aim_Classic.hpp):
 
-`Compitator_Ware_Resolver.bin` contains learned resolver data and is retained.
-The application writes its live log and resolver data beside the loaded binary.
-Earlier runtime logs are preserved in `logs/runtime/`.
+- Faces the highest-priority, then nearest, enemy the server sends; no anti-aim while none is sent.
+- Pitch `Angle_X` **91**. Choked commands: that direction + `First_Choked_Angle_Y` **46** on even command numbers, + `Second_Choked_Angle_Y` **136** on odd ones. The sent command: + `Angle_Y` **-135**.
+- Fakelag: at least `Minimum_Choked_Commands` **2** choked, then sent once the player is more than 64 units from the last sent spot (lag compensation broken), or at `Maximum_Choked_Commands` **21**. Standing still that makes 22-command groups.
+- Off in this mode: the desync solver and predictive defense, anti-bruteforce states, pose break, yaw/desync patterns, side and state learners, freestanding, fake pitch, roll, micro-move, fake duck, and the choke caps, jitter, pressure rules, cover lag and lag exploit. Their settings are kept, and classic packets don't train their learners.
+- Kept from this build: no anti-aim while +use, a knife, a grenade or C4 needs the real view (the old source couldn't throw grenades at all), and the aimbot's own send rules.
 
-The v7.6.1 baseline is kept in `Release/baseline/` for that reason. It rejects
-the current 8-angle resolver file, starts empty, and on exit used to overwrite
-the shared `Compitator_Ware_Resolver.bin` with only that session's players. That
-happened four times on 27 November. Loaded from its own folder, it keeps its own
-log and resolver file there. Its sessions no longer appear in the main log either.
+One change beyond the source: **`Hide_Shot` defaults to 1 again.** The old source only fired on the last choked command of a group, so enemies never saw your real angles. With `Alternative 1` and `Hide_Shot 0`, every shot went out on its own with your aim angles, followed by a forced extra send. In the third round's log, enemies hit 43% on those choke-0 packets. Hide_Shot chokes the shot and sends it with the next anti-aim command: the same fire rate, one tick later. `Hide_Shot 0` turns it off.
 
-## Build
+The log says which anti-aim ran: `AA MODE` at startup, `AA CLASSIC` every 5 s, and `aa classic` on `SHOT AT ME` / `HURT BY` lines. `COMMANDS LOST` lines or rubber-banding mean `Maximum_Choked_Commands` 21 is too long for the connection; lower it on the Network page.
 
-Open `Compitator_Ware.vcxproj` in Visual Studio 2022 with the ClangCL toolset and
-Windows SDK installed. Select **Release / Win32** and build. The output is
-`Release/Compitator_Ware.cpl`; intermediates and import libraries go under `build/`.
+To return to r4's anti-aim: `Anti_Aim_Classic 0; Angle_X 180; First_Choked_Angle_Y 180; Second_Choked_Angle_Y 180; Angle_Y 180; Minimum_Choked_Commands 1; Maximum_Choked_Commands 14; Hide_Shot 0`.
 
-PowerShell:
+Validation: Release/Win32 build with zero warnings/errors (`logs/build/V7_6_1_R5_BUILD.log`), and all 25 checks in `tests/run_tests.ps1` (`logs/build/V7_6_1_R5_CHECKS.log`). `tests/anti_aim_classic.cpp` checks the port against a transcription of the old source's code on 90,000+ commands. Whether it gets hit less has to come from a play session.
 
-```powershell
-& 'C:/Program Files/Microsoft Visual Studio/2022/Community/MSBuild/Current/Bin/MSBuild.exe' Compitator_Ware.vcxproj /t:Build /m /p:Configuration=Release /p:Platform=Win32
-```
+## r4 - Predictive defense
 
-Run regression checks and the deduplicated historical audit with:
+[Design and validation](docs/PREDICTIVE_DEFENSE.md). Enabled in the AA menu as **Predictive defense**, or with `Defense_Controller 1`. `Defense_Controller 0` selects the r3 control path.
 
-```powershell
-./tests/run_checks.ps1 -Replay
-```
+- A continuous animation estimate tracks every generated command, including shots, rather than restarting a three-command yaw script.
+- The command planner evaluates five possible initial-state/rate cases and chooses commands for the final packet pose. It also checks the final send angle, with bounded correction when fixed yaw would collapse the modeled offset.
+- Packet groups are selected from speed, reachable displacement and recent pressure, once per actual native message submission. Default plans use 4-7 choked commands and mix short exposure with feasible movement breaks.
+- Submission logs distinguish requested desync, modeled desync, planned choke, observed displacement and solver cost. Model estimates are never labeled as authoritative server hitboxes.
 
-Restart an already injected game before loading a different build.
+Release/Win32 compilation passes with zero warnings/errors; 36 compile-time assertions pass. These checks establish model/state correctness, not an in-game survival gain. No game or simulator executable was run. The r3 source, binary and log are preserved in `logs/rollback/20261128-defense-controller-r4/`.
 
-## Controls and documentation
+## r3 ? AA and fakelag
 
-**Home** opens the menu, **V** toggles third person, **P** requests `cl_cmdrate 1`,
-**Space** uses the selected v6.2 autostrafe, and **C** activates circle strafe.
-The engine can clamp the requested command rate.
+Based on the 20:03?20:11 r2 session: 40 hurt events and 14 deaths naming the opponent. Pitch/yaw were changed during play (180/180, 91/-135, 91/180), while the same side/profile learners retained their earlier evidence.
 
-See [configuration and historical options](docs/CONFIGURATION.md),
-[implementation notes](docs/V7_IMPLEMENTATION.md),
-[circle-strafe adaptation](docs/V7_2_INSOMNIA_CIRCLE.md), and [change history](CHANGES.md).
-The source layout changed; gameplay logic and the retained binaries were preserved.
+- AA setting changes reset side/profile learning and tag submitted contexts with a configuration epoch; delayed incompatible outcomes remain unknown.
+- Body damage contributes a bounded defensive cost independent of forced head-only aiming. Head/fatal outcomes retain the highest cost.
+- Recent incoming fire or firing, with reported outgoing latency at least 120 ms, limits low-speed exposure to 4?5 choked commands. The automatic fast short-choke option also varies 4?5 rather than staying fixed at four. Quiet periods, active fake duck, explicit caps, long break attempts and opt-in lag exploit retain their paths. No additional world trace is added.
+
+Validation: Release/Win32 build, zero warnings/errors; 22 compile-time assertions/scenarios passed. No gameplay or simulator was executed. The BEST binary is unchanged; the prior source, CPL and relevant log are in `logs/rollback/20261128-aa-r3/`. These fixes do not guarantee invulnerability or remove network latency.
+
+## r2
+
+Anti-aim learning:
+
+- **Side learning starts earlier.** Before three weighted outcomes per side exist, an opponent's own hits can lean the desync side, within 40-60%. With more evidence the existing 25-75% bound applies. Firing, unknown and partial packets still give no side evidence.
+- **Yaw-family learner.** The pooled prior leaves out the opponent's own rows and counts for at most four shots, so his own feedback acts from the first shots. Before, the pool alone was used until he had eight.
+- **`Yaw_Pattern` defaults to 10** (adaptive family selection) again. v6.1 had rolled it back to 6 because the only v6.0 session was too small to judge, so this default is still unvalidated in play. Set `Yaw_Pattern 6` to return to the r1 behavior.
+
+Fixes:
+
+- **Grounded auto-stop** brakes only when the gun is ready within two ticks and one of the three nearest enemies has a clear line to the head. Before, it braked whenever any enemy was in the PVS (using the previous command's list), which replaced WASD for whole rounds. It stays off by default.
+- **V/P no longer rebind your keys.** Earlier builds ran `bind v cw_thirdperson_toggle` and `bind p cw_cmdrate_one` on load, which replaced your own V/P bindings and was saved to `config.cfg`. The keys still work through the window hook and frame polling. If you had something else on V or P, rebind it once, since your `config.cfg` still holds the old builds' binds.
+- **Disconnect reason.** The game's own disconnect reason is sent again; it used to be replaced with "COMPITATOR WARE", which the server shows to everyone.
+- **Fast-math guards.** The release build's `/fp:fast` let clang delete the `std::isfinite` checks in the heading filter and motion window. They now use bit tests, like the rest of the code. Pattern yaw offsets are clamped to `Yaw_Range` (the outer positions came out about 0.000002° past it).
+- **Docs.** `Body_Aim` 2/3 (retired on 24 Nov for head priority) and the current Space strafer are now described as they behave.
+
+No gameplay gain is claimed from compilation and offline tests alone.
+
+## Building and testing
+
+Open `Compitator_Ware.vcxproj` with Visual Studio and build Release / Win32 using ClangCL. The restored code keeps the organized `src/`, `third_party/`, `tests/`, and `docs/` folders; relative includes and project paths are adjusted for this layout. Build intermediates go in `build/obj/`.
+
+Offline regressions: `powershell -ExecutionPolicy Bypass -File tests\run_tests.ps1` compiles every `tests\*.cpp` with the release floating-point settings, runs it, and runs the Python `test_*.py` files. The r2 build and check logs are `logs/build/V7_6_1_R2_BUILD.log` and `logs/build/V7_6_1_R2_CHECKS.log`. The older logs in `logs/build/` (`LAYOUT`, `V7_6_13` to `V7_6_44`) were produced in a different source tree (`Whiteboostmagic`) and do not describe this one.
+
+## Use
+
+Home opens the menu. V toggles third person, P requests `cl_cmdrate 1` (the engine stores 10, its minimum), Space uses bhop/autostrafe, and C holds circle strafe.
+
+Runtime logs, profiles, and resolver data remain beside the current CPL in `Release/`. Previous rollback records remain in `logs/rollback/`.
+
+The recent gameplay log was found beside the BEST CPL in `C:/Users/Home/Downloads/`. Launch the current CPL linked above to use r6; launching that downloaded BEST file continues to run the baseline.

@@ -22,13 +22,9 @@ Interface_Structure Interface_V7_Damage_Key, Interface_V7_Body_Key, Interface_V7
 Interface_Structure Interface_V7_Left_Key, Interface_V7_Right_Key, Interface_V7_Back_Key, Interface_V7_Invert_Key;
 Interface_Structure Interface_V7_Bind_Toggle, Interface_V7_Weapon_Edit, Interface_V7_Spread_Minimum;
 Interface_Structure Interface_V7_Shift_Mode, Interface_V7_Shift_Maximum, Interface_V7_Network_Auto;
-Interface_Structure Interface_One_Tap;
-Interface_Structure Interface_AA_Safe_Diversity;
 Interface_Structure Interface_Utility_Third_Person, Interface_Utility_Command_Rate;
-Interface_Structure Interface_Utility_Network_Fast;
 void V7_Utility_Camera_Command();
 void V7_Utility_Rate_Command();
-void V7_Utility_Network_Fast_Command();
 
 Interface_Structure Interface_Commentator;
 
@@ -43,6 +39,13 @@ Interface_Structure Interface_Freestanding;
 
 Interface_Structure Interface_Anti_Aim_Learn;
 Interface_Structure Interface_Anti_Aim_Side_Learn;
+Interface_Structure Interface_Defense_Controller;
+
+// Anti_Aim_Classic (r5, Anti_Aim_Classic.hpp): 1 the old Segregation anti-aim and fakelag, 0 the r4 desync pipeline
+Interface_Structure Interface_Anti_Aim_Classic;
+
+// Anti_Aim_Classic_Flip (r6): 1 mirrors the classic offsets after each head hit on me (Event_Processor.hpp)
+Interface_Structure Interface_Anti_Aim_Classic_Flip;
 
 Interface_Structure Interface_Backtrack;
 
@@ -109,11 +112,9 @@ __int8 Headshot_Only_Detected;
 constexpr __int32 Headshot_Only_Body_Damage = 250;
 
 // Gun kills without a headshot seen on this server (Event_Processor.hpp, player_death; reset on connect in
-// Write_Events.hpp). Two of them prove body damage kills here and switch the automatic mode (Headshot_Only 2, and
-// its 250-damage detection) back to body aim. Headshot_Only 1 is forced and stays head-only regardless (user
-// decision, kept again for v7.6.33): the logs to 27 Nov show such kills on the head-only server only with the scout,
-// USP and G3SG1 (7 of them), never with rifles or pistols the aimbot used, so BODY KILL lines record the weapon of
-// each one without changing the policy.
+// Write_Events.hpp). Two of them prove body damage kills here, and that overrides Headshot_Only 1 and the 250-damage
+// detection. Two, not one: the whole log has single body kills in sessions that were otherwise head-only (a reconnect
+// to another server, or health restored late by a plugin); the head-only friends' server has none.
 
 __int32 Headshot_Only_Body_Kills;
 
@@ -186,7 +187,6 @@ Interface_Structure Interface_Resolve_Pitch;
 Interface_Structure Interface_Autowall;
 
 Interface_Structure Interface_Autowall_Minimum_Damage;
-Interface_Structure Interface_Autowall_Strict;
 
 Interface_Structure Interface_Hitscan;
 
@@ -200,9 +200,6 @@ Interface_Structure Interface_Extrapolate_Minimum_Confidence;
 
 Interface_Structure Interface_Extrapolate_Mode;
 Interface_Structure Interface_Prediction_Poses;
-Interface_Structure Interface_Extrapolate_Record_Head;
-Interface_Structure Interface_Extrapolate_Clock_Gap;
-Interface_Structure Interface_Shoot_Frozen;
 
 Interface_Structure Interface_Extrapolate_Minimum_Hit;
 
@@ -214,8 +211,6 @@ Interface_Structure Interface_Extrapolate_Maximum_Distance;
 
 Interface_Structure Interface_Cover_Lag;
 
-Interface_Structure Interface_Send_After_Shot;
-
 Interface_Structure Interface_Aim_Intersection;
 
 Interface_Structure Interface_Aim_Height;
@@ -223,8 +218,6 @@ Interface_Structure Interface_Aim_Height;
 Interface_Structure Interface_Angle_X;
 
 Interface_Structure Interface_Anti_Aim_Roll;
-Interface_Structure Interface_Animation_Desync;
-Interface_Structure Interface_Record_Budget_Ms;
 Interface_Structure Interface_Yaw_Pattern;
 Interface_Structure Interface_Yaw_Standing;
 Interface_Structure Interface_Yaw_Moving;
@@ -248,10 +241,6 @@ Interface_Structure Interface_Second_Choked_Angle_Y;
 Interface_Structure Interface_Angle_Y;
 
 Interface_Structure Interface_ESP;
-Interface_Structure Interface_ESP_Weapon;
-Interface_Structure Interface_ESP_Offscreen;
-Interface_Structure Interface_ESP_Last_Seen;
-Interface_Structure Interface_AA_Exposure_Guard;
 
 Interface_Structure Interface_Hud;
 
@@ -317,14 +306,11 @@ void Implement_Extended_Interface()
     Create_Interface(Pointer_Name(Interface_V7_Bind_Toggle), (char*)"0", nullptr);
     Create_Interface(Pointer_Name(Interface_V7_Weapon_Edit), (char*)"0", nullptr);
     Create_Interface(Pointer_Name(Interface_V7_Spread_Minimum), (char*)"0", nullptr);
-    Create_Interface(Pointer_Name(Interface_V7_Shift_Mode), (char*)"3", nullptr);
-    Create_Interface(Pointer_Name(Interface_One_Tap), (char*)"1", nullptr);
-    Create_Interface(Pointer_Name(Interface_AA_Safe_Diversity), (char*)"1", nullptr);
-    Create_Interface(Pointer_Name(Interface_V7_Shift_Maximum), (char*)"21", nullptr);
+    Create_Interface(Pointer_Name(Interface_V7_Shift_Mode), (char*)"0", nullptr);
+    Create_Interface(Pointer_Name(Interface_V7_Shift_Maximum), (char*)"14", nullptr);
     Create_Interface(Pointer_Name(Interface_V7_Network_Auto), (char*)"1", nullptr);
     Create_Interface(&Interface_Utility_Third_Person, (char*)"cw_thirdperson_toggle", nullptr, (void*)V7_Utility_Camera_Command);
     Create_Interface(&Interface_Utility_Command_Rate, (char*)"cw_cmdrate_one", nullptr, (void*)V7_Utility_Rate_Command);
-    Create_Interface(&Interface_Utility_Network_Fast, (char*)"cw_network_fast", nullptr, (void*)V7_Utility_Network_Fast_Command);
     static char Weapon_Names[32][7][64];
     const char* Fields[7] = {"Enabled", "Damage", "Scale", "Coverage", "Spread", "Stop", "Scope"};
     for (int Weapon = 0; Weapon < 32; ++Weapon)
@@ -358,7 +344,7 @@ void Implement_Extended_Interface()
 	// 149 (20.1%), 45 19 of 122 (15.6%), -90 17 of 120 (14.2%), 135 10 of 105 (9.5%). Bruteforce_Adaptive learns each
 	// enemy, but it starts every enemy (and every map) from nothing, where ties go in list order.
 
-	Create_Interface(Pointer_Name(Interface_Bruteforce_Angles), (char*)"0, 90, 45, -90, 135, -45, -135, 180", (void*)Bruteforce_Set_Angles);
+	Create_Interface(Pointer_Name(Interface_Bruteforce_Angles), (char*)"0, 90, 45, -90, 135", (void*)Bruteforce_Set_Angles);
 
 	Bruteforce_Set_Angles(&Interface_Bruteforce_Angles);
 
@@ -374,7 +360,14 @@ void Implement_Extended_Interface()
 
 	Create_Interface(Pointer_Name(Interface_Micro_Move), (char*)"40", nullptr);
 
-	Create_Interface(Pointer_Name(Interface_Hide_Shot), (char*)"0", nullptr);
+	// r5: on again. The old Segregation source fired only on the last choked command of a group, so the networked
+	// angles were always anti-aim. With Alternative 1 and Hide_Shot 0 every shot went out on its own with the aim
+	// angles and was followed by a forced extra send: two choke-0 packets, where the third round's log had enemies
+	// hitting 43%. 1 chokes the shot and sends it with the next anti-aim command: same fire rate, one tick later
+	// (the shot timing and extrapolation already add that tick). It went to 0 on 24 Nov with the high-ping delivery
+	// changes, not for an anti-aim reason.
+
+	Create_Interface(Pointer_Name(Interface_Hide_Shot), (char*)"1", nullptr);
 
 	Create_Interface(Pointer_Name(Interface_Anti_Aim_At_Threat), (char*)"1", nullptr);
 
@@ -423,6 +416,20 @@ void Implement_Extended_Interface()
 
 	Create_Interface(Pointer_Name(Interface_Anti_Aim_Learn), (char*)"1", nullptr);
     Create_Interface(Pointer_Name(Interface_Anti_Aim_Side_Learn), (char*)"1", nullptr);
+    Create_Interface(Pointer_Name(Interface_Defense_Controller), (char*)"1", nullptr);
+
+	// r5: the old Segregation anti-aim (Anti_Aim_Classic.hpp). r1-r4 incoming head hits per logged enemy shot at me:
+	// r2 18 of 82, r3 10 of 84, r4 4 of 12, with every recent death a headshot. 0 brings the r4 pipeline back; it
+	// also needs its own values of the shared settings below (Angle_X 180, the three yaws 180, choke 1-14).
+
+	Create_Interface(Pointer_Name(Interface_Anti_Aim_Classic), (char*)"1", nullptr);
+
+	// r6: against [T-B] Gamer CSS v34 the r5 classic anti-aim took 14 hits in 25 shots, 10 in the head, and after his
+	// resolver found the fixed offsets he hit 6 of his last 7 shots, all headshot kills. 1 mirrors the offsets
+	// (Anti_Aim_Classic_Side) after every head hit or fatal hit, so the side he found is gone; misses and body hits
+	// keep the side that worked. 0 keeps the old source's fixed offsets.
+
+	Create_Interface(Pointer_Name(Interface_Anti_Aim_Classic_Flip), (char*)"1", nullptr);
 
 	Create_Interface(Pointer_Name(Interface_Backtrack), (char*)"1", nullptr);
 
@@ -439,15 +446,19 @@ void Implement_Extended_Interface()
 
 	Create_Interface(Pointer_Name(Interface_Alternative), (char*)"1", nullptr);
 
-	Create_Interface(Pointer_Name(Interface_Minimum_Choked_Commands), (char*)"1", nullptr);
+	// r5: the old Segregation source's 2 (was 1)
+
+	Create_Interface(Pointer_Name(Interface_Minimum_Choked_Commands), (char*)"2", nullptr);
 
 	// Forty-fifth round: 21 -> 14, against rubber-banding. 14 choked plus the sent command is 15, all "new" commands
 	// of one packet. Past that Send_Move.hpp puts the rest in the 7 backup slots and fakes dropped packets so the
 	// server runs them, and past 21 they are lost: the README already noted that 21-command groups rubber-banded.
 	// Boost_Combat_Policy::Choke_Target adds its 0-3 jitter on top of a 12-14 command break, so groups of 15-17
 	// still happened at 470-550 u/s with the cap at 21. Set it back to 21 to allow the longer groups again.
+	// r5: back to the old Segregation source's 21 for its anti-aim (22 commands = 15 new + 7 backup, the most one
+	// packet carries). If COMMANDS LOST or rubber-banding shows up in the log, lower it from the menu.
 
-	Create_Interface(Pointer_Name(Interface_Maximum_Choked_Commands), (char*)"14", nullptr);
+	Create_Interface(Pointer_Name(Interface_Maximum_Choked_Commands), (char*)"21", nullptr);
 
 	// The longest packet group still used to break lag compensation (commands). A break that needs more is not
 	// tried: short groups instead. 21 = always break when the speed allows it, as before the twenty-seventh round.
@@ -501,9 +512,6 @@ void Implement_Extended_Interface()
 
 	Create_Interface(Pointer_Name(Interface_Autowall_Minimum_Damage), (char*)"30", nullptr);
 
-	// v7.6.7: 1 skips the wall shots that almost never work (Autowall_Wall_Shot_Trusted); 0 = v7.6.6
-	Create_Interface(Pointer_Name(Interface_Autowall_Strict), (char*)"1", nullptr);
-
 	Create_Interface(Pointer_Name(Interface_Hitscan), (char*)"1", nullptr);
 
 	Create_Interface(Pointer_Name(Interface_Hitscan_Time_Limit), (char*)"2", nullptr);
@@ -520,17 +528,7 @@ void Implement_Extended_Interface()
 	// guess with Extrapolate_Minimum_Confidence. Mode 2 needs 8 of his packet groups seen, the old one runs before that.
 
 	Create_Interface(Pointer_Name(Interface_Extrapolate_Mode), (char*)"2", nullptr);
-    Create_Interface(Pointer_Name(Interface_Prediction_Poses), (char*)"1", nullptr);
-	// v7.6.6: led head shots aim at the record-shot head point (Lag_Records_Newest_Head_Offset: the resolver's head box
-	// at Aim_Height on his newest record) carried to the predicted feet; 0 = the live model's head center (v7.6.1).
-	// Close-position led shots hit the head 0 of 174 times with the live point; record shots on the same players ~10%.
-	Create_Interface(Pointer_Name(Interface_Extrapolate_Record_Head), (char*)"1", nullptr);
-	// v7.6.8: no led shot while the server clock is this many ms ahead of the latency estimate (0 = off, v7.6.7).
-	// Led head shots at +40 ms or more: 2 of 467 in all logs, under that 46 of 1,809.
-	Create_Interface(Pointer_Name(Interface_Extrapolate_Clock_Gap), (char*)"40", nullptr);
-	// v7.6.9: seconds a living enemy's simulation time must stand still before he is shot where I see him (AirStuck:
-	// the server doesn't run his commands). 0 = off (v7.6.8: such a player was never a valid target).
-	Create_Interface(Pointer_Name(Interface_Shoot_Frozen), (char*)"0.4", nullptr);
+    Create_Interface(Pointer_Name(Interface_Prediction_Poses), (char*)"0", nullptr);
 
 	Create_Interface(Pointer_Name(Interface_Extrapolate_Minimum_Hit), (char*)"0.04", nullptr);
 
@@ -542,28 +540,23 @@ void Implement_Extended_Interface()
 	// Shared optional-wait budget across single-phase, mixture and synchronization holds.
 	Create_Interface(Pointer_Name(Interface_Extrapolate_Wait_Ticks), (char*)"0", nullptr);
 
-	// Optional user range cap. The native weapon range and final geometry still
-    // apply when this is zero; no arbitrary 1000-unit default engagement cutoff.
-	Create_Interface(Pointer_Name(Interface_Extrapolate_Maximum_Distance), (char*)"0", nullptr);
+	// Headshot-only: no led head shot past this many units (0 = no limit). Whole log to 2026-11-16 21:19: led head
+	// shots hit the head 19 of 1279 under 1000 units and 1 of 368 beyond (record shots beyond 1000: 45 of 269), so
+	// the far ones only emptied the magazine before a closer fight.
+	Create_Interface(Pointer_Name(Interface_Extrapolate_Maximum_Distance), (char*)"1000", nullptr);
 
 	Create_Interface(Pointer_Name(Interface_Cover_Lag), (char*)"1", nullptr);
-
-	// v7.6.19: 1 sends the command after a shot on its own, as every build up to v7.6.18 did (the aimbot leaves
-	// Send_Packet at 2 and Fakelag_Decide sent the next command too). That puts the anti-aim angles on the server at
-	// once, but the 1-command packet leaves lag compensation intact: on 26 Nov 213 of 220 zero-choke packets enemies
-	// shot at were these, and intact packets took 8% head hits against 1.3% broken. 0 starts a normal packet group.
-	Create_Interface(Pointer_Name(Interface_Send_After_Shot), (char*)"0", nullptr);
 
 	Create_Interface(Pointer_Name(Interface_Aim_Intersection), (char*)"0", nullptr);
 
 	Create_Interface(Pointer_Name(Interface_Aim_Height), (char*)"0.9", nullptr);
 
-	Create_Interface(Pointer_Name(Interface_Angle_X), (char*)"180", nullptr);
+	// r5: the old Segregation source's pitch (was 180, which Fake_Pitch and Resolve_Pitch are built around)
+
+	Create_Interface(Pointer_Name(Interface_Angle_X), (char*)"91", nullptr);
 
 	Create_Interface(Pointer_Name(Interface_Anti_Aim_Roll), (char*)"0", nullptr);
-    Create_Interface(Pointer_Name(Interface_Animation_Desync), (char*)"1", nullptr);
-    Create_Interface(Pointer_Name(Interface_Record_Budget_Ms), (char*)"1.5", nullptr);
-	Create_Interface(Pointer_Name(Interface_Yaw_Pattern), (char*)"11", nullptr);
+	Create_Interface(Pointer_Name(Interface_Yaw_Pattern), (char*)"10", nullptr);
 	Create_Interface(Pointer_Name(Interface_Yaw_Standing), (char*)"-1", nullptr);
 	Create_Interface(Pointer_Name(Interface_Yaw_Moving), (char*)"-1", nullptr);
 	Create_Interface(Pointer_Name(Interface_Yaw_Ducking), (char*)"-1", nullptr);
@@ -571,7 +564,7 @@ void Implement_Extended_Interface()
 	Create_Interface(Pointer_Name(Interface_Yaw_Range), (char*)"25", nullptr);
 	Create_Interface(Pointer_Name(Interface_Yaw_Spin_Step), (char*)"35", nullptr);
 	Create_Interface(Pointer_Name(Interface_Desync_Pattern), (char*)"3", nullptr);
-	Create_Interface(Pointer_Name(Interface_Desync_Minimum), (char*)"45", nullptr);
+	Create_Interface(Pointer_Name(Interface_Desync_Minimum), (char*)"65", nullptr);
 	Create_Interface(Pointer_Name(Interface_Desync_Maximum), (char*)"90", nullptr);
     Create_Interface(Pointer_Name(Interface_Anti_Aim_Edit_Condition), (char*)"0", nullptr);
     const char* Conditions[] = {"Standing", "Moving", "Ducking", "Air"};
@@ -587,17 +580,16 @@ void Implement_Extended_Interface()
     }
 
 
-	Create_Interface(Pointer_Name(Interface_First_Choked_Angle_Y), (char*)"180", nullptr);
+	// r5: the old Segregation source's yaws (were 180, 180, 180): choked commands alternate +46 / +136 from the
+	// direction to the target, the sent one is -135
 
-	Create_Interface(Pointer_Name(Interface_Second_Choked_Angle_Y), (char*)"180", nullptr);
+	Create_Interface(Pointer_Name(Interface_First_Choked_Angle_Y), (char*)"46", nullptr);
 
-	Create_Interface(Pointer_Name(Interface_Angle_Y), (char*)"180", nullptr);
+	Create_Interface(Pointer_Name(Interface_Second_Choked_Angle_Y), (char*)"136", nullptr);
+
+	Create_Interface(Pointer_Name(Interface_Angle_Y), (char*)"-135", nullptr);
 
 	Create_Interface(Pointer_Name(Interface_ESP), (char*)"1", nullptr);
-    Create_Interface(Pointer_Name(Interface_ESP_Weapon),(char*)"1",nullptr);
-    Create_Interface(Pointer_Name(Interface_ESP_Offscreen),(char*)"1",nullptr);
-    Create_Interface(Pointer_Name(Interface_ESP_Last_Seen),(char*)"8",nullptr);
-    Create_Interface(Pointer_Name(Interface_AA_Exposure_Guard),(char*)"1",nullptr);
 
 	Create_Interface(Pointer_Name(Interface_Hud), (char*)"1", nullptr);
 
@@ -615,19 +607,25 @@ void Implement_Extended_Interface()
 
 	Create_Interface(Pointer_Name(Interface_Hit_Marker_Time), (char*)"1.5", nullptr);
 
-	Statistics_Log("COMPITATOR v7.6.38 -> true-position forecast pose learning | grounded-start jump gravity | distinct-only turn/landing hedge with ground friction | forecast-specific pose evidence | sparse pose geometry | no client recovery delay | configured forecast threshold only | actionable firing blockers | precision single-shot firing | guarded arrival boundary hypotheses | safe AA diversity | full-window Auto correction guard | mandatory forecast head-first geometry | pressure-aware low-speed packet groups | weapon/distant/offscreen/last-seen ESP | auto combat clock rejection guard | learned packet-arrival shift | combat shift ladder and movement strikes | phase-split aimbot scan | uncached world traces | command-hook frame budget | preparation through the fire margin | observed shot conversion | pitch/yaw-scoped wall yield | body-health AA cost | moving-view preparation | learned AA profile retained on flat risk | ballistic-only AA feedback | client-only HvH | joint profile/side selection | overlapping-ray and historical-head estimates | planned-command forecasts | empirical defensive risk | observed-hit diagnostics | evidence-weighted resolver | shared frame budget and native bone reuse | compact status cards | animation guide %d | record budget %.2f ms | send after shot %d | break-lag jitter %d | compiled %s %s", Interface_Animation_Desync.Integer, Interface_Record_Budget_Ms.Floating_Point, Interface_Send_After_Shot.Integer, Interface_Break_Lag_Jitter.Integer, __DATE__, __TIME__);
+	Statistics_Log("AA MODE -> %s | pitch %.1f | choked yaw %+.0f (even) / %+.0f (odd), sent %+.0f | choke %d-%d, send past 64 units | flip side on head hit %d | no enemy sent: %s | aimbot send rules unchanged: alternative %d hide shot %d",
+		Interface_Anti_Aim_Classic.Integer == 1 ? "classic Segregation" : "r4 desync pipeline", Interface_Angle_X.Floating_Point,
+		Interface_First_Choked_Angle_Y.Floating_Point, Interface_Second_Choked_Angle_Y.Floating_Point, Interface_Angle_Y.Floating_Point,
+		Interface_Minimum_Choked_Commands.Integer, Interface_Maximum_Choked_Commands.Integer, Interface_Anti_Aim_Classic_Flip.Integer,
+		Interface_Anti_Aim_Always.Integer == 1 ? "last enemy faced 10 s, then view" : "no anti-aim",
+		Interface_Alternative.Integer, Interface_Hide_Shot.Integer);
+	Statistics_Log("COMPITATOR v7.6.1-r6 -> classic anti-aim on without a sent enemy (last seen, then view) | classic side mirrored after a head hit | classic Segregation anti-aim and fakelag (Anti_Aim_Classic 1) | hidden shots by default | continuous animation controller | five-hypothesis terminal planning | submission-bound movement packet plans | configuration-scoped feedback | body-risk defense | bounded cold-start AA feedback | adaptive yaw profiles default | auto-stop needs a visible enemy and a ready gun | V/P bindings untouched | mandatory forecast head-first geometry | submitted-command defense history | break-lag jitter %d | compiled %s %s", Interface_Break_Lag_Jitter.Integer, __DATE__, __TIME__);
     Statistics_Log("V7 DEFAULTS -> shift mode %d maximum %d (local validation plus idle trials required; server effects unconfirmed) | spread minimum %.2f (private RNG verification required) | grounded stop %d scope %d peek key %d | jitter adaptation %d | session %u",
         Interface_V7_Shift_Mode.Integer, Interface_V7_Shift_Maximum.Integer, Interface_V7_Spread_Minimum.Floating_Point,
         Interface_V7_Auto_Stop.Integer, Interface_V7_Auto_Scope.Integer, Interface_V7_Auto_Peek_Key.Integer,
         Interface_V7_Network_Auto.Integer, V7_Session);
-    Statistics_Log("AIM POLICY -> head-only %d | lethal body fallback active %d | optional wait %d ticks | hide shot %d | offline resolver %d",
-        Headshot_Only_Active(), Interface_Body_Aim_Lethal.Integer && !Headshot_Only_Active(), Interface_Extrapolate_Wait_Ticks.Integer,
+    Statistics_Log("AIM POLICY -> head priority with lethal body fallback %d | optional wait %d ticks | hide shot %d | offline resolver %d",
+        Interface_Body_Aim_Lethal.Integer, Interface_Extrapolate_Wait_Ticks.Integer,
         Interface_Hide_Shot.Integer, Interface_Resolver_Offline_Mode.Integer);
-    Statistics_Log("ADAPTIVE POLICY -> pose prediction %d (6 timing hypotheses, 3 proposed yaw centers) | yaw pattern %d (9 shuffled, 10 yaw families, 11 joint defense) | yaw states 0 steady 1 alternating 2 sweeping 3 irregular | modeled scores require live validation",
+    Statistics_Log("ADAPTIVE POLICY -> pose prediction %d (6 timing hypotheses, 3 proposed yaw centers) | yaw pattern %d (9 shuffled, 10 adaptive) | yaw states 0 steady 1 alternating 2 sweeping 3 irregular | modeled scores require live validation",
         Interface_Prediction_Poses.Integer, Interface_Yaw_Pattern.Integer);
-    Statistics_Log("SIDE POLICY -> learn %d in random pose mode | minimum 3 weighted outcomes per side | positive-side prior bounded 25-75%%; joint defense may override | partial/firing packets excluded from side evidence | timestamps estimated",
+    Statistics_Log("SIDE POLICY -> learn %d in random pose mode | cold-start personal feedback bounded 40-60%% | mature evidence bounded 25-75%% after 3 outcomes per side | unknown/firing packets excluded | timestamps estimated",
         Interface_Anti_Aim_Side_Learn.Integer);
 
-    Statistics_Log("UTILITY KEYS -> V/P handlers registered; bindings deferred to the game thread; individual actions report native state");
+    Statistics_Log("UTILITY KEYS -> V/P handlers registered; window hook and frame polling, saved bindings untouched; individual actions report native state");
 
 }

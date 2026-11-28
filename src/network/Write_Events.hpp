@@ -18,9 +18,7 @@ void __thiscall Redirected_Write_Events(void* Unknown_Parameter_1, void* Unknown
     V7_Manual_Direction = 0; V7_Invert = V7_Damage_Active = V7_Body_Active = false;
     for (auto& weapon : V7_Weapons) weapon.Observed_Cycle = 0.f;
     Statistics_Log("V7 SESSION -> %u | raw network samples, pending shots, model epochs and shift observations reset", V7_Session);
-    Statistics_Transition_Real_Time = (*(Global_Variables_Structure**)607726732)->Real_Time;
     __builtin_memset(V7_Model_Epoch, 0, sizeof(V7_Model_Epoch));
-    for (auto& sequence : Combat_Resolver_Sequences) sequence = {};
     __builtin_memset(V7_Model_Headers, 0, sizeof(V7_Model_Headers));
     __builtin_memset(V7_Model_Sets, 0, sizeof(V7_Model_Sets));
 	// Pending commands and feedback cannot cross a server/map boundary.
@@ -59,15 +57,14 @@ void __thiscall Redirected_Write_Events(void* Unknown_Parameter_1, void* Unknown
 	Current_Weapon_Aim_Key = 0;
 	Anti_Aim_Reset_Patterns();
     Adaptive_Pattern_Learner.Reset();
-    Adaptive_Defense_Learner.Reset();
-    Adaptive_Exposure_Learner.Reset();
-    Combat_Threat = {};
     Defense_Packet_History.Reset();
     Defense_Submissions.Reset();
-    Statistics_Have_Submitted_Origin = false;
+    Defense_Animation.Reset(); Defense_Packets.Reset();
+    Defense_Control_Calls = 0; Defense_Control_Time = Defense_Control_Max = 0.;
+    Defense_Submitted_Known = Defense_Submitted_Unknown = 0;
     Defense_Side_Results.Reset();
+    Defense_Configuration_State = {};
     __builtin_memset(Shots_At_Me, 0, sizeof(Shots_At_Me));
-    for (auto& Cadence : Enemy_Fire_Cadence) Cadence = {};
     Circle_Strafe_Was_Down = 0;
 	for (int Number = 1; Number < 65; ++Number) Prediction_Check_Reset(Number);
 

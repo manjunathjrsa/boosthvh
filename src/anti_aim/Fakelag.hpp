@@ -7,10 +7,6 @@
 // Where the server has me: the origin of the last sent command (was a static in Copy_Command)
 
 float Local_Networked_Origin[3];
-extern float Crosshair_Shot_Time;
-int Fakelag_Exposure_Arm = -1;
-unsigned int Fakelag_Pressure_Trims=0;
-bool Fakelag_Pressure_Guarded=false;
 
 struct Fakelag_Structure
 {
@@ -18,18 +14,79 @@ struct Fakelag_Structure
 
 	__int8 Hide_Shot_Active;
     int Planned_Choke = 0;
+    bool Controlled = false;
 
 	// Local_Networked_Origin before this command: Hide_Shot puts it back when it turns a send into a choke
 
 	float Previous_Networked_Origin[3];
 };
 
-void Fakelag_Decide(void* Local_Player, float* Local_Origin, float* Local_Previous_Origin, float* Velocity, __int32 Choked_Commands, __int8& Send_Packet, __int8& Force_Send_Packet, bool Ducking, Fakelag_Structure* Fakelag)
+void Fakelag_Decide(void* Local_Player, float* Local_Origin, float* Local_Previous_Origin, float* Velocity, __int32 Choked_Commands, __int8& Send_Packet, __int8& Force_Send_Packet, Fakelag_Structure* Fakelag)
 {
 	__int8 Predicted_Send_Packet = 0;
 
+	// Anti_Aim_Classic 1 (Anti_Aim_Classic.hpp): the old Segregation choke rule and nothing else. The aimbot's own send
+	// rules stay as they are: with Alternative 1 a shot goes out at once and the command after it too (Send_Packet 2),
+	// and Hide_Shot sends the command after a choked shot (Force_Send_Packet).
+
+	if (Interface_Anti_Aim_Classic.Integer == 1)
+	{
+		Defense_Packets.Reset();
+
+		const __int32 Classic_Maximum = std::clamp(Interface_Maximum_Choked_Commands.Integer, 0, 21);
+
+		const __int32 Classic_Minimum = std::clamp(Interface_Minimum_Choked_Commands.Integer, 0, Classic_Maximum);
+
+		Byte_Manager::Copy_Bytes(1, Fakelag->Previous_Networked_Origin, sizeof(Fakelag->Previous_Networked_Origin), Local_Networked_Origin);
+
+		Fakelag->Hide_Shot_Active = (Interface_Alternative.Integer & Interface_Hide_Shot.Integer) == 1 && Choked_Commands < Classic_Maximum;
+
+		Fakelag->Planned_Choke = Classic_Maximum;
+
+		Fakelag->Controlled = false;
+
+		Fakelag->Predicted_Send_Packet = 0;
+
+		if (Interface_Alternative.Integer == 1 && (Send_Packet == 2 || Force_Send_Packet == 1))
+		{
+			Force_Send_Packet = 0;
+
+			Byte_Manager::Copy_Bytes(1, Local_Networked_Origin, sizeof(Local_Networked_Origin), Local_Origin);
+
+			Send_Packet = 1;
+
+			return;
+		}
+
+		Force_Send_Packet = 0;
+
+		const Classic_Choke_Result Classic = Classic_Choke_Decide(Choked_Commands, Classic_Minimum, Classic_Maximum, Local_Previous_Origin, Local_Origin, Local_Networked_Origin);
+
+		Send_Packet = Classic.Send ? 1 : 0;
+
+		Fakelag->Predicted_Send_Packet = Classic.Predicted_Send ? 1 : 0;
+
+		return;
+	}
+
 
 	__int32 Maximum_Choked_Commands = Interface_Maximum_Choked_Commands.Integer;
+    const auto* Defense_Globals = *(Global_Variables_Structure**)607726732;
+    const float Defense_Now = Defense_Globals->Real_Time;
+    const float Incoming_Age = Defense_Now - V7_Last_Incoming;
+    const float Firing_Age = Defense_Now - V7_Last_Shot;
+    const bool Pressure = (Incoming_Age >= 0.f && Incoming_Age < 1.f)
+        || (Firing_Age >= 0.f && Firing_Age < .35f);
+    const bool Duck_Active = Fake_Duck_Last <= Defense_Now
+        && Defense_Now - Fake_Duck_Last <= 2.f * Defense_Globals->Interval_Per_Tick;
+    const bool Reactive = Interface_Defense_Controller.Integer == 1 && Interface_Alternative.Integer == 1
+        && Interface_Lag_Exploit.Integer == 0 && !Duck_Active && !V7_Shift.In_Burst
+        && V7_Manual_Direction == 0 && !V7_Invert && Interface_Minimum_Choked_Commands.Integer <= 7
+        && *(__int8*)((unsigned __int32)Local_Player + 308) == 2
+        && Combat_Angle_Finite(Velocity[0]) && Combat_Angle_Finite(Velocity[1])
+        && Combat_Angle_Finite(Defense_Globals->Interval_Per_Tick)
+        && Defense_Globals->Interval_Per_Tick > 0.f && Defense_Globals->Interval_Per_Tick <= .05f;
+
 
 	// BOOST-only fakelag: a stationary 21-command choke leaves a perfectly
 	// usable old position for almost a quarter second.  While moving, send as
@@ -48,8 +105,6 @@ void Fakelag_Decide(void* Local_Player, float* Local_Origin, float* Local_Previo
 	// into 8-9. Choke_Jitter still varies the short (unbroken) groups.
 
 	static __int32 Choke_Jitter;
-    static unsigned int Pressure_Sample;
-    Fakelag_Pressure_Guarded=false;
 
 	// Break_Lag_Jitter: extra commands to choke once this group is past 64 units (drawn per group)
 	static __int32 Break_Extra_Left;
@@ -57,7 +112,6 @@ void Fakelag_Decide(void* Local_Player, float* Local_Origin, float* Local_Previo
 	if (Choked_Commands == 0)
 	{
 		Choke_Jitter = Choke_Random_U32() % 4;
-        Pressure_Sample=Choke_Random_U32();
 
 		__int32 Break_Jitter = std::clamp(Interface_Break_Lag_Jitter.Integer, 0, 6);
 
@@ -66,26 +120,30 @@ void Fakelag_Decide(void* Local_Player, float* Local_Origin, float* Local_Previo
 
 	float* Choke_Velocity = (float*)((unsigned __int32)Local_Player + 224);
 	float Choke_Speed = __builtin_hypotf(Choke_Velocity[0], Choke_Velocity[1]);
-    if (Choked_Commands == 0)
-    {
-        Fakelag_Exposure_Arm = -1;
-        if (Choke_Speed < 300.f && Interface_Alternative.Integer == 1 && Interface_Lag_Exploit.Integer == 0
-            && Interface_Desync.Integer == 1 && Interface_Minimum_Choked_Commands.Integer <= 4
-            && Interface_Maximum_Choked_Commands.Integer >= 7
-            && *(__int8*)((unsigned __int32)Local_Player + 308) == 2)
-        {
-            const bool Grounded = *(void**)((unsigned __int32)Local_Player + 456) != INVALID_HANDLE_VALUE;
-            const int Condition = !Grounded ? 3 : Ducking ? 2 : Choke_Speed >= 5.f ? 1 : 0;
-            const float Now = (*(Global_Variables_Structure**)607726732)->Real_Time;
-            const int Enemy = Combat_Threat.Recent(Combat_Threat.Target, Now) ? Combat_Threat.Target : Anti_Aim_Primary;
-            Fakelag_Exposure_Arm = Adaptive_Exposure_Learner.Select(Enemy, Condition, Choke_Random_U32());
-            Choke_Jitter = Fakelag_Exposure_Arm;
-        }
-    }
 	// The arm selection below can change; store it after selecting this command.
+    if (Reactive)
+    {
+        if (!Defense_Packets.Active)
+        {
+            Defense_Packets.Target = Defense_Packet_Controller::Choose(Interface_Maximum_Choked_Commands.Integer,
+                Interface_Minimum_Choked_Commands.Integer, Choke_Speed, Defense_Globals->Interval_Per_Tick,
+                Pressure, Choke_Random_U32());
+            Defense_Packets.Active = true;
+        }
+        Maximum_Choked_Commands = std::clamp(Defense_Packets.Target, 1,
+            std::clamp(Interface_Maximum_Choked_Commands.Integer, 1, 21));
+        // A stopped path must not retain a planned moving-player break.
+        if (Pressure && Choke_Speed < 300.f)
+            Maximum_Choked_Commands = (std::max)(std::clamp(Interface_Minimum_Choked_Commands.Integer, 1,
+                Maximum_Choked_Commands), (std::min)(Maximum_Choked_Commands, 4 + (Choke_Jitter & 1)));
+    }
+    else
+    {
+        Defense_Packets.Reset();
 	Maximum_Choked_Commands = Boost_Combat_Policy::Choke_Target(Choke_Speed, (*(Global_Variables_Structure**)607726732)->Interval_Per_Tick, Maximum_Choked_Commands, Choke_Jitter, Break_Lag_Current((*(Global_Variables_Structure**)607726732)->Real_Time, Choke_Speed));
 
 	Break_Lag_History.Record((*(Global_Variables_Structure**)607726732)->Real_Time, Choke_Speed, Break_Lag_Arm, Break_Lag_Fast_Arm);
+    }
 	// Lag_Exploit (Alternative 1): every packet group as long as the engine can deliver. Send_Move.hpp puts at most
 	// 15 new and 7 backup commands in one packet, so 21 choked is the ceiling; more would be lost (rubber-banding).
 	// Between packets the server keeps me on the spot the last one left me, and moving I jump far past 64 units
@@ -108,17 +166,6 @@ void Fakelag_Decide(void* Local_Player, float* Local_Origin, float* Local_Previo
 
 			Statistics_Log("LAG EXPLOIT -> %s", Lag_Exploit_Active == 1 ? "on: random packet groups, no early send at 64 units" : (Interface_Lag_Exploit.Integer == 1 ? "off: needs Alternative 1" : "off"));
 		}
-
-		static __int32 Send_After_Shot_Logged = -1;
-
-		if (Interface_Send_After_Shot.Integer != Send_After_Shot_Logged)
-		{
-			Send_After_Shot_Logged = Interface_Send_After_Shot.Integer;
-
-			Statistics_Log("SEND AFTER SHOT -> %d | %s", Send_After_Shot_Logged, Send_After_Shot_Logged == 1
-				? "the command after a shot is sent on its own (v7.6.18 behaviour, 1-command packet)"
-				: "the command after a shot starts a normal packet group");
-		}
 	}
 
 	if (Lag_Exploit_Active == 1)
@@ -135,23 +182,21 @@ void Fakelag_Decide(void* Local_Player, float* Local_Origin, float* Local_Previo
 		Maximum_Choked_Commands = Lag_Exploit_Target;
 	}
 
-    if(Interface_AA_Exposure_Guard.Integer==1&&Interface_Alternative.Integer==1&&!Lag_Exploit_Active
-        &&Interface_Desync.Integer==1&&Interface_Fake_Duck.Integer==0&&*(unsigned char*)((unsigned int)Local_Player+308)==2){
-        const auto* exposure_globals=*(Global_Variables_Structure**)607726732;
-        const float now=exposure_globals->Real_Time;
-        const bool pressure=Defense_Pressure.Recent(V7_Session,now)
-            ||(V7_Last_Incoming>0.f&&now>=V7_Last_Incoming&&now-V7_Last_Incoming<=.35f)
-            ||(Crosshair_Shot_Time>0.f&&now>=Crosshair_Shot_Time&&now-Crosshair_Shot_Time<=.25f);
-        const int cap=Defense_Pressure_Cap(Maximum_Choked_Commands,Choke_Speed,exposure_globals->Interval_Per_Tick,
-            pressure,Pressure_Sample,Interface_Minimum_Choked_Commands.Integer);
-        if(cap<Maximum_Choked_Commands){
-            ++Fakelag_Pressure_Trims;Fakelag_Pressure_Guarded=true;
-            Maximum_Choked_Commands=cap;
-            if(Fakelag_Exposure_Arm>=0)Fakelag_Exposure_Arm=cap-4;
+	// Hide_Shot can turn this command's "send" back into a choke: the origin recorded as sent is then put back
+    if (!Reactive && !Lag_Exploit_Active && V7_Network.Valid)
+    {
+        const int Before = Maximum_Choked_Commands;
+        Maximum_Choked_Commands = Defense_Exposure_Limit(Before, Interface_Maximum_Choked_Commands.Integer,
+            Choke_Speed, V7_Network.Raw_Outgoing, Pressure, Duck_Active,
+            Interface_Break_Lag_Maximum.Integer == 0, static_cast<unsigned int>(Choke_Jitter));
+        static float Next_Log = 0.f;
+        if (Before != Maximum_Choked_Commands && (Defense_Now >= Next_Log || Defense_Now < Next_Log - 5.f))
+        {
+            Statistics_Log("FAKELAG PRESSURE -> cap %d -> %d | speed %.0f latency %.0f ms | recent exposure | active duck %d | firing send rules retained",
+                Before, Maximum_Choked_Commands, Choke_Speed, V7_Network.Raw_Outgoing * 1000.f, Duck_Active);
+            Next_Log = Defense_Now + 5.f;
         }
     }
-
-	// Hide_Shot can turn this command's "send" back into a choke: the origin recorded as sent is then put back
 
 	float Previous_Networked_Origin[3];
 
@@ -303,17 +348,9 @@ void Fakelag_Decide(void* Local_Player, float* Local_Origin, float* Local_Previo
 	}
 	else
 	{
-		// The previous command fired (the aimbot leaves Send_Packet at 2). Send_After_Shot 1 also sends this
-		// command on its own; 0 lets it start a normal packet group (Extended_Interface.hpp has the numbers).
-
 		if (Send_Packet == 2)
 		{
-			if (Interface_Send_After_Shot.Integer == 1)
-			{
-				goto Send_Packet_Label;
-			}
-
-			Send_Packet = 0;
+			goto Send_Packet_Label;
 		}
 
 		if (Force_Send_Packet == 1)
@@ -337,7 +374,7 @@ void Fakelag_Decide(void* Local_Player, float* Local_Origin, float* Local_Previo
 
 			// Lag_Exploit: no send at 64 units, the group runs to its drawn length
 
-			if (Cover_Hold == 0 && Lag_Exploit_Active == 0)
+			if (Cover_Hold == 0 && Lag_Exploit_Active == 0 && !Reactive)
 			{
 				if (__builtin_powf(Local_Networked_Origin[0] - Local_Origin[0], 2.f) + __builtin_powf(Local_Networked_Origin[1] - Local_Origin[1], 2.f) + __builtin_powf(Local_Networked_Origin[2] - Local_Origin[2], 2.f) > 4096.f)
 				{
@@ -359,8 +396,9 @@ void Fakelag_Decide(void* Local_Player, float* Local_Origin, float* Local_Previo
 		Send_Packet = 0;
 	}
 
+    Fakelag->Planned_Choke = Maximum_Choked_Commands;
+    Fakelag->Controlled = Reactive;
 	Fakelag->Predicted_Send_Packet = Predicted_Send_Packet;
-    Fakelag->Planned_Choke = std::clamp(Maximum_Choked_Commands, 1, 21);
 
 	Fakelag->Hide_Shot_Active = Hide_Shot_Active;
 

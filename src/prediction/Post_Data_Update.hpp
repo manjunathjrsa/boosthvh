@@ -37,28 +37,13 @@ struct Prediction_Check_Structure
 	float Ray[3];
 
 	float Aimed_Height;
-
-	// v7.6.33: the shot's serial and the arrival shift the model applied (Arrival_Calibration.hpp)
-
-	__int32 Serial;
-
-	__int32 Arrival_Shift;
 };
 
 Prediction_Check_Structure Prediction_Checks[65];
 
-// v7.6.33: every forecast shot's packet count, graded for the arrival shift (Arrival_Calibration.hpp)
-
-Arrival_Grader Arrival_Graders[65];
-
 void Prediction_Check_Reset(int Number)
 {
-	if (Number > 0 && Number < 65)
-	{
-		Prediction_Checks[Number].Active = 0;
-
-		Arrival_Graders[Number].Reset();
-	}
+	if (Number > 0 && Number < 65) Prediction_Checks[Number].Active = 0;
 }
 
 __int32 Prediction_Check_Count;
@@ -67,13 +52,11 @@ __int32 Prediction_Check_Packets_Right;
 
 double Prediction_Check_Error_Sum;
 
-// Returns 1 when this shot started a new check (0: another check at him is still open, or no valid target)
-
-__int8 Prediction_Check_Add(__int32 Target, float Base_Simulation_Time, const float* Base_Origin, const float* Predicted, const float* Velocity, __int32 Predicted_Packets, float Cycle, float Shot_Server_Time, float Real_Time, const float* Eye, const float* Direction, float Aimed_Height, float Applied_Correction, __int32 Serial)
+void Prediction_Check_Add(__int32 Target, float Base_Simulation_Time, const float* Base_Origin, const float* Predicted, const float* Velocity, __int32 Predicted_Packets, float Cycle, float Shot_Server_Time, float Real_Time, const float* Eye, const float* Direction, float Aimed_Height, float Applied_Correction)
 {
 	if (Target <= 0 || Target >= 65)
 	{
-		return 0;
+		return;
 	}
 
 	Prediction_Check_Structure* Check = &Prediction_Checks[Target];
@@ -82,7 +65,7 @@ __int8 Prediction_Check_Add(__int32 Target, float Base_Simulation_Time, const fl
 
 	if (Check->Active == 1 && Real_Time - Check->Fire_Real_Time < 1.5f && Real_Time >= Check->Fire_Real_Time)
 	{
-		return 0;
+		return;
 	}
 
 	float Speed = __builtin_hypotf(Velocity[0], Velocity[1]);
@@ -124,17 +107,7 @@ __int8 Prediction_Check_Add(__int32 Target, float Base_Simulation_Time, const fl
 	}
 
 	Check->Aimed_Height = Aimed_Height;
-
-	Check->Serial = Serial;
-
-	Check->Arrival_Shift = 0;
-
-	return 1;
 }
-
-// Prediction_Poses.hpp (included after the lag records): forecast learning's hit groups at his true position
-
-int Forecast_Truth_Groups(int number, unsigned serial, const float* eye, const float* ray, const float* feet, signed char* groups);
 
 // Each accepted update of a player (below): a packet newer than the shot's server time ends the check
 
@@ -144,9 +117,6 @@ void Prediction_Check_On_Update(__int32 Number, float Simulation_Time, const flo
 	{
 		return;
 	}
-
-	// v7.6.33: grade every pending forecast shot at him for the arrival shift, then the logged check below
-	Arrival_Graders[Number].On_Update(Simulation_Time, Real_Time, Players_Data[Number].Prediction_Arrival_Calibration);
 
 	Prediction_Check_Structure* Check = &Prediction_Checks[Number];
 
@@ -190,23 +160,6 @@ void Prediction_Check_On_Update(__int32 Number, float Simulation_Time, const flo
 
 	float Size = __builtin_sqrtf(Error[0] * Error[0] + Error[1] * Error[1] + Error[2] * Error[2]);
 
-    // v7.6.38: the forecast learner is graded with the hit groups at his true feet (Last_Origin: his last packet
-    // before the shot ran), so a registered forecast contact teaches his yaw however far off the path was
-    auto& forecast_learner = Forecast_Learners[Number];
-    forecast_learner.Bind(V7_Model_Epoch[Number], Bruteforce_Angles_Revision);
-    if (forecast_learner.Waiting((unsigned)Check->Serial) != nullptr) {
-        signed char Truth_Groups[8];
-        const int Truth_Count = Forecast_Truth_Groups(Number, (unsigned)Check->Serial, Check->Eye, Check->Ray, Check->Last_Origin, Truth_Groups);
-        const bool Learned = forecast_learner.Grade((unsigned)Check->Serial, Truth_Groups, Truth_Count, Real_Time);
-        Statistics_Log("FORECAST GRADE -> #%d serial %d | %s | true-position groups %d %d %d %d %d %d %d %d | feet %.0f units off",
-            Number, Check->Serial, Truth_Count > 0 ? "record kept" : "record gone or rebuilt, abstained",
-            Truth_Groups[0], Truth_Groups[1], Truth_Groups[2], Truth_Groups[3],
-            Truth_Groups[4], Truth_Groups[5], Truth_Groups[6], Truth_Groups[7], Size);
-        if (Learned) {
-            Statistics_Log("FORECAST LEARN -> #%d serial %d | differential contact at his true position", Number, Check->Serial);
-        }
-    }
-
 	Prediction_Check_Count += 1;
 
 	Prediction_Check_Packets_Right += Check->Packets == Check->Predicted_Packets;
@@ -220,8 +173,6 @@ void Prediction_Check_On_Update(__int32 Number, float Simulation_Time, const flo
 	if (Check->Packets == Check->Predicted_Packets && Check->Predicted_Packets < 8)
 		Players_Data[Number].Prediction_Lead_Calibration.Observe(Along, Side, Check->Speed,
 			Global_Variables->Interval_Per_Tick, Check->Applied_Correction);
-
-	const Arrival_Calibration& Arrival = Players_Data[Number].Prediction_Arrival_Calibration;
 
 	// Where my bullet passed his real spot: the point of the ray closest (across) to the vertical line through his real
 	// feet, how far from that line and how high above his feet, next to the head height it was aimed at. Hits give the
@@ -237,8 +188,8 @@ void Prediction_Check_On_Update(__int32 Number, float Simulation_Time, const flo
 
 	float Bullet_Height = Passed[2] - Check->Last_Origin[2];
 
-	Statistics_Log("PREDICT CHECK -> #%d | his packets before my shot ran: predicted %d, real %d | his feet were %.0f units off (along his motion %+.0f, sideways %+.0f, up %+.0f) | my shot ran %.0f ms after his last packet before it, %.0f ms before the next | bullet passed %.0f units from his real spot, %.0f above his feet (aimed at %.0f) | lead calibration %+.2f ticks (%d samples, error %.2f) | so far %d checks, packet count right %d, mean error %.0f | serial %d | arrival shift %+d, next %+d (%d graded shots, log-score lead %.1f)",
-		Number, Check->Predicted_Packets, Check->Packets, Size, Along, Side, Error[2], (Check->Shot_Server_Time - Check->Last_Simulation_Time) * 1000.f, (Simulation_Time - Check->Shot_Server_Time) * 1000.f, Bullet_Miss, Bullet_Height, Check->Aimed_Height, Players_Data[Number].Prediction_Lead_Calibration.Applied_Ticks(), Players_Data[Number].Prediction_Lead_Calibration.Samples, Players_Data[Number].Prediction_Lead_Calibration.Error_Ticks, Prediction_Check_Count, Prediction_Check_Packets_Right, (float)(Prediction_Check_Error_Sum / Prediction_Check_Count), Check->Serial, Check->Arrival_Shift, Arrival.Shift(), Arrival.Checks, Arrival.Margin());
+	Statistics_Log("PREDICT CHECK -> #%d | his packets before my shot ran: predicted %d, real %d | his feet were %.0f units off (along his motion %+.0f, sideways %+.0f, up %+.0f) | my shot ran %.0f ms after his last packet before it, %.0f ms before the next | bullet passed %.0f units from his real spot, %.0f above his feet (aimed at %.0f) | lead calibration %+.2f ticks (%d samples, error %.2f) | so far %d checks, packet count right %d, mean error %.0f",
+		Number, Check->Predicted_Packets, Check->Packets, Size, Along, Side, Error[2], (Check->Shot_Server_Time - Check->Last_Simulation_Time) * 1000.f, (Simulation_Time - Check->Shot_Server_Time) * 1000.f, Bullet_Miss, Bullet_Height, Check->Aimed_Height, Players_Data[Number].Prediction_Lead_Calibration.Applied_Ticks(), Players_Data[Number].Prediction_Lead_Calibration.Samples, Players_Data[Number].Prediction_Lead_Calibration.Error_Ticks, Prediction_Check_Count, Prediction_Check_Packets_Right, (float)(Prediction_Check_Error_Sum / Prediction_Check_Count));
 }
 
 void* Original_Post_Data_Update_Caller;

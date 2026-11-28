@@ -1,11 +1,4 @@
 #include "../src/prediction/Prediction_Timing.hpp"
-
-static_assert(Prediction_Frame_Index(-1) == -1);
-static_assert(Prediction_Frame_Index(0) == -1);
-static_assert(Prediction_Frame_Index(1) == 0);
-static_assert(Prediction_Frame_Index(90) == 89);
-static_assert(Prediction_Frame_Index(91) == -1, "Expired predictions cannot wrap into a different command's frame");
-static_assert(Prediction_Frame_Index(180) == -1);
 #include <cassert>
 #include <limits>
 #include <cstdio>

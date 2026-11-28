@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cmath>
+#include "../aim/Combat_Angles.hpp"
 
 // Adaptive angle/velocity filter from tests/turntable_animation.py.
 // Angles and angular speeds use degrees and degrees per second.
@@ -24,7 +25,8 @@ struct Heading_Filter
 
     bool Update(float sample, float time)
     {
-        if (!std::isfinite(sample) || !std::isfinite(time))
+        // Bit test, not std::isfinite: the release build's /fp:fast lets the compiler fold isfinite to true
+        if (!Combat_Angle_Finite(sample) || !Combat_Angle_Finite(time))
         {
             Reset();
             return false;

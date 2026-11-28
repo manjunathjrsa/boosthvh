@@ -2,22 +2,14 @@
 
 #include <algorithm>
 #include <cmath>
-#include "Combat_Angles.hpp"
 
 // Pure policy/math used by the BOOST-only combat paths.  Keeping these rules
 // independent from engine addresses makes them testable without loading the game.
 namespace Boost_Combat_Policy
 {
-	constexpr bool Confirmed_Head_Record_Contact(bool record, int age, bool extrapolated,
-        bool frozen, bool override_angle, int damage, int group)
+	inline bool Pitch_Feedback_Relevant(bool Extrapolated, bool Wall, int Hitgroup)
 	{
-        return record && age == 0 && !extrapolated && !frozen && !override_angle
-            && damage > 0 && group >= 2 && group <= 7;
-    }
-
-	constexpr bool Pitch_Feedback_Relevant(bool Extrapolated, bool Wall, int Hitgroup, bool Confirmed_Record = false)
-	{
-		return Hitgroup == 1 || (!Extrapolated && (!Wall || Confirmed_Record) && (Hitgroup == 2 || Hitgroup == 3));
+		return Hitgroup == 1 || (!Extrapolated && !Wall && (Hitgroup == 2 || Hitgroup == 3));
 	}
 
 	inline bool Record_Layout_Compatible(unsigned int Stored, unsigned int Current, int Candidate, int Count)
@@ -95,12 +87,9 @@ namespace Boost_Combat_Policy
 	// tick (25 u/s) he stays within about 5 units over a 21-command choke, inside the head box, so a miss there is not
 	// a timing miss and the resolver must learn from it. 23 Nov 21:33: stale records hit the head 8 of 42, fresh ones
 	// 6 of 26; every stale miss was booked as timing and kept from the resolver, while stale hits were learned.
-	// Frozen (v7.6.10): the shot went at an enemy whose simulation time had stood still (Shoot_Frozen). 25 Nov 23:39: such
-	// shots hit nothing 79% of the time (his choked packet moved him first), so a miss says nothing about his yaw.
-	inline Miss_Reason Classify_Miss(__int8 Extrapolated, __int8 Stale, __int32 Record_Age, __int8 Wall, __int8 Record_Path, __int32 Safe_Covered, __int32 Safe_Total, float Stale_Units_Per_Tick = -1.f, __int8 Frozen = 0)
+	inline Miss_Reason Classify_Miss(__int8 Extrapolated, __int8 Stale, __int32 Record_Age, __int8 Wall, __int8 Record_Path, __int32 Safe_Covered, __int32 Safe_Total, float Stale_Units_Per_Tick = -1.f)
 	{
 		if (Extrapolated == 1) return Miss_Prediction;
-		if (Frozen == 1) return Miss_Record_Timing;
 		__int8 Stale_Moving = Stale == 1 && (Stale_Units_Per_Tick < 0.f || Stale_Units_Per_Tick > 0.25f);
 		if (Stale_Moving == 1 || Record_Age > 0) return Miss_Record_Timing;
 		if (Wall == 1) return Miss_Penetration;
@@ -108,38 +97,22 @@ namespace Boost_Combat_Policy
 		return Miss_Unknown;
 	}
 
-	constexpr bool Resolver_Feedback_Relevant(bool Body_Aim, bool Head_Hit, Miss_Reason Reason,
-		bool Record_Path, int Safe_Covered, int Safe_Total, bool Confirmed_Record = false)
+	inline bool Resolver_Feedback_Relevant(bool Body_Aim, bool Head_Hit, Miss_Reason Reason,
+		bool Record_Path, int Safe_Covered, int Safe_Total)
 	{
 		if (Body_Aim) return false;
 		if (Head_Hit) return true;
 		// Every tested yaw covered this point. A miss provides no evidence for choosing between those yaws.
 		if (Record_Path && Safe_Total > 0 && Safe_Covered >= Safe_Total) return false;
-		if (Confirmed_Record) return true; // Reached his body: a failed head hypothesis, not a lost wall shot.
 		return Reason == Miss_Resolver || Reason == Miss_Unknown;
 	}
 
-	// v7.6.24: Prior is the opponent's pooled head rate over all his angles (Resolver_Pooled_Prior). With nothing on
-	// record it is 0.5, exactly the old (Hits + 1) / (Shots + 2). Before, an angle he had never been shot at with
-	// started at 0.5 even when his known angles hit 20-30%, so every appended angle (v7.6.23: -45, -135, 180) took
-	// 2-3 misses against a remembered opponent before his known best angle came back (1-2 now).
-	inline float Resolver_Pooled_Prior(const float* Shots, const float* Hits, int Count)
-	{
-		float Total_Shots = 0.f, Total_Hits = 0.f;
-		for (int Index = 0; Index < Count; ++Index)
-		{
-			Total_Shots += Shots[Index];
-			Total_Hits += Hits[Index];
-		}
-		return (Total_Hits + 1.f) / (Total_Shots + 2.f);
-	}
-
-	inline float Resolver_Score(float Global_Shots, float Global_Hits, float Context_Shots, float Context_Hits, float Context_Total, float Prior = 0.5f)
+	inline float Resolver_Score(float Global_Shots, float Global_Hits, float Context_Shots, float Context_Hits, float Context_Total)
 	{
 		// The global result is a four-shot empirical Bayes prior for this choke
 		// context.  The smaller exploration term still samples unknown angles but
 		// stops repeatedly spending shots on a clearly losing one.
-		float Global_Mean = (Global_Hits + 2.f * Prior) / (Global_Shots + 2.f);
+		float Global_Mean = (Global_Hits + 1.f) / (Global_Shots + 2.f);
 		float Mean = (Context_Hits + Global_Mean * 4.f) / (Context_Shots + 4.f);
 		float Explore = 0.16f * std::sqrt(std::log(Context_Total + 2.f) / (Context_Shots + 1.f));
 		return Mean + Explore;
@@ -226,9 +199,9 @@ namespace Boost_Combat_Policy
 	// The posterior head-hit rate of one resolver angle (Resolver_Score without the exploration term): what the safe
 	// point weighting uses as the belief that this angle is his real one.
 
-	inline float Resolver_Mean(float Global_Shots, float Global_Hits, float Context_Shots, float Context_Hits, float Prior = 0.5f)
+	inline float Resolver_Mean(float Global_Shots, float Global_Hits, float Context_Shots, float Context_Hits)
 	{
-		float Global_Mean = (Global_Hits + 2.f * Prior) / (Global_Shots + 2.f);
+		float Global_Mean = (Global_Hits + 1.f) / (Global_Shots + 2.f);
 
 		return (Context_Hits + Global_Mean * 4.f) / (Context_Shots + 4.f);
 	}
@@ -239,9 +212,9 @@ namespace Boost_Combat_Policy
 	// 4 of 5 33%), while edge points sit about one unit from the box border (Hitscan_Point_Scale 0.7). The preference of
 	// the main point is now a tie breaker; the age penalty still makes the newest update win, as before.
 
-	constexpr float Record_Score_Weighted(float Preference, float Expected_Head, __int32 Age, __int8 Fired, float Primary_Margin = 0.f)
+	inline float Record_Score_Weighted(float Preference, float Expected_Head, __int32 Age, __int8 Fired)
 	{
-		return Preference * 0.25f + Expected_Head * 5.f + Primary_Margin - Age * 8.f + (Fired == 1 ? 0.5f : 0.f);
+		return Preference * 0.25f + Expected_Head * 5.f - Age * 8.f + (Fired == 1 ? 0.5f : 0.f);
 	}
 
 	// Forty-fourth round: how much the safe-point coverage counts in Record_Score_Weighted, by the pitch his bones are
@@ -571,14 +544,6 @@ namespace Boost_Combat_Policy
 
 	constexpr float Motion_Jump_Speed = 301.993377f;
 
-	// v7.6.38: ground friction for the no-jump hedge path (Source PlayerMove::Friction with the stock sv_friction 4):
-	// a bhopper who lands and stays down loses 6% of his speed per tick at 66 tick until he is back at run speed,
-	// where his held keys keep him. The main path keeps its frictionless runner on purpose.
-
-	constexpr float Motion_Ground_Friction = 4.f;
-
-	constexpr float Motion_Run_Speed = 250.f;
-
 	inline void Velocity_At_Update(const float* Average, float Cycle, float Turn, float* Velocity)
 	{
 		float Angle = Turn * Cycle * 0.5f;
@@ -621,10 +586,6 @@ namespace Boost_Combat_Policy
 
 	constexpr __int32 Motion_Stuck = 4;
 
-	// v7.6.38: a landing over 300 u/s jumped again (the bhop continuation a no-jump hedge path differs from)
-
-	constexpr __int32 Motion_Jumped = 8;
-
 	inline void Byte_Copy_3(float* Destination, const float* Source)
 	{
 		Destination[0] = Source[0];
@@ -637,7 +598,7 @@ namespace Boost_Combat_Policy
 	// Path (optional, forty-third round): Path[t] gets his feet after t ticks, t = 0 .. Steps (at most Path_Capacity - 1;
 	// ticks past the end of the simulation repeat the last position)
 
-	template <typename Trace_Type> __int32 Simulate_Motion(const float* Start, const float* Start_Velocity, float Turn, float Time, float Interval, Trace_Type&& Trace, float* End, float (*Path)[3] = nullptr, __int32 Path_Capacity = 0, int* First_Obstruction = nullptr, bool Auto_Jump = true, bool Initially_Grounded = false)
+	template <typename Trace_Type> __int32 Simulate_Motion(const float* Start, const float* Start_Velocity, float Turn, float Time, float Interval, Trace_Type&& Trace, float* End, float (*Path)[3] = nullptr, __int32 Path_Capacity = 0, int* First_Obstruction = nullptr)
 	{
 		if (First_Obstruction != nullptr) *First_Obstruction = -1;
 		constexpr float Lift = 2.f;
@@ -667,7 +628,7 @@ namespace Boost_Combat_Policy
 
 		Record(0, Position);
 
-		__int8 On_Ground = Initially_Grounded ? 1 : 0;
+		__int8 On_Ground = 0;
 
 		__int32 Steps = (__int32)(Time / Interval + 0.5f);
 
@@ -689,25 +650,6 @@ namespace Boost_Combat_Policy
 			Vector[0] = X;
 		};
 
-		// v7.6.38: on the ground the no-jump hedge (Auto_Jump false) slows down as the game's friction does, instead
-		// of sliding on at bhop speed (see Motion_Ground_Friction). Once per tick, before the move, as PlayerMove does.
-
-		auto Ground_Friction = [&](float* Vector) -> void
-		{
-			const float Speed = std::sqrt(Vector[0] * Vector[0] + Vector[1] * Vector[1]);
-
-			if (!(Speed > Motion_Run_Speed))
-			{
-				return;
-			}
-
-			const float Slowed = (std::max)(Motion_Run_Speed, Speed * (1.f - Motion_Ground_Friction * Interval));
-
-			Vector[0] *= Slowed / Speed;
-
-			Vector[1] *= Slowed / Speed;
-		};
-
 		for (__int32 Done = 0; Done < Steps;)
 		{
 			__int32 Count = (std::min)(Segment, Steps - Done);
@@ -725,10 +667,6 @@ namespace Boost_Combat_Policy
 				if (On_Ground == 0)
 				{
 					Next_Velocity[2] -= 0.5f * Motion_Gravity * Interval;
-				}
-				else if (!Auto_Jump)
-				{
-					Ground_Friction(Next_Velocity);
 				}
 
 				Next[0] += Next_Velocity[0] * Interval;
@@ -874,17 +812,7 @@ namespace Boost_Combat_Policy
 				{
 					if (std::hypot(Velocity[0], Velocity[1]) > 300.f)
 					{
-						// v7.6.38: the jump leaves the ground. A grounded start (v7.6.37) jumped here with On_Ground
-						// still 1, so the next segment rose without gravity and the head came out several units high.
-
-						Velocity[2] = Auto_Jump ? Motion_Jump_Speed : 0.f;
-
-						On_Ground = Auto_Jump ? 0 : 1;
-
-						if (Auto_Jump)
-						{
-							Flags |= Motion_Jumped;
-						}
+						Velocity[2] = Motion_Jump_Speed;
 					}
 					else
 					{
@@ -921,49 +849,6 @@ namespace Boost_Combat_Policy
 		}
 
 		return Flags;
-	}
-
-	// v7.6.38: the forecast's hedge path (Aimbot.hpp, Prediction_Poses.hpp) costs the main path half of its six timing
-	// slots and up to 32 hull traces of the frame budget the anti-aim planner shares. It is kept only when it puts him
-	// somewhere else: at the ticks that carry the timing mass (probability-weighted RMS distance) the two feet must be
-	// at least this far apart. Closer than this, both heads are the same target. In v7.6.37 a slow landing (where the
-	// no-jump flag changes nothing) and any turn over 0.1 rad/s produced copies of the main path.
-
-	constexpr float Alternative_Minimum_Separation = 4.f;
-
-	// Before any trace: a half turn moves him sideways by about Speed * |Turn| * Horizon^2 / 4 against the full turn
-	// (small angles; it overstates larger ones, so this never skips a path that could be distinct)
-
-	inline bool Half_Turn_Can_Separate(float Speed, float Turn, float Horizon)
-	{
-		return Speed * std::fabs(Turn) * Horizon * Horizon * 0.25f >= Alternative_Minimum_Separation;
-	}
-
-	inline bool Alternative_Path_Distinct(const float (*Main)[3], const float (*Alternative)[3], const float* Probability, __int32 Ticks)
-	{
-		float Mass = 0.f;
-
-		float Spread = 0.f;
-
-		for (__int32 Tick = 0; Tick <= Ticks; Tick += 1)
-		{
-			const float Weight = Probability[Tick] > 0.f ? Probability[Tick] : 0.f;
-
-			float Squared = 0.f;
-
-			for (__int32 Axis = 0; Axis != 3; Axis += 1)
-			{
-				const float Delta = Alternative[Tick][Axis] - Main[Tick][Axis];
-
-				Squared += Delta * Delta;
-			}
-
-			Mass += Weight;
-
-			Spread += Weight * Squared;
-		}
-
-		return Mass > 0.f && Spread >= Mass * Alternative_Minimum_Separation * Alternative_Minimum_Separation;
 	}
 
 	// Will_Break for a short or slow-looking update: he is moving fast enough that his longest recent choke cycle
@@ -1459,48 +1344,5 @@ namespace Boost_Combat_Policy
 		}
 
 		return (std::max)(Best_Hit, 0.f);
-	}
-
-	// v7.6.12: the led head point (Lag_Records_Newest_Head_Offset) is the head box's center raised to Aim_Height of the
-	// box's world height. On a tilted box (his head pitched down) the point straight above the center at that height
-	// can be outside the box, and unlike record shots (Lag_Records_First_Group) led shots don't trace it. The height is
-	// kept within the box along the vertical line through the center, Margin units inside its surface.
-	// Matrix: the hitbox bone's 3x4 bone-to-world transform (orthonormal rotation). Returns the world Z to aim at.
-	inline float Head_Point_Height_Inside(const float (*Matrix)[4], const float* Minimum, const float* Maximum, float Target_Z, float Margin = .5f)
-	{
-		float Center[3];
-
-		for (int Axis = 0; Axis != 3; Axis += 1)
-		{
-			Center[Axis] = (Minimum[Axis] + Maximum[Axis]) * .5f;
-		}
-
-		const float Center_Z = Matrix[2][0] * Center[0] + Matrix[2][1] * Center[1] + Matrix[2][2] * Center[2] + Matrix[2][3];
-
-		// World +Z in the box's frame is the third row of the rotation; from the center the line leaves the box at the
-		// first face it reaches
-
-		float Reach = 1e30f;
-
-		for (int Axis = 0; Axis != 3; Axis += 1)
-		{
-			const float Along = std::fabs(Matrix[2][Axis]);
-
-			if (Along > 1e-6f)
-			{
-				Reach = (std::min)(Reach, (Maximum[Axis] - Minimum[Axis]) * .5f / Along);
-			}
-		}
-
-		// The Release build assumes finite FP inputs. Inspect the bits through
-		// the existing volatile guard so this fallback survives /fp:fast.
-		if (!(Reach < 1e29f) || !Combat_Angle_Finite(Target_Z))
-		{
-			return Center_Z;
-		}
-
-		const float Limit = (std::max)(Reach - Margin, 0.f);
-
-		return std::clamp(Target_Z, Center_Z - Limit, Center_Z + Limit);
 	}
 }

@@ -57,8 +57,8 @@ def evaluate(counts, runs):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--archive", type=Path, default=Path("logs/runtime/Compitator_Ware_Log.1.txt"))
-    parser.add_argument("--recent", type=Path, default=Path("logs/runtime/Compitator_Ware_Log.txt"))
+    parser.add_argument("--archive", type=Path, default=Path("Release/Compitator_Ware_Log.1.txt"))
+    parser.add_argument("--recent", type=Path, default=Path("Release/Compitator_Ware_Log.txt"))
     parser.add_argument("--runs", type=int, default=2000)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()

@@ -143,3 +143,26 @@ the new state. Timestamp reconstruction and final-side targets are approximate.
 The resolver and aimbot source files were hash-checked as unchanged. Validation
 is Release Win32 build only, with no simulator, regression, or gameplay runs.
 Survival and frame-time gains remain unmeasured.
+
+
+## v7.6.1-r2 cold-start learning and adaptive default
+
+Side learning no longer waits for three weighted outcomes per side. Until then
+an opponent's own outcomes lean the side through symmetric Beta(1,4) means,
+scaled by how much is known, so the positive-side probability stays within
+40-60%. After three outcomes per side the 25-75% rule above applies. Pooled
+rows alone do not lean a fresh opponent before they reach three per side.
+
+The adaptive family learner (mode 10) scores each arm with the opponent's own
+rows plus a prior from the pool that leaves out his rows and counts for at most
+four shots. Earlier builds used the pool alone until he had eight shots.
+
+Yaw_Pattern defaults to 10 again, reversing the v6.1 rollback. That rollback
+said one small v6.0 session could not validate mode 10, and that is still
+true: set Yaw_Pattern 6 for the r1 behavior. Pattern offsets are now clamped to
+Yaw_Range; under /fp:fast the outer positions of modes 5, 7 and 9 came out a
+few millionths of a degree past it.
+
+Validation: Release Win32 build and tests/run_tests.ps1, including the new
+tests/defense_side.cpp and tests/anti_aim_adaptive.cpp. Gameplay effect is
+unmeasured.

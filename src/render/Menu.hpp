@@ -46,7 +46,6 @@ Menu_Item_Structure Menu_Items[] =
     {0,L"Override damage",&Interface_V7_Override_Damage,1,0,200,1,nullptr},
     {0,L"Body override key",&Interface_V7_Body_Key,5,0,255,1,nullptr},
     {0,L"Spread sampling minimum",&Interface_V7_Spread_Minimum,1,0,1,.05f,nullptr},
-    {0,L"Precision single-shot firing",&Interface_One_Tap,0,0,1,1,nullptr},
     {0,L"Weapon editor",&Interface_V7_Weapon_Edit,4,0,31,1,nullptr},
     {0,L"Enable weapon overrides",&V7_Weapons[0].Enabled,0,0,1,1,nullptr,0,1},
     {0,L"Weapon wall damage",&V7_Weapons[0].Damage,1,-1,200,1,nullptr,0,2},
@@ -67,12 +66,17 @@ Menu_Item_Structure Menu_Items[] =
     {1,L"Predicted head score",&Interface_Extrapolate_Minimum_Hit,1,0,1,.01f,nullptr},
     {1,L"View resolver statistics",nullptr,2,0,0,0,Get_Statistics},
     {1,L"Log current resolver evidence",nullptr,2,0,0,0,V7_Print_Resolver},
-    {2,L"Yaw pattern",&Interface_Yaw_Pattern,4,0,11,1,nullptr},
-    {2,L"Animation-guided desync",&Interface_Animation_Desync,0,0,1,1,nullptr},
+    {2,L"Classic AA (old Segregation)",&Interface_Anti_Aim_Classic,0,0,1,1,nullptr},
+    {2,L"Classic: flip side after head hit",&Interface_Anti_Aim_Classic_Flip,0,0,1,1,nullptr},
+    {2,L"AA with no enemy sent (last seen, then view)",&Interface_Anti_Aim_Always,0,0,1,1,nullptr},
+    {2,L"Pitch",&Interface_Angle_X,1,-180,180,1,nullptr},
+    {2,L"Choked yaw, even commands",&Interface_First_Choked_Angle_Y,1,-180,180,1,nullptr},
+    {2,L"Choked yaw, odd commands",&Interface_Second_Choked_Angle_Y,1,-180,180,1,nullptr},
+    {2,L"Sent yaw",&Interface_Angle_Y,1,-180,180,1,nullptr},
+    {2,L"Yaw pattern",&Interface_Yaw_Pattern,4,0,10,1,nullptr},
     {2,L"Desync pattern",&Interface_Desync_Pattern,4,0,5,1,nullptr},
     {2,L"Learn desync side",&Interface_Anti_Aim_Side_Learn,0,0,1,1,nullptr},
-    {2,L"Shorten exposed packet groups",&Interface_AA_Exposure_Guard,0,0,1,1,nullptr},
-    {2,L"Vary equally safe AA choices",&Interface_AA_Safe_Diversity,0,0,1,1,nullptr},
+    {2,L"Predictive defense",&Interface_Defense_Controller,0,0,1,1,nullptr},
     {2,L"Global yaw range",&Interface_Yaw_Range,1,0,180,1,nullptr},
     {2,L"Global desync minimum",&Interface_Desync_Minimum,1,0,90,1,nullptr},
     {2,L"Global desync maximum",&Interface_Desync_Maximum,1,0,90,1,nullptr},
@@ -88,20 +92,16 @@ Menu_Item_Structure Menu_Items[] =
     {2,L"Condition desync minimum",&Interface_Condition_Desync_Minimum[0],1,-1,90,1,nullptr,2},
     {2,L"Condition desync maximum",&Interface_Condition_Desync_Maximum[0],1,-1,90,1,nullptr,3},
     {3,L"Adaptive timing uncertainty",&Interface_V7_Network_Auto,0,0,1,1,nullptr},
-    {3,L"Use fast command rate",nullptr,2,0,0,0,V7_Utility_Network_Fast_Command},
     {3,L"Prediction wait ticks",&Interface_Extrapolate_Wait_Ticks,1,0,6,1,nullptr},
-    {3,L"Legacy hide shot",&Interface_Hide_Shot,0,0,1,1,nullptr},
+    {3,L"Hide shots (send with next AA command)",&Interface_Hide_Shot,0,0,1,1,nullptr},
+    {3,L"Minimum choked commands",&Interface_Minimum_Choked_Commands,1,0,21,1,nullptr},
     {3,L"Maximum choked commands",&Interface_Maximum_Choked_Commands,1,1,21,1,nullptr},
-    {3,L"Send again after shot",&Interface_Send_After_Shot,0,0,1,1,nullptr},
     {3,L"Log network snapshot",nullptr,2,0,0,0,V7_Print_Network},
     {4,L"Experimental shift mode",&Interface_V7_Shift_Mode,4,0,3,1,nullptr},
-    {4,L"Maximum extra commands",&Interface_V7_Shift_Maximum,1,0,21,1,nullptr},
+    {4,L"Maximum extra commands",&Interface_V7_Shift_Maximum,1,0,14,1,nullptr},
     {4,L"Lag exploit",&Interface_Lag_Exploit,0,0,1,1,nullptr},
     {4,L"Log capability status",nullptr,2,0,0,0,V7_Print_Shift},
     {5,L"ESP",&Interface_ESP,0,0,1,1,nullptr},
-    {5,L"Enemy weapon",&Interface_ESP_Weapon,0,0,1,1,nullptr},
-    {5,L"Off-screen enemies",&Interface_ESP_Offscreen,0,0,1,1,nullptr},
-    {5,L"Last-seen seconds",&Interface_ESP_Last_Seen,1,0,15,1,nullptr},
     {5,L"Watermark and telemetry",&Interface_Hud,0,0,1,1,nullptr},
     {5,L"Player chams",&Interface_Player_Chams,0,0,1,1,Precache_Apply_All},
     {5,L"Wall opacity",&Interface_Wall_Alpha,1,0,1,.05f,Precache_Apply_All},
@@ -112,7 +112,6 @@ Menu_Item_Structure Menu_Items[] =
     {6,L"Load profile",nullptr,2,0,0,0,V7_Load_Profile},
     {7,L"Commentator sounds",&Interface_Commentator,0,0,1,1,nullptr},
     {7,L"Write log file",&Interface_Statistics_Log,0,0,1,1,nullptr},
-    {7,L"Record build budget (ms)",&Interface_Record_Budget_Ms,1,0,8,.25f,nullptr},
     {7,L"Circle strafe",&Interface_Circle_Strafe,0,0,1,1,nullptr},
     {7,L"Circle strafe key",&Interface_Circle_Strafe_Key,5,0,254,1,nullptr},
     {7,L"Bind behavior",&Interface_V7_Bind_Toggle,4,0,1,1,nullptr},
@@ -876,9 +875,8 @@ void Menu_Draw()
 	Menu_Render(Page, Page_Items, Page_Item_Count, Rows[Page], Menu_X, Menu_Y, Cursor);
 }
 
-#include "Hud_Layout.hpp"
-
-// Status cards share the top-right watermark anchor; detailed telemetry is logged.
+// Hud: a watermark in the top right corner (name, frames per second, latency, tick rate) and a telemetry panel on the
+// left with what the aimbot is doing. Drawn with the menu, so while alive with a weapon.
 
 void Menu_Draw_Hud()
 {
@@ -968,52 +966,112 @@ void Menu_Draw_Hud()
     static float Next_Watermark = -100.f;
     if (Global_Variables->Real_Time >= Next_Watermark || Global_Variables->Real_Time < Next_Watermark - .1f)
     {
-        swprintf_s(Line, L"COMPITATOR V7.6.38 |   %.0f fps   |   %.0f ms   |   %.0f tick", Frame_Time > 0.f ? 1.f / Frame_Time : 0.f, Latency * 1000.f, 1.f / Global_Variables->Interval_Per_Tick);
+        swprintf_s(Line, L"COMPITATOR V7.6.1 |   %.0f fps   |   %.0f ms   |   %.0f tick", Frame_Time > 0.f ? 1.f / Frame_Time : 0.f, Latency * 1000.f, 1.f / Global_Variables->Interval_Per_Tick);
         Wide = Text_Width(Line);
         Next_Watermark = Global_Variables->Real_Time + .05f;
     }
 
-    // Compact cards under the watermark. Diagnostic detail stays in the log.
-    static Hud_Telemetry_Layout Cards[3];
-    static float Next_Cards = -100.f;
-    static int Last_Width = 0, Last_Serial = -1;
+	Panel(Screen_Width - Wide - 34, 12, Screen_Width - 12, 36);
+
+	Text(Line, Screen_Width - Wide - 23, 17, 234, 237, 245);
+
+	// Telemetry
+
+    constexpr int Hud_Lines = 9;
+    static wchar_t Lines[Hud_Lines][160]{};
+    static char Cached_Result[96]{};
+    static int Panel_Width = 0, Last_Serial = -1;
     static unsigned int Last_Session = 0;
-    static char Last_Result[96]{};
+    static float Next_Telemetry = -100.f;
     const float Now = Global_Variables->Real_Time;
-    if (Now >= Next_Cards || Now < Next_Cards - .2f || Last_Width != Screen_Width
-        || Last_Serial != Statistics_Next_Serial || Last_Session != V7_Session || strcmp(Last_Result, Statistics_Last_Result))
+    if (Now >= Next_Telemetry || Now < Next_Telemetry - .2f || Last_Serial != Statistics_Next_Serial
+        || Last_Session != V7_Session || strcmp(Cached_Result, Statistics_Last_Result))
     {
-        Next_Cards = Now + .1f; Last_Width = Screen_Width; Last_Serial = Statistics_Next_Serial;
-        Last_Session = V7_Session; strcpy_s(Last_Result, Statistics_Last_Result);
-        int Shots = 0, Hits = 0, Heads = 0, Unknown = 0;
-        for (int i = 0; i < Statistics_Resolver_Count; ++i) {
-            Shots += Statistics_Resolver[i].Shots;
-            Heads += Statistics_Resolver[i].Head_Hits;
-            Hits += Statistics_Resolver[i].Head_Hits + Statistics_Resolver[i].Body_Hits;
-            Unknown += Statistics_Resolver[i].Unregistered;
-        }
-        wchar_t Rows[3][160]{};
-        swprintf_s(Rows[0], L"COMBAT  /  %ls", Headshot_Only_Active() ? L"HEAD ONLY" : L"BODY ENABLED");
-        const bool Alive = *(unsigned char*)((unsigned int)Local_Player + 320) == 0;
-        swprintf_s(Rows[1], L"%hs", Alive ? Combat_Block_Reason : "spectating");
-        Cards[0] = Hud_Layout_Card(Rows, 2, Screen_Width, 42, Text_Width);
-        swprintf_s(Rows[0], L"SHOTS  /  %d hits, %d head, %d total", Hits, Heads, Shots);
-        swprintf_s(Rows[1], L"%hs", Statistics_Last_Result);
-        swprintf_s(Rows[2], L"%d unconfirmed", Unknown);
-        Cards[1] = Hud_Layout_Card(Rows, 3, Screen_Width, Cards[0].Y + Cards[0].Height + 6, Text_Width);
-        const auto& Sent = Statistics_Last_Defense_Context;
-        swprintf_s(Rows[0], L"DEFENSE  /  %ls", Alive && Statistics_Have_Submitted_Origin && Sent.Anti_Aim && Now >= Sent.Time && Now - Sent.Time < 1.f ? L"ACTIVE" : L"IDLE");
-        swprintf_s(Rows[1], L"Choke %d  |  Shift %hs", Statistics_Last_Send_Choked, V7_Shift.Status());
-        Cards[2] = Hud_Layout_Card(Rows, 2, Screen_Width, Cards[1].Y + Cards[1].Height + 6, Text_Width);
+        Next_Telemetry = Now + .1f; Last_Serial = Statistics_Next_Serial; Last_Session = V7_Session;
+        strcpy_s(Cached_Result, Statistics_Last_Result);
+	__int32 Enemies = 0;
+
+	for (__int32 Number = 1; Number <= Global_Variables->Maximum_Clients; Number += 1)
+	{
+		void* Entity = *(void**)((unsigned __int32)607973860 + ((Number - 4097) << 4));
+
+		if (Entity != nullptr && Entity != Local_Player)
+		{
+			if (*(__int8*)((unsigned __int32)Entity + 135) == 0 && *(__int8*)((unsigned __int32)Entity + 320) == 0)
+			{
+				Enemies += *(__int32*)((unsigned __int32)Entity + 144) != *(__int32*)((unsigned __int32)Local_Player + 144);
+			}
+		}
+	}
+
+	__int32 Shots = 0;
+
+	__int32 Hits = 0;
+
+	__int32 Unregistered = 0;
+
+	for (__int32 Index = 0; Index != Statistics_Resolver_Count; Index += 1)
+	{
+		Shots += Statistics_Resolver[Index].Shots;
+
+		Hits += Statistics_Resolver[Index].Head_Hits + Statistics_Resolver[Index].Body_Hits;
+
+		Unregistered += Statistics_Resolver[Index].Unregistered;
+	}
+
+
+    swprintf(Lines[0], 160, L"Resolver & Telemetry  |  V7.6.1");
+
+	swprintf(Lines[1], 160, L"Enemies: %d   |   my choke: %d ticks   |   %ls", Enemies, Statistics_Last_Send_Choked, Headshot_Only_Active() == 1 ? L"headshot only" : L"body counts");
+
+	swprintf(Lines[2], 160, L"Shots: %d   |   hit %d (%.0f%%)   |   unconfirmed %d", Shots, Hits, Shots == 0 ? 0.f : Hits * 100.f / Shots, Unregistered);
+
+	swprintf(Lines[3], 160, L"Last shot: %hs", Statistics_Last_Result);
+
+	__int32 Target = Statistics_Shot.Target;
+
+	if (Target > 0 && Target < 65 && Bruteforce_Angles_Count != 0)
+	{
+		Player_Data_Structure* Player_Data = &Players_Data[Target];
+
+		if (Player_Data->Memory_Tolerance != 0)
+		{
+			swprintf(Lines[4], 160, L"Target #%d: angle %.0f memorized (%d shots left)", Target, Player_Data->Memorized_Y, Player_Data->Memory_Tolerance);
+		}
+		else
+		{
+			swprintf(Lines[4], 160, L"Target #%d: next angle %.0f   |   his choke %d", Target, Bruteforce_Angles[Player_Data->Shots_Fired % Bruteforce_Angles_Count], Player_Data->Choked_Ticks);
+		}
+	}
+	else
+	{
+		swprintf(Lines[4], 160, L"Target: none yet");
+	}
+
+    swprintf(Lines[5], 160, L"Record: %d back | context %d | clock %ls", Combat_Selected_Record_Age,
+        Combat_Selected_Context, Combat_Current_Timing.Server_Clock ? L"tickbase" : L"fallback");
+    swprintf(Lines[6], 160, L"Shot state: %hs | out %.0f / in %.0f ms", Combat_Block_Reason,
+        Combat_Current_Timing.Outgoing * 1000.f, Combat_Current_Timing.Incoming * 1000.f);
+    swprintf(Lines[7], 160, L"Timing: jitter %.0f ms | event delay %.0f ms | samples %u", V7_Network.Jitter * 1000.f,
+        Statistics_Event_Delay * 1000.f, V7_Network.Count);
+    swprintf(Lines[8], 160, L"Shift: %hs | charge %d | observed cap %d", V7_Shift.Status(), V7_Shift.Charge, V7_Shift.Verified);
+    Panel_Width = 0;
+
+	for (__int32 Index = 0; Index != Hud_Lines; Index += 1)
+	{
+		Panel_Width = max(Panel_Width, Text_Width(Lines[Index]));
+	}
+
     }
-    const int Watermark_X = (std::max)(12, Screen_Width - Wide - 34);
-    Panel(Watermark_X, 12, Screen_Width - 12, 36);
-    Text(Line, Watermark_X + 11, 17, 234, 237, 245);
-    for (const auto& Card : Cards) {
-        if (Card.Width <= 0 || Card.Y + Card.Height > Screen_Height - 12) continue;
-        Panel(Card.X, Card.Y, Card.X + Card.Width, Card.Y + Card.Height);
-        for (size_t row = 0; row < Card.Rows.size(); ++row)
-            Text(Card.Rows[row].c_str(), Card.X + 12, Card.Y + 7 + (int)row * 17,
-                row ? 170 : 151, row ? 178 : 163, row ? 195 : 255);
-    }
+
+	__int32 X = 16;
+
+	__int32 Y = Screen_Height / 3;
+
+	Panel(X, Y, X + Panel_Width + 24, Y + 12 + Hud_Lines * 17);
+
+	for (__int32 Index = 0; Index != Hud_Lines; Index += 1)
+	{
+		Text(Lines[Index], X + 12, Y + 7 + Index * 17, Index == 0 ? 151 : 147, Index == 0 ? 163 : 154, Index == 0 ? 255 : 173);
+	}
 }

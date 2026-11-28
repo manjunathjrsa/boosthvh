@@ -1,13 +1,5 @@
 #include "Offline_Resolver_Policy.hpp"
-#include "Resolver_Pose_Evidence.hpp"
-#include "Combat_Inference.hpp"
-Combat_Inference::Pose_Belief Bruteforce_Geometry_Belief[65];
-Combat_Inference::Forecast_Learner Forecast_Learners[65];
-Combat_Inference::Yaw_Track Bruteforce_Yaw_Track[65];
 void Statistics_Log(const char* Format, ...);
-int Pitch_Arm_Current(Player_Data_Structure* Player_Data);
-float Pitch_Arm_Candidate(float Network_Pitch, int Arm);
-Resolver_Pose_Evidence Bruteforce_Pose_Evidence[65];
 
 __int32 Recent_Player_Data_Number;
 
@@ -115,30 +107,15 @@ bool Bruteforce_Yaw_Ready(int Number, int State)
     return Total >= 6.f;
 }
 
-extern __int32 Bruteforce_Angles_Count;
-
-// The opponent's head rate pooled over every angle: the prior of an angle he has no shots at yet (v7.6.24)
-
-float Bruteforce_Pooled_Prior(int Number)
-{
-    return Boost_Combat_Policy::Resolver_Pooled_Prior(Bruteforce_Angle_Shots[Number], Bruteforce_Angle_Head_Hits[Number],
-        std::clamp(Bruteforce_Angles_Count, 0, Bruteforce_Maximum_Angles));
-}
-
-float Bruteforce_Resolver_Mean(int Number, int Context, int State, int Index, float Applied_Pitch = 1000.f)
+float Bruteforce_Resolver_Mean(int Number, int Context, int State, int Index)
 {
     float Prior = Boost_Combat_Policy::Resolver_Mean(Bruteforce_Angle_Shots[Number][Index],
         Bruteforce_Angle_Head_Hits[Number][Index], Bruteforce_Context_Shots[Number][Context][Index],
-        Bruteforce_Context_Head_Hits[Number][Context][Index], Bruteforce_Pooled_Prior(Number));
+        Bruteforce_Context_Head_Hits[Number][Context][Index]);
     State = std::clamp(State, 0, 3);
-    if (Bruteforce_Yaw_Ready(Number, State))
-        Prior = (Bruteforce_Yaw_Hits[Number][State][Index] + 4.f * Prior)
-            / (Bruteforce_Yaw_Shots[Number][State][Index] + 4.f);
-    if (Applied_Pitch == 1000.f)
-        Applied_Pitch = Pitch_Arm_Candidate(Players_Data[Number].Network_Pitch, Pitch_Arm_Current(&Players_Data[Number]));
-    return std::clamp(Bruteforce_Pose_Evidence[Number].Mean(Applied_Pitch, Context, Index, Prior)
-        * Bruteforce_Geometry_Belief[Number].Factor(Applied_Pitch, Context, Index,
-            (*(Global_Variables_Structure**)607726732)->Real_Time), .01f, .99f);
+    if (!Bruteforce_Yaw_Ready(Number, State)) return Prior;
+    return (Bruteforce_Yaw_Hits[Number][State][Index] + 4.f * Prior)
+        / (Bruteforce_Yaw_Shots[Number][State][Index] + 4.f);
 }
 
 
@@ -150,10 +127,6 @@ char Bruteforce_Slot_Name[65][32];
 
 void Bruteforce_Forget()
 {
-    for (auto& evidence : Bruteforce_Pose_Evidence) evidence.Reset();
-    for (auto& belief : Bruteforce_Geometry_Belief) belief.Reset();
-    for (auto& learner : Forecast_Learners) learner = {};
-    for (auto& track : Bruteforce_Yaw_Track) track = {};
     __builtin_memset(Bruteforce_Yaw_Shots, 0, sizeof(Bruteforce_Yaw_Shots));
     __builtin_memset(Bruteforce_Yaw_Hits, 0, sizeof(Bruteforce_Yaw_Hits));
     __builtin_memset(Bruteforce_Yaw_Failures, 0, sizeof(Bruteforce_Yaw_Failures));
@@ -228,7 +201,8 @@ void Bruteforce_Set_Angles(Interface_Structure* Interface)
 
 	Bruteforce_Forget();
 
-	// Restore disk data only when the old angle indices retain their meaning.
+	// Other angles: what was remembered counts for the old list's indices, it starts again (unless the file on disk
+	// was made with this same list)
 
 	__builtin_memset(Bruteforce_Angles_Text, 0, sizeof(Bruteforce_Angles_Text));
 
@@ -244,7 +218,7 @@ void Bruteforce_Set_Angles(Interface_Structure* Interface)
 
 // The result of a registered head-aim shot at this enemy with this angle
 
-void Bruteforce_Learn(__int32 Player_Number, float Angle, __int8 Head_Hit, __int32 Choked_Ticks, float Network_Pitch, __int32 Movement_Context, int Yaw_State, float Applied_Pitch)
+void Bruteforce_Learn(__int32 Player_Number, float Angle, __int8 Head_Hit, __int32 Choked_Ticks, float Network_Pitch, __int32 Movement_Context, int Yaw_State)
 {
 	if (Player_Number <= 0 || Player_Number >= 65)
 	{
@@ -280,8 +254,7 @@ void Bruteforce_Learn(__int32 Player_Number, float Angle, __int8 Head_Hit, __int
 			Bruteforce_Context_Head_Hits[Player_Number][Context][Index] *= .5f;
 		}
 		auto* Data = &Players_Data[Player_Number];
-		if (Context == Boost_Combat_Policy::Resolver_Context(Data->Choked_Ticks, Data->Network_Pitch, Data->Movement_Context)
-            && Yaw_State == Data->Yaw_State)
+		if (Context == Boost_Combat_Policy::Resolver_Context(Data->Choked_Ticks, Data->Network_Pitch, Data->Movement_Context))
 		{
 			Data->Memory_Tolerance = 0;
 			Data->Tolerance = Interface_Bruteforce_Tolerance.Integer;
@@ -296,7 +269,6 @@ void Bruteforce_Learn(__int32 Player_Number, float Angle, __int8 Head_Hit, __int
 			if (Bruteforce_Angles[Index] == Angle)
 			{
 				Found = 1;
-                Bruteforce_Pose_Evidence[Player_Number].Observe(Applied_Pitch, Context, Index, Head_Hit != 0);
 
 				Bruteforce_Angle_Shots[Player_Number][Index] += 1.f;
 
@@ -359,7 +331,7 @@ void Bruteforce_Learn(__int32 Player_Number, float Angle, __int8 Head_Hit, __int
 // the burst (16 of 31 with three more assumed misses still beats 4 of 14), and with nothing known every shot in
 // flight pushes its angle down, so the burst walks through the list as before.
 
-void Bruteforce_Pending_Counts(__int32 Player_Number, __int32 Context, float* Pending, float* Context_Pending, __int32 Count, float Applied_Pitch = 1000.f);
+void Bruteforce_Pending_Counts(__int32 Player_Number, __int32 Context, float* Pending, float* Context_Pending, __int32 Count);
 
 __int32 Bruteforce_Next_Angle(__int32 Player_Number, __int32 Current, __int8 Include_Current = 0)
 {
@@ -390,8 +362,6 @@ __int32 Bruteforce_Next_Angle(__int32 Player_Number, __int32 Current, __int8 Inc
 
 	float Best_Score = -1.f;
 
-	const float Pooled_Prior = Bruteforce_Pooled_Prior(Player_Number);
-
 	for (__int32 Step = 1; Step != Bruteforce_Angles_Count + Include_Current; Step += 1)
 	{
 		__int32 Index = (Current + Step) % Bruteforce_Angles_Count;
@@ -399,13 +369,12 @@ __int32 Bruteforce_Next_Angle(__int32 Player_Number, __int32 Current, __int8 Inc
 		float Shots = Bruteforce_Angle_Shots[Player_Number][Index] + Pending[Index];
 
 		float Score = Boost_Combat_Policy::Resolver_Score(Shots, Bruteforce_Angle_Head_Hits[Player_Number][Index],
-			Bruteforce_Context_Shots[Player_Number][Context][Index] + Context_Pending[Index], Bruteforce_Context_Head_Hits[Player_Number][Context][Index], Context_Total,
-			Pooled_Prior);
+			Bruteforce_Context_Shots[Player_Number][Context][Index] + Context_Pending[Index], Bruteforce_Context_Head_Hits[Player_Number][Context][Index], Context_Total);
 
 
         float Context_Mean = Boost_Combat_Policy::Resolver_Mean(Bruteforce_Angle_Shots[Player_Number][Index],
             Bruteforce_Angle_Head_Hits[Player_Number][Index], Bruteforce_Context_Shots[Player_Number][Context][Index],
-            Bruteforce_Context_Head_Hits[Player_Number][Context][Index], Pooled_Prior);
+            Bruteforce_Context_Head_Hits[Player_Number][Context][Index]);
         Score += Bruteforce_Resolver_Mean(Player_Number, Context, Players_Data[Player_Number].Yaw_State, Index) - Context_Mean;
 		if (Score > Best_Score + 1e-4f)
 		{
@@ -457,7 +426,7 @@ void Bruteforce_On_Result(__int32 Player_Number, __int8 Head_Hit)
 // Now each slot's counters belong to the player's name: when the name in a slot changes (or the slot is new) they
 // are kept under the old name and the new name's are brought back, and his angle starts at his best one. On
 // disconnect and quit (Shutdown.hpp) everything is written to Compitator_Ware_Resolver.bin next to Compitator_Ware.cpl and read
-// back at start with the same angle list or an appended extension. Old results still fade (Bruteforce_Learn).
+// back at start, if it was made with the same Bruteforce_Angles. Old results still fade as before (Bruteforce_Learn).
 // ---------------------------------------------------------------------------------------------------------------
 
 void Statistics_Log(const char* Format, ...);
@@ -584,10 +553,6 @@ void Bruteforce_Memory_Store_All()
 void Bruteforce_Reset_Player_History(int Number)
 {
 	if (Number <= 0 || Number >= 65) return;
-    Bruteforce_Pose_Evidence[Number].Reset();
-    Bruteforce_Geometry_Belief[Number].Reset();
-    Forecast_Learners[Number] = {};
-    Bruteforce_Yaw_Track[Number] = {};
 	__builtin_memset(Bruteforce_Context_Failures[Number], 0, sizeof(Bruteforce_Context_Failures[Number]));
     __builtin_memset(Bruteforce_Yaw_Shots[Number], 0, sizeof(Bruteforce_Yaw_Shots[Number]));
     __builtin_memset(Bruteforce_Yaw_Hits[Number], 0, sizeof(Bruteforce_Yaw_Hits[Number]));
@@ -636,10 +601,6 @@ void Bruteforce_Bind_Name(__int32 Player_Number)
 
 	Bruteforce_Memory_Store(Player_Number);
 
-    Bruteforce_Pose_Evidence[Player_Number].Reset();
-    Bruteforce_Geometry_Belief[Player_Number].Reset();
-    Forecast_Learners[Player_Number] = {};
-    Bruteforce_Yaw_Track[Player_Number] = {};
 	__builtin_memset(Bruteforce_Slot_Name[Player_Number], 0, sizeof(Bruteforce_Slot_Name[Player_Number]));
 
 	__builtin_strncpy(Bruteforce_Slot_Name[Player_Number], Information, 31);
@@ -700,8 +661,6 @@ void Bruteforce_Bind_Name(__int32 Player_Number)
 
 // On disk: Compitator_Ware_Resolver.bin next to the .cpl (header, then the entries as they are in memory)
 
-constexpr const wchar_t* Bruteforce_Memory_File_Name = L"Compitator_Ware_Resolver.bin";
-
 struct Bruteforce_Memory_File_Header
 {
 	unsigned __int32 Magic;
@@ -719,7 +678,7 @@ struct Bruteforce_Memory_File_Header
 
 constexpr unsigned __int32 Bruteforce_Memory_Magic = 0x31524D57;
 
-__int8 Bruteforce_Memory_Path(wchar_t* Path, DWORD Size, const wchar_t* File_Name)
+__int8 Bruteforce_Memory_Path(wchar_t* Path, DWORD Size)
 {
 	HMODULE Module = nullptr;
 
@@ -744,7 +703,7 @@ __int8 Bruteforce_Memory_Path(wchar_t* Path, DWORD Size, const wchar_t* File_Nam
 
 	Separator[1] = 0;
 
-	return wcsncat_s(Path, Size, File_Name, _TRUNCATE) == 0;
+	return wcsncat_s(Path, Size, L"Compitator_Ware_Resolver.bin", _TRUNCATE) == 0;
 }
 
 void Bruteforce_Memory_Save_File()
@@ -758,17 +717,12 @@ void Bruteforce_Memory_Save_File()
 
 	wchar_t Path[MAX_PATH];
 
-	wchar_t Temporary[MAX_PATH + 8];
-
-	if (Bruteforce_Memory_Path(Path, MAX_PATH, Bruteforce_Memory_File_Name) == 0 || swprintf_s(Temporary, L"%ls.tmp", Path) < 0)
+	if (Bruteforce_Memory_Path(Path, MAX_PATH) == 0)
 	{
 		return;
 	}
 
-	// Written beside the history and moved over it only when complete: a write cut short (disk full, the process
-	// ending) used to leave a truncated history in place of the old one
-
-	HANDLE File = CreateFileW(Temporary, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+	HANDLE File = CreateFileW(Path, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
 
 	if (File == INVALID_HANDLE_VALUE)
 	{
@@ -779,28 +733,20 @@ void Bruteforce_Memory_Save_File()
 
 	__builtin_memcpy(Header.Angles_Text, Bruteforce_Angles_Text, sizeof(Header.Angles_Text));
 
-	const DWORD Body = sizeof(Bruteforce_Memory_Structure) * Bruteforce_Memory_Count;
+	DWORD Written = 0;
 
-	DWORD Header_Written = 0, Body_Written = 0;
+	WriteFile(File, &Header, sizeof(Header), &Written, nullptr);
 
-	const bool Complete = WriteFile(File, &Header, sizeof(Header), &Header_Written, nullptr) != 0 && Header_Written == sizeof(Header)
-		&& WriteFile(File, Bruteforce_Memory, Body, &Body_Written, nullptr) != 0 && Body_Written == Body;
+	WriteFile(File, Bruteforce_Memory, sizeof(Bruteforce_Memory_Structure) * Bruteforce_Memory_Count, &Written, nullptr);
 
 	CloseHandle(File);
-
-	if (!Complete || MoveFileExW(Temporary, Path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) == 0)
-	{
-		DeleteFileW(Temporary);
-	}
 }
 
 void Bruteforce_Memory_Load_File()
 {
-	const wchar_t* File_Name = Bruteforce_Memory_File_Name;
-
 	wchar_t Path[MAX_PATH];
 
-	if (Bruteforce_Memory_Path(Path, MAX_PATH, File_Name) == 0)
+	if (Bruteforce_Memory_Path(Path, MAX_PATH) == 0)
 	{
 		return;
 	}
@@ -816,26 +762,19 @@ void Bruteforce_Memory_Load_File()
 
 	DWORD Read = 0;
 
-	LARGE_INTEGER File_Size = { };
-
-	if (GetFileSizeEx(File, &File_Size) != 0 && ReadFile(File, &Header, sizeof(Header), &Read, nullptr) != 0 && Read == sizeof(Header))
+	if (ReadFile(File, &Header, sizeof(Header), &Read, nullptr) != 0 && Read == sizeof(Header))
 	{
 		Header.Angles_Text[sizeof(Header.Angles_Text) - 1] = 0;
 
-		// Matching layout and angle prefix preserve every existing index when hypotheses are appended. The size must
-		// be exactly the header and Count entries: entries of another size would be read misaligned.
+		// Made by this build's layout and with the same angle list: the indices mean the same angles
 
-		if (Header.Magic == Bruteforce_Memory_Magic && Header.Version == 1 && Header.Maximum_Angles == Bruteforce_Maximum_Angles && Header.Contexts == Bruteforce_Contexts && Header.Count > 0 && Header.Count <= Bruteforce_Memory_Size
-			&& File_Size.QuadPart == (LONGLONG)sizeof(Header) + (LONGLONG)sizeof(Bruteforce_Memory_Structure) * Header.Count
-			&& Resolver_Angles_Prefix_Compatible(Header.Angles_Text, Bruteforce_Angles_Text))
+		if (Header.Magic == Bruteforce_Memory_Magic && Header.Version == 1 && Header.Maximum_Angles == Bruteforce_Maximum_Angles && Header.Contexts == Bruteforce_Contexts && Header.Count > 0 && Header.Count <= Bruteforce_Memory_Size && __builtin_strcmp(Header.Angles_Text, Bruteforce_Angles_Text) == 0)
 		{
 			DWORD Wanted = sizeof(Bruteforce_Memory_Structure) * Header.Count;
 
 			if (ReadFile(File, Bruteforce_Memory, Wanted, &Read, nullptr) != 0 && Read == Wanted)
 			{
 				Bruteforce_Memory_Count = Header.Count;
-                if (strcmp(Header.Angles_Text, Bruteforce_Angles_Text) != 0)
-                    Statistics_Log("RESOLVER MEMORY -> preserved %d player histories while appending yaw hypotheses", Header.Count);
 
 				for (__int32 Index = 0; Index != Bruteforce_Memory_Count; Index += 1)
 				{
@@ -844,7 +783,7 @@ void Bruteforce_Memory_Load_File()
 					Bruteforce_Memory_Clock = max(Bruteforce_Memory_Clock, Bruteforce_Memory[Index].Last_Used);
 				}
 
-				wprintf(L"[ + ] Resolver memory -> %d players from %ls\n", Bruteforce_Memory_Count, File_Name);
+				wprintf(L"[ + ] Resolver memory -> %d players from Compitator_Ware_Resolver.bin\n", Bruteforce_Memory_Count);
 			}
 		}
 	}

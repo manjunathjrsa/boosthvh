@@ -19,7 +19,8 @@ struct Motion_Window
 
     void Add(const float* position, float time)
     {
-        if (!std::isfinite(time) || !std::isfinite(position[0]) || !std::isfinite(position[1]))
+        // Bit test, not std::isfinite: the release build's /fp:fast lets the compiler fold isfinite to true
+        if (!Combat_Angle_Finite(time) || !Combat_Angle_Finite(position[0]) || !Combat_Angle_Finite(position[1]))
         {
             Reset();
             return;

@@ -69,7 +69,7 @@ void Redirected_Draw_Crosshair()
 		Box(X - Half, Y - Half, X - Half + Thickness, Y - Half + Thickness);
 	}
 
-    if(Menu_Paint_Hooked==0)Visuals_Draw_ESP();
+	Visuals_Draw_ESP();
 
 	Hit_Marker_Draw(Screen_Width, Screen_Height);
 

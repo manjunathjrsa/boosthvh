@@ -12,10 +12,7 @@ void __thiscall Redirected_Shutdown(void* Unknown_Parameter, char* Reason)
 
 	Precache_World_Materials.clear();
 
-	// Disconnect (also on quit): the log is flushed once a second, write out the rest. A frame spike from here on
-	// is the disconnect's, not play (SPIKE lines say so).
-
-	Statistics_Transition_Real_Time = (*(Global_Variables_Structure**)607726732)->Real_Time;
+	// Disconnect (also on quit): the log is flushed once a second, write out the rest
 
 	Statistics_Flush();
 
@@ -23,5 +20,8 @@ void __thiscall Redirected_Shutdown(void* Unknown_Parameter, char* Reason)
 
 	Bruteforce_Memory_Save_File();
 
-	(decltype(&Redirected_Shutdown)(Original_Shutdown_Caller))(Unknown_Parameter, (char*)"COMPITATOR WARE");
+	// The game's own disconnect reason goes to the server. It used to be replaced with "COMPITATOR WARE", which the
+	// server shows to every player when I leave.
+
+	(decltype(&Redirected_Shutdown)(Original_Shutdown_Caller))(Unknown_Parameter, Reason);
 }

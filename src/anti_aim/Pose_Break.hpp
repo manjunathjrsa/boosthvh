@@ -261,6 +261,18 @@ float Break_Lag_Threat_Time;
 // The threat the current arm was drawn for (0: the pool)
 __int32 Break_Lag_Drawn_For;
 
+void Break_Lag_Forget_Enemy(int Number)
+{
+    if (Number <= 0 || Number >= 65) return;
+    Defense_Reset_Enemy_Row(Break_Lag_Enemy_Shots, Number);
+    Defense_Reset_Enemy_Row(Break_Lag_Enemy_Hits, Number);
+    Defense_Reset_Enemy_Row(Break_Lag_Fast_Enemy_Shots, Number);
+    Defense_Reset_Enemy_Row(Break_Lag_Fast_Enemy_Hits, Number);
+    if (Break_Lag_Threat == Number) { Break_Lag_Threat = 0; Break_Lag_Threat_Time = 0.f; }
+    if (Break_Lag_Drawn_For == Number) { Break_Lag_Drawn_For = -1; Break_Lag_Next_Draw = 0.f; }
+    if (Break_Lag_Fast_Drawn_For == Number) { Break_Lag_Fast_Drawn_For = -1; Break_Lag_Fast_Next_Draw = 0.f; }
+}
+
 void Break_Lag_Set_Threat(__int32 Enemy, float Real_Time)
 {
 	if (Enemy > 0 && Enemy < 65)
@@ -327,29 +339,29 @@ __int32 Break_Lag_Fast_Current(float Real_Time)
 
 		float* Hits = Threat != 0 ? Break_Lag_Fast_Enemy_Hits[Threat] : Break_Lag_Fast_Hits;
 
+		float Tried = Threat != 0 ? 8.f : 12.f;
+
 		__int32 Arm = Break_Lag_Fast_Arm;
 
-		// v7.6.7: start from the logged rates instead of 20% for both, and no forced trials of the short arm.
-		// All logs to 25 Nov 23:00, enemy head hits per shot at me in the air at 950-1250 u/s: lag compensation
-		// broken 3.5% of 1,109, intact (the cap-4 groups) 9.3% of 581; 1250+ u/s 1.7% / 2.6%. Each arm's prior
-		// counts as 40 shots, so an enemy who keeps hitting the broken groups still moves his own draw to cap 4.
+		__int32 Untried = Shots[0] < Tried ? 0 : (Shots[1] < Tried ? 1 : -1);
 
-		constexpr float Fast_Prior_Rate[2] = { 0.093f, 0.035f };
-
-		constexpr float Fast_Prior_Weight = 40.f;
-
+		if (Untried != -1 && Anti_Aim_Random_U32() % 3 == 0)
+		{
+			Arm = Untried;
+		}
+		else
 		{
 			float Best_Rate = 1e30f;
 
 			for (__int32 Index = 0; Index != 2; Index += 1)
 			{
-				float Pool_Prior = std::clamp((Break_Lag_Fast_Hits[Index] + Fast_Prior_Rate[Index] * Fast_Prior_Weight) / (Break_Lag_Fast_Shots[Index] + Fast_Prior_Weight), 0.001f, 0.999f);
+				float Pool_Prior = std::clamp((Break_Lag_Fast_Hits[Index] + 2.f) / (Break_Lag_Fast_Shots[Index] + 10.f), 0.001f, 0.999f);
 
-				float Prior = Threat != 0 ? Pool_Prior : Fast_Prior_Rate[Index];
+				float Prior = Threat != 0 ? Pool_Prior : 0.2f;
 
-				float Total = Shots[Index] + Fast_Prior_Weight;
+				float Total = Shots[Index] + 10.f;
 
-				float Mean = std::clamp((Hits[Index] + Prior * Fast_Prior_Weight) / Total, 0.001f, 0.999f);
+				float Mean = std::clamp((Hits[Index] + Prior * 10.f) / Total, 0.001f, 0.999f);
 
 				float Rate = Mean + __builtin_sqrtf(Mean * (1.f - Mean) / (Total + 1.f)) * Anti_Aim_Random_Normal();
 

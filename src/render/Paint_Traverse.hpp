@@ -49,8 +49,6 @@ void __fastcall Redirected_Paint_Traverse(void* Panel_Interface, void* Unknown_P
 
 		double Perf_Start = Statistics_Perf_Now();
 
-        Visuals_Draw_ESP();
-
 		Menu_Draw_Hud();
 
 		Menu_Draw();

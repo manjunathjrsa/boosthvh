@@ -9,12 +9,9 @@ float Update_Animation_Angles[2];
 // For each network value the candidates are: as received (or Resolve_Pitch's 90), -90, +90. Only hits are counted
 // (a hit tells the height, a miss mostly tells the position). The value moves to the next candidate after 3
 // chest/stomach hits with under a quarter of the hits on the head. Real pitches change all the time and start
-// over with every new value; eight values per player are remembered (a fake pitch comes back after each shot of his,
+// over with every new value; four values per player are remembered (a fake pitch comes back after each shot of his,
 // which sends his real pitch), so this only builds up on pitches he returns to. Candidates within 20 degrees of the
-// one tried are skipped. v7.6.15 uses the latest six contacts per slot instead of lifetime counts, so a few old
-// head hits cannot suppress adaptation through a later run of chest contacts. v7.6.19 grades an alternative arm on
-// every registered shot, misses included, and returns to the received pitch when it reaches him less often
-// (Combat_Pitch_Trial in Combat_Angles.hpp).
+// one tried are skipped.
 // ---------------------------------------------------------------------------------------------------------------
 
 // Resolve_Pitch's case: a networked value in (180, 180.5] is the server's +90
@@ -39,24 +36,13 @@ float Pitch_Arm_Candidate(float Network_Pitch, __int32 Arm)
 	return std::clamp(Network_Pitch > 180.f ? Network_Pitch - 360.f : Network_Pitch, -90.f, 90.f);
 }
 
-void Statistics_Log(const char* Format, ...);
-
-// A slot holding something learned: a tried alternative arm, or a failed trial and its lock (v7.6.24)
-
-bool Pitch_Slot_Learned(const Player_Data_Structure* Player_Data, __int32 Index)
-{
-	const auto& Trial = Player_Data->Pitch_Slot_Trial[Index];
-
-	return Player_Data->Pitch_Slot_Seen[Index] != 0
-		&& (Player_Data->Pitch_Slot_Arm[Index] != 0 || Trial.Failures > 0 || Trial.Locked > 0);
-}
-
-// The slot of this network value, or -1 (Create 1: take the least recently seen one without a learned arm for it,
-// Combat_Pitch_Replace)
+// The slot of this network value, or -1 (Create 1: take the least recently seen one for it)
 
 __int32 Pitch_Arm_Slot(Player_Data_Structure* Player_Data, float Network_Pitch, __int8 Create)
 {
-	for (__int32 Index = 0; Index != Pitch_Slot_Count; Index += 1)
+	__int32 Oldest = 0;
+
+	for (__int32 Index = 0; Index != 4; Index += 1)
 	{
 		if (Player_Data->Pitch_Slot_Seen[Index] != 0 && Pitch_Key_Matches(Player_Data->Pitch_Slot_Key[Index], Network_Pitch))
 		{
@@ -69,22 +55,16 @@ __int32 Pitch_Arm_Slot(Player_Data_Structure* Player_Data, float Network_Pitch, 
 
 			return Index;
 		}
+
+		if (Player_Data->Pitch_Slot_Seen[Index] < Player_Data->Pitch_Slot_Seen[Oldest])
+		{
+			Oldest = Index;
+		}
 	}
 
 	if (Create == 0)
 	{
 		return -1;
-	}
-
-	const __int32 Oldest = Combat_Pitch_Replace(Pitch_Slot_Count,
-		[&](int Index) { return Player_Data->Pitch_Slot_Seen[Index]; },
-		[&](int Index) { return Pitch_Slot_Learned(Player_Data, Index); });
-
-	if (Pitch_Slot_Learned(Player_Data, Oldest))
-	{
-		Statistics_Log("PITCH SLOT REPLACED -> #%d | all %d slots hold learned arms: dropped pitch %.2f (arm %d, failed trials %d) for new pitch %.2f",
-			(int)(Player_Data - Players_Data), Pitch_Slot_Count, Player_Data->Pitch_Slot_Key[Oldest],
-			Player_Data->Pitch_Slot_Arm[Oldest], Player_Data->Pitch_Slot_Trial[Oldest].Failures, Network_Pitch);
 	}
 
 	Player_Data->Pitch_Slot_Clock += 1;
@@ -96,8 +76,6 @@ __int32 Pitch_Arm_Slot(Player_Data_Structure* Player_Data, float Network_Pitch, 
 	Player_Data->Pitch_Slot_Heads[Oldest] = 0.f;
 
 	Player_Data->Pitch_Slot_Bodies[Oldest] = 0.f;
-    Player_Data->Pitch_Slot_Recent[Oldest] = {};
-    Player_Data->Pitch_Slot_Trial[Oldest] = {};
 
 	Player_Data->Pitch_Slot_Seen[Oldest] = Player_Data->Pitch_Slot_Clock;
 
@@ -132,13 +110,11 @@ float Pitch_Arm_Pitch(Player_Data_Structure* Player_Data, __int8 New_Value)
 
 void Statistics_Log(const char* Format, ...);
 
-// A head-aimed shot of mine that the server registered (Statistics.hpp), hit or miss. Hitgroup 1 head, 2 chest,
-// 3 stomach (0 on a miss); Network_Pitch as when I fired. Every registered shot feeds the arm trial
-// (Combat_Pitch_Trial); only Contact_Relevant hits (Pitch_Feedback_Relevant) are height evidence for a new arm.
+// A head-aimed shot of mine hit him (Statistics.hpp): Hitgroup 1 head, 2 chest, 3 stomach; Network_Pitch as when I fired
 
-void Pitch_Arm_Outcome(__int32 Target, float Network_Pitch, float Used_Pitch, __int32 Hitgroup, bool Contact, bool Contact_Relevant)
+void Pitch_Arm_Learn(__int32 Target, float Network_Pitch, float Used_Pitch, __int32 Hitgroup)
 {
-	if (Target <= 0 || Target >= 65)
+	if (Target <= 0 || Target >= 65 || Hitgroup < 1 || Hitgroup > 3)
 	{
 		return;
 	}
@@ -149,8 +125,6 @@ void Pitch_Arm_Outcome(__int32 Target, float Network_Pitch, float Used_Pitch, __
 
 	if (Slot == -1)
 	{
-		if (Contact_Relevant)
-			Statistics_Log("PITCH FEEDBACK -> #%d | network pitch %.2f | contact ignored: pitch slot expired", Target, Network_Pitch);
 		return;
 	}
 
@@ -158,62 +132,44 @@ void Pitch_Arm_Outcome(__int32 Target, float Network_Pitch, float Used_Pitch, __
 	float Current_Pitch = Pitch_Arm_Candidate(Network_Pitch, Player_Data->Pitch_Slot_Arm[Slot]);
 	if (!Pitch_Feedback_Matches(Used_Pitch, Current_Pitch))
 	{
-		if (Contact_Relevant)
-			Statistics_Log("PITCH FEEDBACK -> #%d | network pitch %.2f | contact at %.1f ignored: arm is now %.1f", Target, Network_Pitch, Used_Pitch, Current_Pitch);
 		return;
 	}
 
-    auto& Recent = Player_Data->Pitch_Slot_Recent[Slot];
-    auto& Trial = Player_Data->Pitch_Slot_Trial[Slot];
-    Trial.Tick();
-    if (Player_Data->Pitch_Slot_Arm[Slot] == 0)
-    {
-        Trial.Observe_Base(Contact);
-    }
-    else
-    {
-        Trial.Observe_Trial(Contact, Contact && Hitgroup == 1);
-        if (Trial.Revert())
-        {
-            Statistics_Log("PITCH ARM REVERT -> #%d | network pitch %.2f | tried %.0f: %d contacts in %d registered shots (%.0f%%) vs %.0f%% at the received pitch: back to %.0f, no new arm for %d shots",
-                Target, Network_Pitch, Current_Pitch, Trial.Contacts, Trial.Shots, Trial.Trial_Rate() * 100.f,
-                Trial.Base_Rate() * 100.f, Pitch_Arm_Candidate(Network_Pitch, 0), 20 << (Trial.Failures < 3 ? Trial.Failures : 2));
-            Trial.Fail();
-            Player_Data->Pitch_Slot_Arm[Slot] = 0;
-            Player_Data->Pitch_Slot_Heads[Slot] = 0.f;
-            Player_Data->Pitch_Slot_Bodies[Slot] = 0.f;
-            Recent = {};
-            return;
-        }
-    }
+	if (Hitgroup == 1)
+	{
+		Player_Data->Pitch_Slot_Heads[Slot] += 1.f;
+	}
+	else
+	{
+		Player_Data->Pitch_Slot_Bodies[Slot] += 1.f;
+	}
 
-    if (!Contact_Relevant || Hitgroup < 1 || Hitgroup > 3)
-    {
-        return;
-    }
-
-    Recent.Observe(Hitgroup == 1);
-    Player_Data->Pitch_Slot_Heads[Slot] = (float)Recent.Heads();
-    Player_Data->Pitch_Slot_Bodies[Slot] = (float)Recent.Bodies();
-    if (!Recent.Change_Pitch() || Trial.Locked > 0)
+	if (Player_Data->Pitch_Slot_Bodies[Slot] < 3.f || Player_Data->Pitch_Slot_Heads[Slot] * 3.f >= Player_Data->Pitch_Slot_Bodies[Slot])
 	{
 		return;
 	}
 
 	float Tried = Pitch_Arm_Candidate(Network_Pitch, Player_Data->Pitch_Slot_Arm[Slot]);
 
-	const __int32 Arm = Combat_Pitch_Next_Arm(Pitch_Arm_Candidate(Network_Pitch, 0), Player_Data->Pitch_Slot_Arm[Slot]);
+	__int32 Arm = Player_Data->Pitch_Slot_Arm[Slot];
 
-	Statistics_Log("PITCH ARM -> #%d | network pitch %.2f | last %d contacts: %.0f head, %.0f chest/stomach at %.0f: now trying %.0f", Target, Network_Pitch, Recent.Samples, Player_Data->Pitch_Slot_Heads[Slot], Player_Data->Pitch_Slot_Bodies[Slot], Tried, Pitch_Arm_Candidate(Network_Pitch, Arm));
+	for (__int32 Step = 0; Step != 2; Step += 1)
+	{
+		Arm = (Arm + 1) % 3;
+
+		if (__builtin_fabsf(Pitch_Arm_Candidate(Network_Pitch, Arm) - Tried) >= 20.f)
+		{
+			break;
+		}
+	}
+
+	Statistics_Log("PITCH ARM -> #%d | network pitch %.2f | %.0f head, %.0f chest/stomach hits at %.0f: now trying %.0f", Target, Network_Pitch, Player_Data->Pitch_Slot_Heads[Slot], Player_Data->Pitch_Slot_Bodies[Slot], Tried, Pitch_Arm_Candidate(Network_Pitch, Arm));
 
 	Player_Data->Pitch_Slot_Arm[Slot] = Arm;
 
 	Player_Data->Pitch_Slot_Heads[Slot] = 0.f;
 
 	Player_Data->Pitch_Slot_Bodies[Slot] = 0.f;
-    Recent = {};
-    if (Arm == 0) Trial.Fail();
-    else Trial.Begin();
 }
 
 __int8 Update_Animation_Type;

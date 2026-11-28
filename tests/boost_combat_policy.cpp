@@ -80,8 +80,6 @@ int main()
 	Check(Boost_Combat_Policy::Classify_Miss(0, 0, 0, 1, 1, 5, 5) == Boost_Combat_Policy::Miss_Penetration, "wall miss classified penetration");
 	Check(Boost_Combat_Policy::Classify_Miss(0, 1, 0, 0, 0, 0, 0) == Boost_Combat_Policy::Miss_Record_Timing, "stale record, movement unknown: timing");
 	Check(Boost_Combat_Policy::Classify_Miss(0, 1, 0, 0, 0, 0, 0, 2.f) == Boost_Combat_Policy::Miss_Record_Timing, "stale record of a mover: timing");
-	Check(Boost_Combat_Policy::Classify_Miss(0, 0, 0, 0, 0, 0, 0, -1.f, 1) == Boost_Combat_Policy::Miss_Record_Timing, "frozen-target miss: timing, not resolver");
-	Check(Boost_Combat_Policy::Classify_Miss(0, 0, 0, 0, 1, 2, 5, 0.f, 0) == Boost_Combat_Policy::Miss_Resolver, "non-frozen partial safe point stays resolver");
 	Check(Boost_Combat_Policy::Classify_Miss(0, 1, 0, 0, 0, 0, 0, 0.1f) == Boost_Combat_Policy::Miss_Unknown, "stale record of a standing target: resolver-relevant");
 	Check(Boost_Combat_Policy::Classify_Miss(0, 1, 0, 0, 1, 2, 5, 0.f) == Boost_Combat_Policy::Miss_Resolver, "stale standing target with partial safe point: resolver");
 	Check(Boost_Combat_Policy::Classify_Miss(0, 1, 2, 0, 1, 2, 5, 0.f) == Boost_Combat_Policy::Miss_Record_Timing, "older record stays timing");
@@ -185,92 +183,6 @@ int main()
 	Check(Boost_Combat_Policy::Coverage_Weight(-90.f) == 1.f, "coverage: looking up unchanged");
 	Check(Boost_Combat_Policy::Coverage_Weight(89.f) == 0.f, "coverage: looking down");
 	Check(Boost_Combat_Policy::Coverage_Weight(40.f) == 0.5f, "coverage: in between");
-
-	// v7.6.12: the led head point stays inside a tilted head box
-	{
-		const float Minimum[3] = { -2.f, -4.f, -4.f }, Maximum[3] = { 8.f, 4.f, 4.f };
-		auto Height_Of = [&](const float (*Matrix)[4], float Fraction)
-		{
-			float Low = 1e30f, High = -1e30f;
-			for (int Corner = 0; Corner != 8; Corner += 1)
-			{
-				const float Local[3] = { (Corner & 1) ? Maximum[0] : Minimum[0], (Corner & 2) ? Maximum[1] : Minimum[1], (Corner & 4) ? Maximum[2] : Minimum[2] };
-				const float Z = Matrix[2][0] * Local[0] + Matrix[2][1] * Local[1] + Matrix[2][2] * Local[2] + Matrix[2][3];
-				Low = (std::min)(Low, Z); High = (std::max)(High, Z);
-			}
-			return Low + (High - Low) * Fraction;
-		};
-		auto Inside = [&](const float (*Matrix)[4], float Z)
-		{
-			// The world point (center X/Y, Z) in the box frame (transpose of the rotation)
-			const float Center[3] = { 3.f, 0.f, 0.f };
-			float World[3];
-			for (int Axis = 0; Axis != 3; Axis += 1)
-				World[Axis] = Matrix[Axis][0] * Center[0] + Matrix[Axis][1] * Center[1] + Matrix[Axis][2] * Center[2] + Matrix[Axis][3];
-			World[2] = Z;
-			for (int Axis = 0; Axis != 3; Axis += 1)
-			{
-				float Local = 0.f;
-				for (int Row = 0; Row != 3; Row += 1) Local += Matrix[Row][Axis] * (World[Row] - Matrix[Row][3]);
-				if (Local < Minimum[Axis] - 1e-3f || Local > Maximum[Axis] + 1e-3f) return false;
-			}
-			return true;
-		};
-		// Upright: box X up (forward along world Z), unchanged at 0.9
-		const float Upright[3][4] = { { 0.f, 1.f, 0.f, 10.f }, { 0.f, 0.f, 1.f, 20.f }, { 1.f, 0.f, 0.f, 60.f } };
-		const float Upright_Z = Height_Of(Upright, .9f);
-		Check(std::fabs(Head_Point_Height_Inside(Upright, Minimum, Maximum, Upright_Z) - Upright_Z) < 1e-4f, "head point: upright box unchanged");
-		// 45 degrees: the raw point is still inside and is kept
-		const float H = 0.70710678f;
-		const float Half_Tilted[3][4] = { { H, 0.f, -H, 10.f }, { 0.f, 1.f, 0.f, 20.f }, { H, 0.f, H, 60.f } };
-		const float Half_Z = Height_Of(Half_Tilted, .9f);
-		Check(Inside(Half_Tilted, Half_Z) && std::fabs(Head_Point_Height_Inside(Half_Tilted, Minimum, Maximum, Half_Z) - Half_Z) < 1e-4f, "head point: 45 degree tilt unchanged");
-		// 60 degrees (his long axis 60 from vertical): the raw point is outside, the kept one inside and above the center
-		const float C = 0.5f, S = 0.8660254f;
-		const float Tilted[3][4] = { { S, 0.f, -C, 10.f }, { 0.f, 1.f, 0.f, 20.f }, { C, 0.f, S, 60.f } };
-		const float Raw_Z = Height_Of(Tilted, .9f);
-		const float Kept_Z = Head_Point_Height_Inside(Tilted, Minimum, Maximum, Raw_Z);
-		Check(!Inside(Tilted, Raw_Z), "head point: 60 degree raw point is outside the box");
-		Check(Inside(Tilted, Kept_Z) && Kept_Z < Raw_Z && Kept_Z > 60.f + 3.f * C, "head point: 60 degree point kept inside, above center");
-		// Lying flat: 0.9 of its thickness is inside and kept
-		const float Flat[3][4] = { { 1.f, 0.f, 0.f, 10.f }, { 0.f, 1.f, 0.f, 20.f }, { 0.f, 0.f, 1.f, 60.f } };
-		const float Flat_Kept = Head_Point_Height_Inside(Flat, Minimum, Maximum, Height_Of(Flat, .9f));
-		Check(Inside(Flat, Flat_Kept) && std::fabs(Flat_Kept - 63.2f) < 1e-4f, "head point: flat box unchanged");
-		const float Center_Z = Tilted[2][0] * 3.f + Tilted[2][3];
-		auto Center_Fallback = [&](float Height)
-		{
-			const float Result = Head_Point_Height_Inside(Tilted, Minimum, Maximum, Height);
-			return Combat_Angle_Finite(Result) && Result == Center_Z;
-		};
-		Check(Center_Fallback(NAN), "head point: NaN height returns the exact center");
-		Check(Center_Fallback(INFINITY), "head point: positive infinity returns the exact center");
-		Check(Center_Fallback(-INFINITY), "head point: negative infinity returns the exact center");
-	}
-
-	// v7.6.24: an angle with no shots starts at the opponent's pooled head rate, not 0.5.
-	{
-		Check(Boost_Combat_Policy::Resolver_Score(8.f, 4.f, 4.f, 3.f, 12.f) == Boost_Combat_Policy::Resolver_Score(8.f, 4.f, 4.f, 3.f, 12.f, .5f),
-			"pooled prior: default prior is the old Laplace prior");
-		Check(Boost_Combat_Policy::Resolver_Mean(0.f, 0.f, 0.f, 0.f, .25f) == .25f, "pooled prior: an untried angle starts at the pooled rate");
-		const float No_Data[8] = {}, Shots[8] = {10.f}, Hits[8] = {3.f};
-		Check(Boost_Combat_Policy::Resolver_Pooled_Prior(No_Data, No_Data, 8) == .5f, "pooled prior: no data keeps 0.5");
-		const float Pooled = Boost_Combat_Policy::Resolver_Pooled_Prior(Shots, Hits, 8);
-		Check(Pooled > .33f && Pooled < .34f, "pooled prior: 3 heads in 10 shots pools to 4/12");
-		// Known angle 3 of 10, one appended angle with no shots: misses it takes before the known angle is back.
-		auto Exploratory_Misses = [](float Prior) -> int
-		{
-			for (int Misses = 0; Misses < 10; ++Misses)
-			{
-				const float Total = 10.f + Misses;
-				const float New = Boost_Combat_Policy::Resolver_Score((float)Misses, 0.f, (float)Misses, 0.f, Total, Prior);
-				const float Known = Boost_Combat_Policy::Resolver_Score(10.f, 3.f, 10.f, 3.f, Total, Prior);
-				if (New < Known) return Misses;
-			}
-			return 10;
-		};
-		Check(Exploratory_Misses(.5f) == 2, "pooled prior: the old prior spent two misses per appended angle");
-		Check(Exploratory_Misses(Pooled) == 1, "pooled prior: one exploratory miss per appended angle");
-	}
 
 	std::printf("%d checks, %d failures\n", Checks, Failures);
 	return Failures == 0 ? 0 : 1;

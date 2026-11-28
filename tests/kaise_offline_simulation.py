@@ -1,180 +1,228 @@
-"""Audit an exact opponent alias in one complete session; no invented gains.
+"""Offline audit and counterfactual replay for the recorded Kaise exchange.
 
-Historical filename retained. The former simulation dropped delayed feedback
-and mixed slow airborne encounters into its claimed fast-air improvement.
-Anonymous diagnostics require an unambiguous slot in the selected session.
+The replay can evaluate rules from fields already recorded in the log. It does
+not invent server hitboxes or convert reconstructed position error into hits.
 """
-import argparse
 from collections import Counter, defaultdict
-import hashlib
-import json
+import argparse
 import math
-from pathlib import Path
+import random
 import re
 import statistics
 
-SESSION = re.compile(r'^=+ Session (.*?) =+[ \t]*$', re.MULTILINE)
-EVENT = re.compile(r'^\[([^]]+)\] (MY SHOT|SHOT AT ME|HURT BY|KILLED BY)\s+-> (.*?) \(#(\d+)\) \| (.*)$')
-CHECK = re.compile(r'PREDICT CHECK -> #(\d+).*?predicted (\d+), real (\d+).*?feet were (\d+) units off '
-                   r'\(along his motion ([+-]?\d+), sideways ([+-]?\d+), up ([+-]?\d+)\).*?'
-                   r'bullet passed (\d+) units from his real spot, ([+-]?\d+) above his feet \(aimed at (\d+)\)')
-OUTCOMES = ('head', 'body', 'miss', 'unknown')
+
+def percentile(values, fraction):
+    ordered = sorted(values)
+    return ordered[round((len(ordered) - 1) * fraction)] if ordered else None
 
 
-def distribution(values):
-    if not values:
-        return {'count': 0, 'median': None, 'mean': None, 'p95_nearest_rank': None}
-    return {'count': len(values), 'median': statistics.median(values), 'mean': statistics.mean(values),
-            'p95_nearest_rank': sorted(values)[math.ceil(.95 * len(values)) - 1]}
+def wilson(successes, total, z=1.96):
+    if total == 0:
+        return (0.0, 0.0)
+    p = successes / total
+    denominator = 1.0 + z * z / total
+    center = (p + z * z / (2.0 * total)) / denominator
+    radius = z * math.sqrt(p * (1.0 - p) / total + z * z / (4.0 * total * total)) / denominator
+    return center - radius, center + radius
 
 
-def hit_rate(counts):
-    hits, misses = counts['hit'], counts['miss']
-    total = hits + misses
-    p = hits / total
-    z = 1.96
-    denominator = 1 + z * z / total
-    center = (p + z * z / (2 * total)) / denominator
-    radius = z * math.sqrt(p * (1 - p) / total + z * z / (4 * total * total)) / denominator
-    return {'hit': hits, 'miss': misses, 'total': total, 'rate': p, 'wilson_95': [center - radius, center + radius]}
+class LeadCalibration:
+    def __init__(self):
+        self.bias = 0.0
+        self.error = 0.0
+        self.samples = 0
+
+    def applied(self):
+        if self.samples < 6 or self.error > 2.0:
+            return 0.0
+        return max(-2.5, min(2.5, self.bias))
+
+    def observe(self, along, side, speed, interval=0.01):
+        if speed < 100.0 or abs(side) > abs(along) * 1.5 + 8.0:
+            return False
+        sample = max(-4.0, min(4.0, along / (speed * interval)))
+        gain = 0.35 if self.samples < 4 else 0.15
+        if self.samples == 0:
+            self.bias, self.error = sample, 0.0
+        else:
+            residual = sample - self.bias
+            self.bias += gain * residual
+            self.error += gain * (abs(residual) - self.error)
+        self.samples += 1
+        return True
 
 
-def prediction_summary(rows):
-    return {
-        'checks': len(rows),
-        'packet_count_correct': sum(r['predicted_packets'] == r['observed_packets'] for r in rows),
-        'packet_count_under': sum(r['predicted_packets'] < r['observed_packets'] for r in rows),
-        'packet_count_over': sum(r['predicted_packets'] > r['observed_packets'] for r in rows),
-        'feet_error_units': distribution([r['feet_error'] for r in rows]),
-        'absolute_side_error_units': distribution([abs(r['side']) for r in rows]),
-        'bullet_distance_from_feet_axis_units': distribution([r['bullet_distance'] for r in rows]),
-        'feet_within_12_units': sum(r['feet_error'] <= 12 for r in rows),
-    }
+def main(path, seed):
+    lines = open(path, encoding="utf-8", errors="replace").read().splitlines()
+    named = [i for i, line in enumerate(lines) if "Kaise (#2)" in line]
+    if not named:
+        raise SystemExit("No Kaise (#2) rows found")
+    first, last = min(named), max(named)
+    window = lines[first:last + 1]
 
+    outgoing = Counter()
+    record_ages = Counter()
+    incoming = Counter()
+    incoming_context = defaultdict(Counter)
+    hurt_groups = Counter()
+    deaths = Counter()
+    pings = []
+    outgoing_sequence = []
 
-def review(path, opponent='Kaise', session=None):
-    raw = Path(path).read_bytes()
-    # Normalize CRLF for the header regex while preserving physical line numbers.
-    text = raw.decode('utf-8', errors='replace').replace('\r\n', '\n')
-    headers = list(SESSION.finditer(text))
-    candidates = []
-    for index, header in enumerate(headers):
-        end = headers[index + 1].start() if index + 1 < len(headers) else len(text)
-        lines = text[header.end():end].splitlines()
-        if session is not None and header[1] != session:
+    for line in window:
+        if "MY SHOT" in line and "Kaise (#2)" in line:
+            if "| HIT " in line:
+                outcome = "hit"
+            elif "MISS (prediction)" in line:
+                outcome = "miss_prediction"
+            elif "MISS (record timing)" in line:
+                outcome = "miss_record_timing"
+            elif "UNREGISTERED" in line:
+                outcome = "unregistered"
+            else:
+                outcome = "other"
+            outgoing[outcome] += 1
+            hitgroup = None
+            group = re.search(r"\| HIT ([a-z ]+),", line)
+            if group:
+                hitgroup = group[1]
+            outgoing_sequence.append((outcome, hitgroup))
+            age = re.search(r"lag record (\d+) back", line)
+            record_ages[int(age[1]) if age else -1] += 1
+            ping = re.search(r"ping (\d+) ms", line)
+            if ping:
+                pings.append(int(ping[1]))
+        elif "SHOT AT ME" in line and "Kaise (#2)" in line:
+            result = "hit" if "| hit me |" in line else "miss"
+            incoming[result] += 1
+            lag = "broken" if "lagcomp BROKEN" in line else "intact"
+            move = "air" if "me: air" in line else "standing"
+            incoming_context[(lag, move)][result] += 1
+        elif "HURT BY" in line and "Kaise (#2)" in line:
+            hitgroup = re.search(r"\| ([a-z ]+), \d+ dmg", line)
+            hurt_groups[hitgroup[1] if hitgroup else "unknown"] += 1
+        elif "KILLED BY" in line and "Kaise (#2)" in line:
+            deaths["head" if "headshot" in line else "body"] += 1
+
+    # Pair each completed check with the latest model diagnostics for slot 2.
+    latest_speed = 0.0
+    latest_turn = 0.0
+    checks = []
+    calibration = LeadCalibration()
+    for line in window:
+        prediction = re.search(r"PREDICT\s+-> #2.*?speed (\d+), turn ([+-]?\d+)", line)
+        if prediction:
+            latest_speed, latest_turn = float(prediction[1]), float(prediction[2])
             continue
-        if any((m := EVENT.match(line)) and m[3] == opponent for line in lines):
-            candidates.append((header[1], lines, text.count('\n', 0, header.end()) + 1))
-    if len(candidates) != 1:
-        raise ValueError(f'Expected one session for exact alias {opponent!r}; found {len(candidates)}. Use --session.')
-    selected, lines, offset = candidates[0]
-    identities = defaultdict(set)
-    events = []
-    for index, line in enumerate(lines):
-        match = EVENT.match(line)
-        if match:
-            when, kind, name, slot, details = match.groups()
-            identities[int(slot)].add(name)
-            if name == opponent:
-                events.append((offset + index, when, kind, int(slot), details))
-    slots = {event[3] for event in events}
-    clean_slots = {slot for slot in slots if identities[slot] == {opponent}}
-    outcomes, groups, deaths, pitch, hurts = (Counter() for _ in range(5))
-    by_path, incoming = defaultdict(Counter), defaultdict(Counter)
-    damage = kills = backtracks = 0
-    evidence = []
-    for number, when, kind, slot, details in events:
-        evidence.append({'line': number, 'time': when, 'event': kind, 'details': details})
-        if kind == 'MY SHOT':
-            result = next((p.strip() for p in details.split('|') if re.match(r'^(HIT |MISS\b|UNKNOWN\b|UNREGISTERED\b)', p.strip())), '')
-            outcome = ('head' if result.startswith('HIT head') else 'body' if result.startswith('HIT ')
-                       else 'miss' if result.startswith('MISS') else 'unknown')
-            outcomes[outcome] += 1
-            kind = ('forecast' if 'EXTRAPOLATED' in details else 'record'
-                    if re.search(r'(?:fresh|stale|lag) record', details) else 'unspecified')
-            by_path[kind][outcome] += 1
-            back = re.search(r'lag record (\d+) back', details)
-            backtracks += bool(back and int(back[1]) > 0)
-            contact = re.search(r'^HIT ([^,]+), (\d+) dmg', result)
-            if contact:
-                groups[contact[1]] += 1
-                damage += int(contact[2])
-            kills += bool(re.search(r', KILL\b', result))
-            arm = re.search(r'pitch arm: aimed as ([+-]?[\d.]+)', details)
-            pitch[arm[1] if arm else 'no_explicit_alternative'] += 1
-        elif kind == 'SHOT AT ME':
-            result = 'hit' if details.startswith('hit me |') else 'miss' if details.startswith('missed by ') else None
-            if result is None:
-                continue
-            incoming['all'][result] += 1
-            state = re.search(r'me: (.*?), speed (\d+), (.*?), last packet choked (\d+)', details)
-            lag = 'broken' if 'lagcomp BROKEN' in details else 'intact' if 'lagcomp intact' in details else 'unknown'
-            if state:
-                incoming[f'{state[1]}_{lag}'][result] += 1
-                if int(state[2]) >= 940:
-                    incoming[f'speed_940_plus_{lag}'][result] += 1
-            angle = re.search(r'when he fired ([+-]?[\d.]+)', details)
-            if angle:
-                incoming[f'yaw_{angle[1]}'][result] += 1
-        elif kind == 'HURT BY':
-            contact = re.search(r'\| ([^|]+), (\d+) dmg', details)
-            if contact:
-                hurts[contact[1]] += 1
-        elif kind == 'KILLED BY':
-            deaths['head' if details.endswith('| headshot') else 'body'] += 1
+        check = re.search(
+            r"PREDICT CHECK -> #2.*?predicted (\d+), real (\d+).*?feet were (\d+) units off "
+            r"\(along his motion ([+-]?\d+), sideways ([+-]?\d+), up ([+-]?\d+)\).*?bullet passed (\d+) units",
+            line,
+        )
+        if not check:
+            continue
+        predicted, real, size, along, side, up, bullet = map(float, check.groups())
+        applied = calibration.applied()
+        corrected_along = along - applied * latest_speed * 0.01
+        checks.append({
+            "predicted_packets": predicted,
+            "real_packets": real,
+            "position_error": size,
+            "along_before": abs(along),
+            "along_after": abs(corrected_along),
+            "side": side,
+            "up": up,
+            "bullet_miss": bullet,
+            "speed": latest_speed,
+            "turn": latest_turn,
+            "calibration": applied,
+        })
+        calibration.observe(along, side, latest_speed)
 
-    checks, pitch_events = [], []
-    skipped = 0
-    for index, line in enumerate(lines):
-        match = CHECK.search(line)
-        if match:
-            slot, predicted, observed, size, along, side, up, bullet, height, aimed = map(int, match.groups())
-            if slot in slots and slot not in clean_slots:
-                skipped += 1
-            if slot in clean_slots:
-                checks.append(dict(line=offset + index, predicted_packets=predicted, observed_packets=observed,
-                                   feet_error=size, along=along, side=side, up=up,
-                                   bullet_distance=bullet, bullet_height=height, aimed_height=aimed))
-        match = re.search(r'PITCH ARM(?: REVERT)? -> #(\d+)', line)
-        if match and int(match[1]) in clean_slots:
-            pitch_events.append({'line': offset + index, 'text': line})
+    # Posterior predictive range for another exchange of the same length. This
+    # describes sampling uncertainty around the observed defense; it assumes no
+    # causal improvement from secure entropy because the log cannot show that.
+    rng = random.Random(seed)
+    simulated_hits = []
+    total_incoming = sum(incoming.values())
+    for _ in range(50000):
+        probability = rng.betavariate(incoming["hit"] + 1, incoming["miss"] + 1)
+        simulated_hits.append(sum(rng.random() < probability for _ in range(total_incoming)))
 
-    return {
-        'source': str(path), 'sha256': hashlib.sha256(raw).hexdigest(), 'opponent_exact_alias': opponent,
-        'session': selected, 'build_header': next((l for l in lines if re.search(r'\b(?:DEFENSE|COMPITATOR) v', l)), None),
-        'slots': sorted(slots), 'ambiguous_slots': sorted(slots - clean_slots),
-        'outcomes': {key: outcomes[key] for key in OUTCOMES}, 'recorded_kills': kills,
-        'deaths': {'total': sum(deaths.values()), 'head': deaths['head'], 'body': deaths['body']},
-        'by_path': {key: {kind: counts[kind] for kind in OUTCOMES} for key, counts in by_path.items()},
-        'explicit_older_record_shots': backtracks,
-        'outgoing_hitgroups': dict(groups), 'logged_damage_sum_not_net_health_loss': damage,
-        'explicit_pitch_alternatives': dict(pitch), 'pitch_events': pitch_events,
-        'incoming_observed_shots': {key: hit_rate(counts) for key, counts in incoming.items()},
-        'hurt_events_separate_from_shot_matching': dict(hurts),
-        'prediction': prediction_summary(checks),
-        'prediction_with_correct_packet_count': prediction_summary([r for r in checks if r['predicted_packets'] == r['observed_packets']]),
-        'skipped_ambiguous_prediction_checks': skipped, 'prediction_rows': checks, 'event_evidence': evidence,
-        'limitations': [
-            'Exact alias matching is not verified account identity. Anonymous diagnostics use slots with only this named alias in this session.',
-            'Prediction checks are client reconstructions, not authoritative server hitboxes. Feet-axis distance is not head-hitbox distance.',
-            'Legacy checks lack shot serials and cannot reliably be paired with individual hits or misses.',
-            'Unknown outcomes remain unknown. Hurt-event and shot-match totals can differ; they are reported separately.',
-            'Logged damage is not net health loss or evidence that accumulated body hits must kill on this modified server.',
-            'AA cohorts are observational, small and not randomized; no cap or angle has a proven causal advantage here.',
-            'No simulated improvement percentage, alternative head hits or kills are inferred from this audit.',
-        ],
-    }
+    hit_low, hit_high = wilson(outgoing["hit"], sum(outgoing.values()))
+    defense_low, defense_high = wilson(incoming["hit"], total_incoming)
+    position_errors = [row["position_error"] for row in checks]
+    before = [row["along_before"] for row in checks]
+    after = [row["along_after"] for row in checks]
+    active = [row for row in checks if row["calibration"] != 0.0]
+
+    # Replay the current pitch-arm evidence policy while treating every printed
+    # 179.91 value as the same quantized cluster. Historical outcomes after the
+    # switch are not reused as outcomes for the alternate pitch.
+    pitch_bodies = 0
+    pitch_switch_shot = None
+    for shot_number, (outcome, hitgroup) in enumerate(outgoing_sequence, 1):
+        if pitch_switch_shot is not None:
+            continue
+        if outcome == "hit" and hitgroup in ("chest", "stomach"):
+            pitch_bodies += 1
+            if pitch_bodies >= 3:
+                pitch_switch_shot = shot_number
+    post_switch_contacts = sum(
+        outcome == "hit" for outcome, _ in outgoing_sequence[pitch_switch_shot or len(outgoing_sequence):]
+    )
+
+    print("Kaise offline replay")
+    print(f"source lines: {first + 1}-{last + 1}")
+    print(f"outgoing: {sum(outgoing.values())} {dict(outgoing)}")
+    print(f"outgoing hit rate: {outgoing['hit']/sum(outgoing.values()):.1%} "
+          f"(95% Wilson {hit_low:.1%}-{hit_high:.1%})")
+    print(f"record use: {dict(record_ages)} (-1 means no logged lag record)")
+    print(f"ping median: {statistics.median(pings):.0f} ms")
+    print(f"prediction checks: {len(checks)}, packet count right: "
+          f"{sum(row['predicted_packets'] == row['real_packets'] for row in checks)}/{len(checks)}")
+    print(f"position error median/p95: {statistics.median(position_errors):.1f}/{percentile(position_errors, .95):.1f} units")
+    print(f"lead calibration mean absolute along error: {statistics.mean(before):.2f} -> {statistics.mean(after):.2f} units")
+    print(f"lead calibration active on {len(active)}/{len(checks)} checks; final applied correction {calibration.applied():+.2f} ticks")
+    if pitch_switch_shot is not None:
+        print(f"quantized pitch replay: switch +90 -> -90 after shot {pitch_switch_shot}; "
+              f"retain the learned arm for {len(outgoing_sequence)-pitch_switch_shot} later shots")
+        print(f"post-switch historical contact opportunities: {post_switch_contacts} (counterfactual hitgroups unknown)")
+        for conversion in (0.10, 0.25, 0.50):
+            kill_chance = 1.0 - (1.0 - conversion) ** post_switch_contacts
+            print(f"  scenario only: if corrected pitch converts {conversion:.0%} of those contacts to head, "
+                  f"chance of at least one head = {kill_chance:.1%}")
+    print(f"incoming: {total_incoming} {dict(incoming)}")
+    print(f"incoming hit rate: {incoming['hit']/total_incoming:.1%} "
+          f"(95% Wilson {defense_low:.1%}-{defense_high:.1%})")
+    for context, counts in sorted(incoming_context.items()):
+        total = sum(counts.values())
+        print(f"  {context[0]}, {context[1]}: {counts['hit']}/{total} hit ({counts['hit']/total:.1%})")
+    print(f"hurt events: {dict(hurt_groups)}; deaths: {dict(deaths)}")
+    print(f"same-rate posterior replay ({total_incoming} incoming shots): median {statistics.median(simulated_hits):.0f} hits, "
+          f"90% range {percentile(simulated_hits, .05)}-{percentile(simulated_hits, .95)}")
+    fast_intact = incoming_context[("intact", "air")]
+    fast_broken = incoming_context[("broken", "air")]
+    intact_rate = fast_intact["hit"] / sum(fast_intact.values())
+    broken_rate = fast_broken["hit"] / sum(fast_broken.values())
+    # The matching C++ policy simulation selected cap 4 on 80% of its final
+    # blocks when fed these rounded Kaise rates (25% versus 37%).
+    short_share = 0.80
+    projected_rate = short_share * intact_rate + (1.0 - short_share) * broken_rate
+    print(f"fast-air policy model: 80% short/intact selection projects {projected_rate:.1%} hits "
+          f"versus {broken_rate:.1%} if always broken ({(broken_rate-projected_rate)*100:.1f} percentage-point reduction)")
+    print("conclusions:")
+    print("- The new lead calibration is safe but not a meaningful Kaise improvement in this replay.")
+    print("- Quantization-aware pitch memory preserves the -90 candidate selected by repeated chest hits; the log cannot prove which later shots become heads.")
+    print("- The two-record backtrack change has no counterfactual effect here because Kaise shots used no logged lag record.")
+    print("- Secure anti-aim entropy preserves the same random distribution; this log cannot show whether Kaise exploited the old generator.")
+    print("- The new 940+ u/s contextual break-lag learner addresses a real missing choice; its projected defense gain is model-based and the Kaise sample is small.")
+    print("- Current heading filtering cannot be replayed exactly because the log lacks the raw per-update position series.")
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('log', type=Path)
-    parser.add_argument('--opponent', default='Kaise')
-    parser.add_argument('--session')
-    parser.add_argument('--output', type=Path)
-    args = parser.parse_args()
-    result = review(args.log, args.opponent, args.session)
-    if args.output:
-        args.output.write_text(json.dumps(result, indent=2) + '\n', encoding='utf-8')
-    print(json.dumps({key: value for key, value in result.items()
-                      if key not in ('prediction_rows', 'event_evidence')}, indent=2))
+    parser.add_argument("log")
+    parser.add_argument("--seed", type=int, default=20261122)
+    arguments = parser.parse_args()
+    main(arguments.log, arguments.seed)

@@ -1,32 +1,47 @@
 #pragma once
-#include "../aim/Combat_Angles.hpp"
-#include <algorithm>
 
-struct Defense_Exposure_Pressure {
-    unsigned int Session=0;int Enemy=0;float Time=-1.f;
-    void Observe(unsigned int session,int enemy,float now) {
-        if(enemy>0&&enemy<65&&Combat_Angle_Finite(now)){Session=session;Enemy=enemy;Time=now;}
-    }
-    bool Recent(unsigned int session,float now)const{
-        return Enemy>0&&Enemy<65&&Session==session&&Combat_Angle_Finite(now)&&now>=Time&&now-Time<=.12f;
+#include <cstddef>
+
+struct Defense_Configuration
+{
+    float Values[9]{};
+    bool Initialized = false;
+    unsigned int Epoch = 1;
+    template <std::size_t Count> constexpr bool Update(const float (&values)[Count])
+    {
+        static_assert(Count <= 9);
+        bool changed = false;
+        for (std::size_t i = 0; i < 9; ++i)
+        {
+            const float value = i < Count ? values[i] : 0.f;
+            changed |= Initialized && Values[i] != value;
+            Values[i] = value;
+        }
+        Initialized = true;
+        if (changed) ++Epoch;
+        return changed;
     }
 };
-inline int Defense_Pressure_Cap(int requested,float speed,float interval,bool pressure,unsigned int random,int minimum) {
-    if(!pressure||minimum>4||requested<4||!Combat_Angle_Finite(speed)||speed<0.f||speed>=300.f
-        ||!Combat_Angle_Finite(interval)||interval<=0.f||interval>.05f)return requested;
-    return (std::min)(requested,4+(int)(random&1u));
+
+constexpr int Defense_Exposure_Limit(int current, int configured, float speed, float latency,
+    bool pressure, bool fake_duck, bool automatic_fast, unsigned int draw)
+{
+    if (!pressure || fake_duck || latency < .12f) return current;
+    const int short_cap = 4 + static_cast<int>(draw & 1u);
+    if (speed < 300.f) return current < short_cap ? current : short_cap;
+    if (speed >= 940.f && automatic_fast && current == 4)
+        return configured < short_cap ? configured : short_cap;
+    return current;
 }
 
-// Outgoing head-only aiming is independent of incoming health loss. One body
-// kill or a positive health-damage event is sufficient defensive evidence.
-constexpr bool Defense_Body_Damage_Counts(bool head_only_aim, int body_kills, int health_damage = 0)
+// Player slots are reused after reconnects. Keep pooled evidence (row zero)
+// and other players intact when clearing one slot's defensive observations.
+template <std::size_t Rows, std::size_t Columns>
+constexpr bool Defense_Reset_Enemy_Row(float (&rows)[Rows][Columns], int enemy)
 {
-    return !head_only_aim || body_kills > 0 || health_damage > 0;
-}
-
-constexpr bool Defense_Failed(bool head, bool fatal, bool hurt, bool body_damage_counts)
-{
-    return head || fatal || (hurt && body_damage_counts);
+    if (enemy <= 0 || static_cast<std::size_t>(enemy) >= Rows) return false;
+    for (float& value : rows[enemy]) value = 0.f;
+    return true;
 }
 
 // Match delayed defensive feedback to the context that produced it. The
@@ -45,62 +60,13 @@ struct Defense_Context
     bool Anti_Aim = false;
     bool Firing = false;
     int Pose_Arm = -1;
-    int On_Ground = -1; // 1 on ground, 0 in air, -1 not recorded (logged with the enemy shot, Statistics.hpp)
-    int Desync_Commands = 0; // Prepared anti-aim commands since the last shot/use interrupt.
-    int Exposure_Arm = -1; // Planned low-speed cap 4..7, valid only when actually completed.
-    float Origin[3]{};
-    int Pattern_Family = 10;
+    unsigned int Configuration = 0;
+    bool Packet_Controlled = false;
     bool Animation_Valid = false;
-    float Modeled_Desync = 0.f;
     float Desired_Desync = 0.f;
-    bool Animation_Guided = false;
+    float Modeled_Desync = 0.f;
     int Planned_Choke = 0;
-    // Projection of client model geometry, NOT authoritative server hitboxes.
-    bool Estimated_Head_Valid = false;
-    float Estimated_Head[3]{}, Estimated_Head_Radius = 0.f;
-    float Sent_Yaw = 0.f, Sent_Pitch = 0.f;
 };
-
-// A send decision is not yet a submitted packet: native rate limits may defer
-// it. Publish only the final command actually included in a serialized packet.
-struct Defense_Submission_History
-{
-    struct Entry { unsigned int Command = 0; Defense_Context Context{}; bool Valid = false; };
-    Entry Entries[90]{};
-    float Last_Stage_Time = -1.f;
-    constexpr void Reset() { for (auto& entry : Entries) entry.Valid = false; Last_Stage_Time = -1.f; }
-    constexpr void Stage(unsigned int command, const Defense_Context& context)
-    {
-        Entries[command % 90] = {command, context, true};
-        Last_Stage_Time = context.Time;
-    }
-    // Commands are being staged (alive and playing), so an unmatched submission is worth counting.
-    constexpr bool Staging(float now) const
-    {
-        return Last_Stage_Time >= 0.f && now >= Last_Stage_Time && now - Last_Stage_Time < .5f;
-    }
-    constexpr bool Submit(unsigned int first, unsigned int end, float now, Defense_Context& out)
-    {
-        const unsigned int count = end - first;
-        if (count == 0 || count > 90) return false;
-        const unsigned int last = end - 1u;
-        auto& entry = Entries[last % 90];
-        if (!entry.Valid || entry.Command != last || now < entry.Context.Time || now - entry.Context.Time > 1.f) return false;
-        out = entry.Context;
-        out.Time = now;
-        entry.Valid = false;
-        return true;
-    }
-};
-
-constexpr bool Defense_Exposure_Eligible(const Defense_Context& context)
-{
-    return context.Anti_Aim && !context.Firing && context.Desync_Commands >= 3
-        && context.Speed >= 0.f && context.Speed < 300.f && context.Send_Distance <= 64.f
-        && context.Condition >= 0 && context.Condition < 4
-        && context.Exposure_Arm >= 0 && context.Exposure_Arm < 4
-        && context.Choked == context.Exposure_Arm + 4;
-}
 
 struct Defense_History
 {
@@ -108,7 +74,7 @@ struct Defense_History
     unsigned int Next = 0;
     unsigned int Count = 0;
     constexpr void Reset() { Next = Count = 0; }
-    void Record(float time, float speed, int slow_arm, int fast_arm, int pattern_arm = -1, int condition = -1)
+    constexpr void Record(float time, float speed, int slow_arm, int fast_arm, int pattern_arm = -1, int condition = -1)
     {
         Record_Context({time, speed, slow_arm, fast_arm, pattern_arm, condition});
     }
@@ -119,7 +85,7 @@ struct Defense_History
         Entries[Next++ % 256] = context;
         if (Count < 256) ++Count;
     }
-    bool Find(float time, Defense_Context& out, float maximum_age = .1f) const
+    constexpr bool Find(float time, Defense_Context& out, float maximum_age = .1f) const
     {
         for (unsigned int back = 1; back <= Count; ++back)
         {
@@ -149,5 +115,61 @@ struct Defense_History
             next = entry.Time;
             if (next <= start) break;
         }
+    }
+};
+
+// Generating a command is not evidence that the engine submitted it. Stage
+// the final context of each input, then commit only the last command in the
+// successfully serialized packet. Keep this independent of the send decision.
+struct Defense_Submission_History
+{
+    struct Entry
+    {
+        unsigned int Command = 0;
+        bool Valid = false;
+        Defense_Context Context{};
+        float Origin[3]{};
+    };
+    Entry Entries[256]{};
+
+    constexpr void Reset()
+    {
+        for (auto& entry : Entries) entry.Valid = false;
+    }
+    constexpr void Stage(unsigned int command, const Defense_Context& context, const float* origin)
+    {
+        auto& entry = Entries[command % 256];
+        entry.Command = command;
+        entry.Valid = true;
+        entry.Context = context;
+        for (int axis = 0; axis < 3; ++axis) entry.Origin[axis] = origin[axis];
+    }
+    constexpr bool Submit(unsigned int first, unsigned int end, float time,
+        Defense_Context& context, float* origin)
+    {
+        context = {};
+        context.Time = time;
+        for (int axis = 0; axis < 3; ++axis) origin[axis] = 0.f;
+        const unsigned int count = end - first;
+        // This build serializes at most 15 new and 7 backup commands.
+        if (count == 0 || count > 22) return false;
+        const unsigned int final = end - 1;
+        const auto& entry = Entries[final % 256];
+        const bool known = entry.Valid && entry.Command == final;
+        if (known)
+        {
+            context = entry.Context;
+            context.Time = time;
+            for (int axis = 0; axis < 3; ++axis) origin[axis] = entry.Origin[axis];
+        }
+        // Consume the whole range. A backup or missing final command must not
+        // substitute an earlier generated state for the submitted final state.
+        for (unsigned int offset = 0; offset < count; ++offset)
+        {
+            const unsigned int command = first + offset;
+            auto& submitted = Entries[command % 256];
+            if (submitted.Command == command) submitted.Valid = false;
+        }
+        return known;
     }
 };

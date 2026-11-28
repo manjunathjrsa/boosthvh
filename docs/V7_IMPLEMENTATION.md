@@ -1,10 +1,8 @@
 # V7.0 implementation — 25 November 2026
 
-For the v7.2 movement changes, see [Insomnia circle strafe](V7_2_INSOMNIA_CIRCLE.md)
+For the current v7.2 release, see [Insomnia circle strafe](V7_2_INSOMNIA_CIRCLE.md)
 and [v7.1 performance changes](V7_1_MOVEMENT_PERFORMANCE.md).
-Current v7.6.23 enables staged automatic shift trials up to 21 extra commands.
-See [current configuration](CONFIGURATION.md) for defaults and rollback.
-The settings below describe the v7.0 baseline.
+In particular, shifts now default off; the settings below describe the v7.0 baseline.
 
 This release implements the GUI, aiming/resolver, anti-aim and network plan in the
 existing CS:S v34 client. Compilation and static source/binary inspection are the
@@ -61,7 +59,10 @@ they are equipped. Runtime cooldown observations are never saved.
   micro-movement is distinguished from manual input. It is not pathfinding.
 
 Optional braking, scope, peek bindings and spread threshold start off. Braking
-acts on grounded movement when targets are known and skips jump commands.
+acts on grounded movement and skips jump commands. Since v7.6.1-r2 it needs a
+gun with ammo that is ready within two ticks and a clear line from the eyes to
+the head of one of the three nearest enemies; before, any enemy in the PVS
+triggered it, which replaced WASD for whole rounds.
 Scope requests are limited to recognized sniper classes and one per 500 ms.
 The existing shot confirmation and weapon cooldown gates remain authoritative;
 there is no new mandatory wait for an ordinary valid shot.

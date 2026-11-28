@@ -3,13 +3,6 @@
 #include <cstdint>
 #include <cstring>
 
-// The engine retains 90 predicted frames. Counts outside that history cannot
-// identify a predicted command, including snapshots that acknowledge none.
-constexpr int Prediction_Frame_Index(int acknowledged)
-{
-    return acknowledged > 0 && acknowledged <= 90 ? acknowledged - 1 : -1;
-}
-
 inline bool Prediction_Time_Finite(float value)
 {
     std::uint32_t bits;

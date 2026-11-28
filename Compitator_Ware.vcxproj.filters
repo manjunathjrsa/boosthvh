@@ -1,45 +1,18 @@
 <?xml version='1.0' encoding='utf-8'?>
 <Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003" ToolsVersion="4.0">
   <ItemGroup>
-    <ClInclude Include="src\aim\Precision_Tap.hpp">
-      <Filter>src\aim</Filter>
-    </ClInclude>
-    <Filter Include="src">
-      <UniqueIdentifier>{34EF91A0-2E99-5173-B93B-60637269E146}</UniqueIdentifier>
-    </Filter>
-    <Filter Include="src\aim">
-      <UniqueIdentifier>{FAC90C38-9D79-5A8F-8468-BFBAFF975AAC}</UniqueIdentifier>
-    </Filter>
-    <Filter Include="src\anti_aim">
-      <UniqueIdentifier>{BDA8C0CF-927F-5168-BE9D-FEB2C52CE12B}</UniqueIdentifier>
-    </Filter>
-    <Filter Include="src\core">
-      <UniqueIdentifier>{6378827E-0DAD-5EAD-ACD6-C1A2A78ACB98}</UniqueIdentifier>
-    </Filter>
-    <Filter Include="src\diagnostics">
-      <UniqueIdentifier>{CB000E8C-14B9-51C1-8FE8-2CDB7F5CB4F4}</UniqueIdentifier>
-    </Filter>
-    <Filter Include="src\movement">
-      <UniqueIdentifier>{B40F8E54-91D1-5372-BEBD-909B96DC4CDB}</UniqueIdentifier>
-    </Filter>
-    <Filter Include="src\network">
-      <UniqueIdentifier>{CCB3B168-EBE2-58B9-B3F5-E21588F58D5A}</UniqueIdentifier>
-    </Filter>
-    <Filter Include="src\prediction">
-      <UniqueIdentifier>{EE010131-D475-567E-BA21-9E46611BCFE8}</UniqueIdentifier>
-    </Filter>
-    <Filter Include="src\render">
-      <UniqueIdentifier>{7A02A6B2-CD9D-5F27-ABF0-F23E4373092A}</UniqueIdentifier>
-    </Filter>
-    <Filter Include="third_party">
-      <UniqueIdentifier>{06686099-FB5A-57A5-B23B-C9AD7366F80E}</UniqueIdentifier>
-    </Filter>
-    <Filter Include="third_party\Byte_Manager">
-      <UniqueIdentifier>{B7196753-E711-504C-9FC6-832275881A06}</UniqueIdentifier>
-    </Filter>
-    <Filter Include="third_party\Redirection_Manager">
-      <UniqueIdentifier>{053FC885-1288-5090-A183-6A0F11CDAA76}</UniqueIdentifier>
-    </Filter>
+    <Filter Include="src" />
+    <Filter Include="src\aim" />
+    <Filter Include="src\anti_aim" />
+    <Filter Include="src\core" />
+    <Filter Include="src\diagnostics" />
+    <Filter Include="src\movement" />
+    <Filter Include="src\network" />
+    <Filter Include="src\prediction" />
+    <Filter Include="src\render" />
+    <Filter Include="third_party" />
+    <Filter Include="third_party\Byte_Manager" />
+    <Filter Include="third_party\Redirection_Manager" />
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="src\Entry_Point.cpp">
@@ -74,9 +47,6 @@
     <ClInclude Include="src\aim\Offline_Resolver_Policy.hpp">
       <Filter>src\aim</Filter>
     </ClInclude>
-    <ClInclude Include="src\aim\Resolver_Pose_Evidence.hpp">
-      <Filter>src\aim</Filter>
-    </ClInclude>
     <ClInclude Include="src\aim\V7_Spread.hpp">
       <Filter>src\aim</Filter>
     </ClInclude>
@@ -96,6 +66,9 @@
       <Filter>src\anti_aim</Filter>
     </ClInclude>
     <ClInclude Include="src\anti_aim\Anti_Bruteforce.hpp">
+      <Filter>src\anti_aim</Filter>
+    </ClInclude>
+    <ClInclude Include="src\anti_aim\Defense_Controller.hpp">
       <Filter>src\anti_aim</Filter>
     </ClInclude>
     <ClInclude Include="src\anti_aim\Defense_History.hpp">
@@ -182,9 +155,6 @@
     <ClInclude Include="src\network\Send_Move.hpp">
       <Filter>src\network</Filter>
     </ClInclude>
-    <ClInclude Include="src\network\Shift_Controller.hpp">
-      <Filter>src\network</Filter>
-    </ClInclude>
     <ClInclude Include="src\network\Write_Events.hpp">
       <Filter>src\network</Filter>
     </ClInclude>
@@ -218,9 +188,6 @@
     <ClInclude Include="src\prediction\Prediction_Timing.hpp">
       <Filter>src\prediction</Filter>
     </ClInclude>
-    <ClInclude Include="src\prediction\Source_Animation_Model.hpp">
-      <Filter>src\prediction</Filter>
-    </ClInclude>
     <ClInclude Include="src\prediction\Update_Animation.hpp">
       <Filter>src\prediction</Filter>
     </ClInclude>
@@ -239,9 +206,6 @@
     <ClInclude Include="src\render\Menu_Theme.hpp">
       <Filter>src\render</Filter>
     </ClInclude>
-    <ClInclude Include="src\render\Hud_Layout.hpp">
-      <Filter>src\render</Filter>
-    </ClInclude>
     <ClInclude Include="src\render\Paint_Traverse.hpp">
       <Filter>src\render</Filter>
     </ClInclude>
@@ -254,38 +218,11 @@
     <ClInclude Include="src\render\Visuals.hpp">
       <Filter>src\render</Filter>
     </ClInclude>
-    <ClInclude Include="src\render\ESP_Layout.hpp">
-      <Filter>src\render</Filter>
-    </ClInclude>
     <ClInclude Include="third_party\Byte_Manager\Byte_Manager.hpp">
       <Filter>third_party\Byte_Manager</Filter>
     </ClInclude>
     <ClInclude Include="third_party\Redirection_Manager\Redirection_Manager.hpp">
       <Filter>third_party\Redirection_Manager</Filter>
-    </ClInclude>
-    <ClInclude Include="src\aim\Combat_Inference.hpp">
-      <Filter>src\aim</Filter>
-    </ClInclude>
-    <ClInclude Include="src\aim\Shot_Yield.hpp">
-      <Filter>src\aim</Filter>
-    </ClInclude>
-    <ClInclude Include="src\aim\Penetration_Math.hpp">
-      <Filter>src\aim</Filter>
-    </ClInclude>
-    <ClInclude Include="src\anti_aim\Defense_Game.hpp">
-      <Filter>src\anti_aim</Filter>
-    </ClInclude>
-    <ClInclude Include="src\anti_aim\Defense_Planner.hpp">
-      <Filter>src\anti_aim</Filter>
-    </ClInclude>
-    <ClInclude Include="src\prediction\Animation_Snapshot.hpp">
-      <Filter>src\prediction</Filter>
-    </ClInclude>
-    <ClInclude Include="src\core\Frame_Work.hpp">
-      <Filter>src\core</Filter>
-    </ClInclude>
-    <ClInclude Include="src\prediction\Arrival_Calibration.hpp">
-      <Filter>src\prediction</Filter>
     </ClInclude>
   </ItemGroup>
 </Project>

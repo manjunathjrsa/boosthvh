@@ -1,6 +1,7 @@
 #include "../src/prediction/Motion_Window.hpp"
 #include <cassert>
 #include <cstdio>
+#include <limits>
 
 int main()
 {
@@ -23,5 +24,18 @@ int main()
     assert(!window.Estimate(velocity)); // Missing updates start a fresh window.
     window.Reset();
     assert(!window.Estimate(velocity));
+    // A non-finite sample clears the window even under /fp:fast (std::isfinite folded to true there)
+    for (int tick = 0; tick < 5; ++tick)
+    {
+        float time = 2.f + tick * 0.01f;
+        float moving[3] = {time * 200.f, 0.f, 0.f};
+        window.Add(moving, time);
+    }
+    assert(window.Count == 5);
+    float invalid[3] = {std::nanf(""), 0.f, 0.f};
+    window.Add(invalid, 2.05f);
+    assert(window.Count == 0);
+    window.Add(position, std::numeric_limits<float>::infinity());
+    assert(window.Count == 0);
     std::puts("Motion window regression passed");
 }

@@ -20,12 +20,97 @@
 // which is within chance. Left in the menu as it was.
 
 #include "Anti_Aim_Patterns.hpp"
-#include "../prediction/Source_Animation_Model.hpp"
-#include "Defense_Planner.hpp"
+#include "Anti_Aim_Classic.hpp"
 
 Anti_Aim_Patterns Anti_Aim_Pattern_State;
-double Anti_Aim_Guide_Total_Ms = 0., Anti_Aim_Guide_Max_Ms = 0.;
-unsigned int Anti_Aim_Guide_Calls = 0;
+
+// Classic anti-aim (Anti_Aim_Classic.hpp): the direction to the enemy the old source faced, the first of its sorted
+// target list. The same enemies as that list: not white-listed (priority -1), alive, the other team, not dormant.
+// When none is sent to me the old source had no anti-aim; r6 follows Anti_Aim_Always (Classic_Base_Choose): the spot
+// of the last enemy faced for 10 s, then the view. Returns 0 only for Classic_Base_None. Number gets his index (0 if
+// none is sent now) and Source where the direction came from, both for the log.
+
+float Anti_Aim_Classic_Last_Origin[3];
+
+float Anti_Aim_Classic_Last_Time;
+
+// The side (Anti_Aim_Classic_Side, flipped after a head hit) is in Anti_Bruteforce.hpp, next to Anti_Aim_Threat
+
+__int8 Anti_Aim_Classic_Base(void* Local_Player, const float* Local_Origin, float View_Yaw, float* Yaw, __int32* Number, __int32* Source)
+{
+	Global_Variables_Structure* Global_Variables = *(Global_Variables_Structure**)607726732;
+
+	void* Best = nullptr;
+
+	__int32 Best_Priority = 0;
+
+	float Best_Distance = 0.f;
+
+	*Number = 0;
+
+	for (__int32 Index = 1; Index <= Global_Variables->Maximum_Clients && Index < 65; Index += 1)
+	{
+		if (Players_Data[Index].Priority == -1)
+		{
+			continue;
+		}
+
+		void* Enemy = *(void**)((unsigned __int32)607973860 + ((Index - 4097) << 4));
+
+		if (Enemy == nullptr || Enemy == Local_Player)
+		{
+			continue;
+		}
+
+		if (*(__int8*)((unsigned __int32)Enemy + 135) != 0 || *(__int32*)((unsigned __int32)Enemy + 144) == *(__int32*)((unsigned __int32)Local_Player + 144) || *(__int8*)((unsigned __int32)Enemy + 320) != 0)
+		{
+			continue;
+		}
+
+		float* Enemy_Origin = (float*)((unsigned __int32)Enemy + 668);
+
+		float Distance = __builtin_sqrtf(__builtin_powf(Local_Origin[0] - Enemy_Origin[0], 2.f) + __builtin_powf(Local_Origin[1] - Enemy_Origin[1], 2.f) + __builtin_powf(Local_Origin[2] - Enemy_Origin[2], 2.f));
+
+		// -2 (clean list) is read as 0, as in the aimbot's target list
+		__int32 Priority = Players_Data[Index].Priority == -2 ? 0 : Players_Data[Index].Priority;
+
+		if (Best == nullptr || Classic_Target_Before(Priority, Distance, Best_Priority, Best_Distance))
+		{
+			Best = Enemy;
+
+			Best_Priority = Priority;
+
+			Best_Distance = Distance;
+
+			*Number = Index;
+		}
+	}
+
+	*Source = Classic_Base_Choose(Best != nullptr, Interface_Anti_Aim_Always.Integer == 1, Anti_Aim_Classic_Last_Time, Global_Variables->Real_Time);
+
+	if (*Source == Classic_Base_None)
+	{
+		return 0;
+	}
+
+	if (*Source == Classic_Base_View)
+	{
+		*Yaw = View_Yaw;
+
+		return 1;
+	}
+
+	if (*Source == Classic_Base_Enemy)
+	{
+		Byte_Manager::Copy_Bytes(1, Anti_Aim_Classic_Last_Origin, sizeof(Anti_Aim_Classic_Last_Origin), (float*)((unsigned __int32)Best + 668));
+
+		Anti_Aim_Classic_Last_Time = Global_Variables->Real_Time;
+	}
+
+	*Yaw = __builtin_atan2f(Anti_Aim_Classic_Last_Origin[1] - Local_Origin[1], Anti_Aim_Classic_Last_Origin[0] - Local_Origin[0]) * 180.f / 3.1415927f;
+
+	return 1;
+}
 
 
 float Anti_Aim_Last_Enemy_Origin[3];
@@ -61,17 +146,9 @@ Anti_Aim_Cover_Sample Anti_Aim_Visibility[65], Anti_Aim_Cover;
 void Anti_Aim_Reset_Patterns()
 {
 	Anti_Aim_Pattern_State.Reset();
-    Anti_Aim_Animation.Reset();
-    Anti_Aim_Guide_Total_Ms = Anti_Aim_Guide_Max_Ms = 0.;
-    Anti_Aim_Guide_Calls = 0;
 	Anti_Aim_Packet_Base.Active = false;
     for (auto& sample : Anti_Aim_Visibility) sample.Valid = false;
     Anti_Aim_Cover.Valid = false;
-    Defense_Local.Valid = false; Defense_Planner_Selected_Side = 0;
-    for (auto& count : Defense_Game_Choices) count = 0;
-    Defense_Game_Last_Worst = Defense_Game_Last_Cover = 0.f;
-    Defense_Game_Learned_Kept = 0;
-    Defense_Pressure = {};
 }
 
 Heading_Filter Anti_Aim_Bearing = {};
@@ -79,6 +156,22 @@ Heading_Filter Anti_Aim_Bearing = {};
 __int32 Anti_Aim_Bearing_Target;
 
 __int32 Anti_Aim_Bearing_Mode;
+
+void Anti_Aim_Reset_Player(int Number)
+{
+    if (Number <= 0 || Number >= 65) return;
+    Anti_Aim_Visibility[Number] = {};
+    if (Anti_Aim_Primary == Number || Anti_Aim_Bearing_Target == Number)
+    {
+        Anti_Aim_Primary = 0;
+        Anti_Aim_Bearing_Target = 0;
+        Anti_Aim_Bearing.Reset();
+        Anti_Aim_Packet_Base.Active = false;
+        Anti_Aim_Cover.Valid = false;
+        Anti_Aim_Last_Enemy_Time = 0.f;
+        Anti_Aim_Freestand_Side = 0;
+    }
+}
 
 // Anti_Aim_Freestand_Side / _Time: Anti_Bruteforce.hpp (the statistics log the side)
 
@@ -97,7 +190,6 @@ __int8 Anti_Aim_Compute_Base(void* Local_Player, float* Local_Origin, float View
 {
 	Global_Variables_Structure* Global_Variables = *(Global_Variables_Structure**)607726732;
 
-	Defense_Planner_Threat_Count = 0;
 	float My_Head[3] = { Local_Origin[0], Local_Origin[1], Local_Origin[2] + 64.f };
 
 	float Sum[2] = { 0.f, 0.f };
@@ -163,7 +255,6 @@ __int8 Anti_Aim_Compute_Base(void* Local_Player, float* Local_Origin, float View
                 cached.Weight = Trace.Fraction == 1.f ? 1.f : .25f;
             }
             Weight = cached.Weight;
-            if(cached.Weight>=1.f)Defense_Pressure.Observe(V7_Session,Number,Global_Variables->Real_Time);
 		}
 
 		if (Threat_Recent == 1 && Number == Anti_Aim_Threat)
@@ -171,8 +262,7 @@ __int8 Anti_Aim_Compute_Base(void* Local_Player, float* Local_Origin, float View
 			Weight *= 3.f;
 		}
 
-		Defense_Planner_Add(Enemy, Weight / (1.f + Distance / 2000.f));
-        Sum[0] += Direction[0] / Distance * Weight;
+		Sum[0] += Direction[0] / Distance * Weight;
 
 		Sum[1] += Direction[1] / Distance * Weight;
 
@@ -207,7 +297,6 @@ __int8 Anti_Aim_Compute_Base(void* Local_Player, float* Local_Origin, float View
 
 	if (Primary == nullptr)
 	{
-		Anti_Aim_Primary = 0;
 		Anti_Aim_Bearing.Reset();
 		Anti_Aim_Freestand_Side = 0;
 

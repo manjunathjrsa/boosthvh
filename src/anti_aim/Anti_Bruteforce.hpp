@@ -1,4 +1,4 @@
-#include "../prediction/Source_Animation_Model.hpp"
+#include "Defense_History.hpp"
 
 __int32 Anti_Bruteforce_Angles_Count;
 
@@ -195,6 +195,12 @@ float Anti_Aim_State_Shots[65][Anti_Aim_Maximum_States];
 float Anti_Aim_State_Heads[65][Anti_Aim_Maximum_States];
 
 __int32 Anti_Aim_Primary;
+
+void Anti_Aim_Forget_Enemy(int Number)
+{
+    Defense_Reset_Enemy_Row(Anti_Aim_State_Shots, Number);
+    Defense_Reset_Enemy_Row(Anti_Aim_State_Heads, Number);
+}
 
 struct Anti_Aim_State_Change_Structure
 {
@@ -507,7 +513,50 @@ void Anti_Bruteforce_Randomize()
 
 float Desync_Choked_Offset(float Desync, float Interval, __int32 Choked_Index)
 {
-    return Source_Animation_Legacy_Offset(Desync, Interval, Choked_Index);
+	float Step = 720.f * Interval;
+
+	float Amount = std::clamp(__builtin_fabsf(Desync), 0.f, 90.f);
+
+	float Offset;
+
+    // Direct convergence at 45-82 degrees can spend an entire short group
+    // crossing zero after a side change. Use the same first two guides as
+    // the maximum-angle path, then establish at least Amount + Step on the
+    // desired side before the send command pulls the feet back by Step.
+    // This follows the existing convergence model; server behavior still
+    // needs gameplay validation. Preserve small explicit magnitudes.
+	if (Amount >= 45.f)
+	{
+		if (Choked_Index == 0)
+		{
+			Offset = 75.f;
+		}
+		else if (Choked_Index == 1)
+		{
+			Offset = 150.f;
+		}
+		else if (Choked_Index == 2)
+		{
+			Offset = Amount > 90.f - Step ? 200.f : 90.f + Amount + Step;
+		}
+		else
+		{
+			Offset = Amount > 90.f - Step ? 150.f : Amount + Step;
+		}
+	}
+	else
+	{
+		Offset = Amount + Step;
+
+		if (Offset < 45.f)
+		{
+			// Below 45 degrees the step is Step * distance / 45
+
+			Offset = Amount / (1.f - Step / 45.f);
+		}
+	}
+
+	return __builtin_copysignf(Offset, Desync);
 }
 
 // Anti_Aim_At_Threat: the last enemy who shot at me (set by Flush_Shots_At_Me), anti-aim faces away from him for a while
@@ -515,6 +564,13 @@ float Desync_Choked_Offset(float Desync, float Interval, __int32 Choked_Index)
 __int32 Anti_Aim_Threat;
 
 float Anti_Aim_Threat_Time;
+
+// Classic anti-aim side (r6, Anti_Aim_Classic.hpp Classic_Yaw): +1 the old source's offsets, -1 mirrored.
+// Flush_Shots_At_Me (Event_Processor.hpp) flips it after a head or fatal hit when Anti_Aim_Classic_Flip is 1.
+
+float Anti_Aim_Classic_Side = 1.f;
+
+__int32 Anti_Aim_Classic_Flips;
 
 // Freestanding (Anti_Aim.hpp): 0 none, 1 my head goes to the left side of the strongest enemy (seen from me facing him),
 // 2 to his right; and when a side was last seen

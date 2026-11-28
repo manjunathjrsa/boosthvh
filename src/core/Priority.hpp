@@ -4,7 +4,6 @@
 #include <algorithm>
 #include <cmath>
 #include "../prediction/Prediction_Calibration.hpp"
-#include "../prediction/Arrival_Calibration.hpp"
 
 inline void Resolver_Observe_Yaw(float yaw, bool first, float& previous, float& delta, int& state, int& observations)
 {
@@ -81,25 +80,19 @@ struct Player_Data_Structure
 
 	__int8 Pitch_Resolved;
 
-	// Pitch arms (Update_Animation.hpp, forty-second round): per network pitch value he uses (Pitch_Slot_Count kept,
-	// the least recently seen is replaced), which server pitch is tried (0 as received or Resolve_Pitch's 90, 1 up -90,
-	// 2 down +90) and the head and chest/stomach hits on it; what was written into his eye pitch last (Pitch_Written 1).
-	// v7.6.19: 8 slots (was 4). Each shot of his sends a new real pitch, and with 4 slots those evicted his fake
-	// values, so a slot and its learned arm restarted every few seconds (19:03, 19:05, 19:07 on 26 Nov).
+	// Pitch arms (Update_Animation.hpp, forty-second round): per network pitch value he uses (4 kept, the least
+	// recently seen is replaced), which server pitch is tried (0 as received or Resolve_Pitch's 90, 1 up -90,
+	// 2 down +90) and the head and chest/stomach hits on it; what was written into his eye pitch last (Pitch_Written 1)
 
-	float Pitch_Slot_Key[Pitch_Slot_Count];
+	float Pitch_Slot_Key[4];
 
-	__int32 Pitch_Slot_Arm[Pitch_Slot_Count];
+	__int32 Pitch_Slot_Arm[4];
 
-	float Pitch_Slot_Heads[Pitch_Slot_Count];
+	float Pitch_Slot_Heads[4];
 
-	float Pitch_Slot_Bodies[Pitch_Slot_Count];
+	float Pitch_Slot_Bodies[4];
 
-    Combat_Pitch_Evidence Pitch_Slot_Recent[Pitch_Slot_Count];
-
-    Combat_Pitch_Trial Pitch_Slot_Trial[Pitch_Slot_Count];
-
-	__int32 Pitch_Slot_Seen[Pitch_Slot_Count];
+	__int32 Pitch_Slot_Seen[4];
 
 	__int32 Pitch_Slot_Clock;
 
@@ -142,11 +135,6 @@ struct Player_Data_Structure
 	// distance led along movement. It stays inactive until feedback is stable.
 
 	Prediction_Calibration Prediction_Lead_Calibration;
-
-	// v7.6.33: learned elapsed-tick shift of the packet-arrival model (Arrival_Calibration.hpp). Kept across
-	// his lives, reset when he connects.
-
-	Arrival_Calibration Prediction_Arrival_Calibration;
 
 	// Two consecutive accepted update velocities.  Extrapolation is permitted
 	// only while their horizontal directions agree; a hard bhop turn is not a

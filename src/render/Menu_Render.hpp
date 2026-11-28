@@ -3,7 +3,6 @@
 
 const wchar_t* Menu_Description(const Menu_Item_Structure& item)
 {
-    if (item.Handler == V7_Utility_Network_Fast_Command) return L"Request this server's tickrate for cl_cmdrate. P restores its low-rate request.";
     if (item.Weapon_Field) return L"Choose a weapon; -1 inherits its global setting.";
     if (item.Condition_Field) return L"-1 inherits the global setting.";
     if (item.Kind == 5) return L"Click and press a key. Escape clears the binding.";
@@ -13,7 +12,7 @@ const wchar_t* Menu_Description(const Menu_Item_Structure& item)
     if (item.Interface == &Interface_V7_Auto_Scope) return L"Optional sniper scope before aiming.";
     if (item.Interface == &Interface_V7_Spread_Minimum) return L"64 private spread seeds; conditional on the selected pose.";
     if (item.Interface == &Interface_V7_Shift_Mode) return L"Automatic idle trials, bounded commands, failure rollback.";
-    if (item.Interface == &Interface_V7_Shift_Maximum) return L"Cap idle trials and combat bursts at up to 21 extra commands.";
+    if (item.Interface == &Interface_V7_Shift_Maximum) return L"Extra commands share the 15-new-command packet budget.";
     if (item.Interface == &Interface_V7_Network_Auto) return L"Use measured jitter in confirmation and prediction uncertainty.";
     if (item.Interface == &Interface_Autowall_Minimum_Damage) return L"Required armor-adjusted damage through walls.";
     if (item.Interface == &Interface_Safe_Point) return L"Coverage across the record's resolver hypotheses.";
@@ -22,18 +21,13 @@ const wchar_t* Menu_Description(const Menu_Item_Structure& item)
     if (item.Interface == &Interface_Extrapolate_Minimum_Hit) return L"Modeled head score in prediction mode 2.";
     if (item.Interface == &Interface_Body_Aim_Lethal) return L"Lethal body fallback after the head scan fails.";
     if (item.Interface == &Interface_Prediction_Poses) return L"Experimental translated head/body geometry scoring.";
-    if (item.Interface == &Interface_Anti_Aim_Side_Learn) return L"Learn matched sides; adaptive defense chooses profile and side together.";
-    if (item.Interface == &Interface_AA_Exposure_Guard) return L"Shorten low-speed groups under visible, incoming or post-shot pressure.";
-    if (item.Interface == &Interface_One_Tap) return L"One attack per generated burst. No extra client cooldown or automatic forecast floor.";
-    if (item.Interface == &Interface_AA_Safe_Diversity) return L"Mix near-equal modeled risks to reduce repeated profiles; server pose is unknown.";
-    if (item.Interface == &Interface_ESP_Weapon) return L"Show the last received active weapon below enemy labels.";
-    if (item.Interface == &Interface_ESP_Offscreen) return L"Show edge markers for known enemies outside the camera.";
-    if (item.Interface == &Interface_ESP_Last_Seen) return L"Keep dim, age-labeled observations after dormancy. Zero disables them.";
+    if (item.Interface == &Interface_Anti_Aim_Side_Learn) return L"Learn matched final sides; each keeps at least a 25% chance.";
     if (item.Interface == &Interface_Extrapolate_Wait_Ticks) return L"Optional hold. Zero keeps immediate valid shots.";
     if (item.Interface == &Interface_Hide_Shot) return L"Legacy one-command hold; separate from shifted hide-shots.";
+    if (item.Interface == &Interface_Anti_Aim_Classic_Flip) return L"Mirrors the classic yaws after each head or fatal hit on you.";
+    if (item.Interface == &Interface_Anti_Aim_Always) return L"Off: no anti-aim while no enemy is sent (old source).";
     if (item.Interface == &Interface_Circle_Strafe) return L"Insomnia steering: accumulated movement yaw and fixed sidemove.";
     if (item.Interface == &Interface_Lag_Exploit) return L"Longer randomized packet groups; default off.";
-    if (item.Interface == &Interface_Send_After_Shot) return L"Send the command after a shot alone (old). Off: normal choke.";
     if (item.Interface == &Interface_Freestanding) return L"Threat-aware cover selection with cached checks.";
     if (item.Interface == &Interface_V7_Bind_Toggle) return L"Auto-peek always uses hold behavior.";
     if (item.Kind == 2) return L"Run this action; feedback appears below and in the log.";
@@ -45,8 +39,8 @@ void Menu_Value_Name(const Menu_Item_Structure& item, int value, wchar_t* text, 
     const wchar_t* name = nullptr;
     if (item.Interface == &Interface_Yaw_Pattern)
     {
-        const wchar_t* names[] = {L"Inherited",L"Centered jitter",L"Three-way",L"Random",L"Spin",L"Quarter cycle",L"Random quarters",L"Eight-way",L"Mirrored random",L"Shuffled eight",L"Adaptive families",L"Adaptive defense"};
-        if (value >= 0 && value < 12) name = names[value];
+        const wchar_t* names[] = {L"Inherited",L"Centered jitter",L"Three-way",L"Random",L"Spin",L"Quarter cycle",L"Random quarters",L"Eight-way",L"Mirrored random",L"Shuffled eight",L"Adaptive families"};
+        if (value >= 0 && value < 11) name = names[value];
     }
     if (item.Interface == &Interface_Desync_Pattern)
     {
@@ -92,7 +86,7 @@ void Menu_Render(int page, const int* items, int count, int selected, int x, int
     ui.Glass(x,y,right,bottom,14);
     ui.Round(x+8,y+8,x+Menu_Side-1,bottom-8,10,{13,17,27,220});
     ui.Label(L"COMPITATOR",x+20,y+20,Midnight::Text,3);
-    ui.Label(L"V7.6.38  /  MIDNIGHT",x+20,y+47,Midnight::Muted,1);
+    ui.Label(L"V7.6.1  /  MIDNIGHT",x+20,y+47,Midnight::Muted,1);
     for (int i=0;i<8;++i)
     {
         const int top=y+88+i*Menu_Nav_Height;
@@ -103,13 +97,7 @@ void Menu_Render(int page, const int* items, int count, int selected, int x, int
     ui.Label(L"Wheel / arrows",x+20,bottom-24,Midnight::Dim,1);
     ui.Label(Menu_Pages[page],left+8,y+20,Midnight::Text,2);
     wchar_t status[180];
-    if (page==3)
-    {
-        wchar_t rate[24];
-        if (V7_Utility.Last_Command_Rate >= 0.f) swprintf_s(rate,L"%.0f/s",V7_Utility.Last_Command_Rate);
-        else wcscpy_s(rate,L"unknown");
-        swprintf_s(status,L"Raw %.0f ms  |  jitter %.0f ms  |  command rate %ls",V7_Network.Raw_Outgoing*1000.f,V7_Network.Jitter*1000.f,rate);
-    }
+    if (page==3) swprintf_s(status,L"Raw %.0f ms  |  jitter %.0f ms  |  event delay %.0f ms",V7_Network.Raw_Outgoing*1000.f,V7_Network.Jitter*1000.f,Statistics_Event_Delay*1000.f);
     else if (page==4) swprintf_s(status,L"%hs  |  observed %d ticks  |  %hs",V7_Shift.Status(),V7_Shift.Verified,V7_Shift.Reason);
     else if (page==1) swprintf_s(status,L"Record age %d  |  context %d  |  %hs",Combat_Selected_Record_Age,Combat_Selected_Context,Combat_Block_Reason);
     else if (page==2) swprintf_s(status,L"Condition %d  |  held target %.1f  |  phase %d",Anti_Aim_Pattern_State.Condition,Anti_Aim_Pattern_State.Held_Desync,Anti_Aim_Pattern_State.Desync_Commands);

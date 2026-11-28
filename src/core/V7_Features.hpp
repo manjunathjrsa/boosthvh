@@ -10,31 +10,6 @@ inline bool V7_Readable(const void* pointer, size_t bytes)
     return start + bytes >= start && start + bytes <= reinterpret_cast<std::uintptr_t>(info.BaseAddress) + info.RegionSize;
 }
 
-bool V7_Read_Weapon_Class(void* weapon,char (&stable)[48]) {
-    stable[0]=0;
-    if (!weapon) return false;
-    // IClientNetworkable +8, GetClientClass slot 2. Both the call target and
-    // class name must belong to readable/executable regions of this client.
-    const auto networkable = reinterpret_cast<unsigned int>(weapon) + 8;
-    if (!V7_Readable(reinterpret_cast<void*>(networkable), 4)) return false;
-    const auto table = *reinterpret_cast<unsigned int**>(networkable);
-    if (!V7_Readable(table, 12) || table[2] < 0x24001000 || table[2] >= 0x242f2000) return false;
-    using Get_Class = void*(__thiscall*)(void*);
-    auto* client_class = Get_Class(table[2])(reinterpret_cast<void*>(networkable));
-    if (!V7_Readable(client_class, 12)) return false;
-    const char* name = *reinterpret_cast<const char**>(reinterpret_cast<unsigned int>(client_class) + 8);
-    if (!V7_Readable(name, 48)) return false;
-    int length = 0;
-    for (; length < 47 && name[length]; ++length)
-    {
-        const char c = name[length];
-        if (!(c >= 'A' && c <= 'Z') && !(c >= 'a' && c <= 'z') && !(c >= '0' && c <= '9') && c != '_') {stable[0]=0;return false;}
-        stable[length] = c;
-    }
-    if (!length || length >= 47) {stable[0]=0;return false;}
-    stable[length]=0;return true;
-}
-
 int V7_Weapon_Index(void* weapon)
 {
     if (!weapon) return 0;
@@ -42,8 +17,25 @@ int V7_Weapon_Index(void* weapon)
     const auto data = reinterpret_cast<std::uintptr_t>(Get_Data(604037872)(weapon));
     if (!data) return 0;
     for (int i = 1; i < V7_Weapon_Count; ++i) if (V7_Weapons[i].Data == data) return i;
-    char stable[48]{};
-    if(!V7_Read_Weapon_Class(weapon,stable))return 0;
+    // IClientNetworkable +8, GetClientClass slot 2. Both the call target and
+    // class name must belong to readable/executable regions of this client.
+    const auto networkable = reinterpret_cast<unsigned int>(weapon) + 8;
+    if (!V7_Readable(reinterpret_cast<void*>(networkable), 4)) return 0;
+    const auto table = *reinterpret_cast<unsigned int**>(networkable);
+    if (!V7_Readable(table, 12) || table[2] < 0x24001000 || table[2] >= 0x242f2000) return 0;
+    using Get_Class = void*(__thiscall*)(void*);
+    auto* client_class = Get_Class(table[2])(reinterpret_cast<void*>(networkable));
+    if (!V7_Readable(client_class, 12)) return 0;
+    const char* name = *reinterpret_cast<const char**>(reinterpret_cast<unsigned int>(client_class) + 8);
+    if (!V7_Readable(name, 48)) return 0;
+    char stable[48]{}; int length = 0;
+    for (; length < 47 && name[length]; ++length)
+    {
+        const char c = name[length];
+        if (!(c >= 'A' && c <= 'Z') && !(c >= 'a' && c <= 'z') && !(c >= '0' && c <= '9') && c != '_') return 0;
+        stable[length] = c;
+    }
+    if (!length || length >= 47) return 0;
     for (int i = 1; i < V7_Weapon_Count; ++i)
         if (!strcmp(stable, V7_Weapons[i].Class)) { V7_Weapons[i].Data = data; return i; }
     if (V7_Weapon_Count >= 32) return 0;
@@ -65,23 +57,6 @@ int V7_Model_First_Group(const Studio_Model_View& model, float (*bones)[3][4], f
         if (distance >= 0.f && distance < nearest) { nearest = distance; group = *reinterpret_cast<int*>(at + 4); }
     }
     return group;
-}
-
-bool V7_Model_Head_First(const Studio_Model_View& model, float (*bones)[3][4], float* eye, float* ray)
-{
-    float distance;
-    return Combat_Head_First(model.Count,
-        [&](int index)
-        {
-            const unsigned int at = model.Hitboxes + index * 68;
-            const int bone = *reinterpret_cast<int*>(at);
-            return bone >= 0 && bone < 128 ? *reinterpret_cast<int*>(at + 4) : -1;
-        },
-        [&](int index)
-        {
-            const int bone = *reinterpret_cast<int*>(model.Hitboxes + index * 68);
-            return Lag_Records_Ray_Box(eye, ray, bones[bone], model.Minimum(index), model.Maximum(index));
-        }, distance);
 }
 
 void V7_Update_Options(void* player)
@@ -149,6 +124,61 @@ bool V7_Can_Charge()
         if (trace.Fraction >= .999f) return false;
     }
     return true;
+}
+
+// Grounded auto-stop: brake only when a shot is about to be possible. It used to brake whenever Sorted_Target_List
+// was not empty, but that list is every alive enemy the server sends (seen or not), and at this point of the command
+// it is still the previous command's: with auto-stop on, WASD was replaced by braking whenever anyone was in the PVS.
+// Now: a gun with ammo that is ready within two ticks, and a clear line from my eyes to the head of one of the three
+// nearest enemies. The entity list is read fresh (no pointers kept from the last command), at most three traces.
+bool V7_Auto_Stop_Wanted(void* player)
+{
+    using Get_Weapon = void*(__thiscall*)(void*);
+    void* weapon = Get_Weapon(604036352)(player);
+    if (!weapon) return false;
+    const auto gun = reinterpret_cast<unsigned int>(weapon);
+    if (*reinterpret_cast<int*>(gun + 1780) == -1 || *reinterpret_cast<int*>(gun + 1788) <= 0) return false;
+    auto* globals = *reinterpret_cast<Global_Variables_Structure**>(607726732);
+    const auto base = reinterpret_cast<unsigned int>(player);
+    const float ready = (std::max)(*reinterpret_cast<float*>(base + 2544), *reinterpret_cast<float*>(gun + 1720));
+    if (!(ready <= Statistics_Server_Time + 2.f * globals->Interval_Per_Tick)) return false;
+    struct Candidate { void* Entity; float Distance; };
+    Candidate nearest[3]{};
+    int count = 0;
+    const float* origin = reinterpret_cast<float*>(base + 668);
+    for (int number = 1; number <= globals->Maximum_Clients && number < 65; ++number)
+    {
+        if (Players_Data[number].Priority == -1) continue;
+        auto* enemy = *reinterpret_cast<void**>(607973860u + ((number - 4097) << 4));
+        if (!enemy || enemy == player) continue;
+        const auto at = reinterpret_cast<unsigned int>(enemy);
+        if (*reinterpret_cast<unsigned char*>(at + 135) || *reinterpret_cast<unsigned char*>(at + 320)
+            || *reinterpret_cast<int*>(at + 144) == *reinterpret_cast<int*>(base + 144)) continue;
+        const float* other = reinterpret_cast<float*>(at + 668);
+        const float distance = (other[0] - origin[0]) * (other[0] - origin[0])
+            + (other[1] - origin[1]) * (other[1] - origin[1]) + (other[2] - origin[2]) * (other[2] - origin[2]);
+        if (count < 3) nearest[count++] = {enemy, distance};
+        else if (distance < nearest[2].Distance) nearest[2] = {enemy, distance};
+        else continue;
+        for (int index = count - 1; index > 0 && nearest[index].Distance < nearest[index - 1].Distance; --index)
+            std::swap(nearest[index], nearest[index - 1]);
+    }
+    if (!count) return false;
+    using Get_Eye_Position = void(__thiscall*)(void*, float*);
+    float eye[3];
+    Get_Eye_Position(604058320)(player, eye);
+    for (int index = 0; index < count; ++index)
+    {
+        const auto at = reinterpret_cast<unsigned int>(nearest[index].Entity);
+        const float* other = reinterpret_cast<float*>(at + 668);
+        // m_fFlags (+0x2B4) FL_DUCKING: the head is about 18 units lower
+        const float height = (*reinterpret_cast<int*>(at + 692) & 2) ? 46.f : 64.f;
+        float head[3] = {other[0], other[1], other[2] + height};
+        Autowall_Trace_Structure trace;
+        Autowall_Trace_Line(eye, head, player, &trace);
+        if (trace.Fraction >= .97f || trace.Entity == nearest[index].Entity) return true;
+    }
+    return false;
 }
 
 template <typename Command> void V7_Auto_Peek(Command* command, void* player, const float* origin, float move_yaw, bool manual_move)

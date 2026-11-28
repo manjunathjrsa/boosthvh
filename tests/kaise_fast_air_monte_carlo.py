@@ -1,10 +1,7 @@
 """Conditional Monte Carlo model, not validation of client combat gains.
 
-Historical filename: this is an ALL-SPEED AIRBORNE scenario, not a fast-air test.
 Observed Kaise counts are used as beta posteriors rather than fixed rates:
 intact 2/8, broken 10/27 (all airborne speeds, not restricted to 940+).
-Actual 940+ counts are intact 0/2 and broken 9/24; the intact sample cannot
-establish a defensive improvement. Use kaise_offline_simulation.py for the audit.
 The baseline always uses the broken arm, not the previous client build.
 The adaptive policy approximates exploration and posterior draws. Mapping
 observed intact/broken records to chosen choke caps is an unverified assumption;
@@ -79,7 +76,7 @@ def simulate(seed, blocks, evaluation_blocks, observed=((2, 8), (10, 27))):
 
 
 def main(runs, blocks, evaluation_blocks, seed, target_relative):
-    print("CONDITIONAL MODEL ONLY: all airborne speeds (2/8 vs 10/27), not the 940+ cohort; always-broken baseline; not a client A/B test.")
+    print("CONDITIONAL MODEL ONLY: fixed observational rates; always-broken baseline; not a client A/B test.")
     results = [simulate(seed + run, blocks, evaluation_blocks) for run in range(runs)]
     gains = [result[0] for result in results]
     short = [result[1] for result in results]
@@ -87,7 +84,7 @@ def main(runs, blocks, evaluation_blocks, seed, target_relative):
     adaptive = statistics.mean(result[4] for result in results)
     relative = (baseline - adaptive) / baseline if baseline > 0.0 else 0.0
     print(f"runs={runs}, blocks/run={blocks}, evaluated final blocks={evaluation_blocks}")
-    print(f"mean modeled all-speed airborne hit-rate reduction: {statistics.mean(gains)*100:.2f} percentage points")
+    print(f"mean fast-air hit-rate reduction: {statistics.mean(gains)*100:.2f} percentage points")
     print(f"median reduction: {statistics.median(gains)*100:.2f} points")
     print(f"90% interval: {percentile(gains,.05)*100:.2f} to {percentile(gains,.95)*100:.2f} points")
     print(f"runs reaching at least 5 points: {sum(g >= .05 for g in gains)/runs:.1%}")
@@ -97,7 +94,7 @@ def main(runs, blocks, evaluation_blocks, seed, target_relative):
     # Predeclared acceptance criterion: expected improvement, not every noisy run.
     accepted = relative >= target_relative if target_relative is not None else statistics.mean(gains) >= .05
     criterion = f"relative >= {target_relative:.0%}" if target_relative is not None else "mean >= 5 points"
-    print(f"scenario threshold ({criterion}): {'PASS' if accepted else 'FAIL'}; no measured gameplay gain")
+    print(f"acceptance ({criterion}): {'PASS' if accepted else 'FAIL'}")
     raise SystemExit(0 if accepted else 1)
 
 

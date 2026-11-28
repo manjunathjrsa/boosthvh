@@ -1,8 +1,3 @@
-#include "Penetration_Math.hpp"
-
-bool Autowall_Path_Verified = false;
-unsigned int Autowall_Trace_Calls = 0;
-
 // Autowall: a copy of the game's own bullet penetration loop, CCSPlayer::FireBullet (client.dll 0x241CEE30, v34).
 // Everything below was read out of this client.dll:
 //   weapon info (FX_FireBullets 0x241D5160): Penetration +0x7DC, Damage +0x7E0, Range +0x7E4, RangeModifier +0x7E8, AmmoType +0x620
@@ -102,8 +97,6 @@ void Autowall_Trace_Line(float* Start, float* End, void* Skip, Autowall_Trace_St
 // checks too. Used where the players' current hitboxes must not count: a lag record of the target (the server moves
 // him back, so where the client shows him now is in the way of nothing), and the freestanding checks (walls only).
 
-struct Autowall_World_Filter_Structure { void** Table; void* Skip; };
-
 __int8 __fastcall Autowall_World_Should_Hit(void* Filter, void* Unused, void* Entity, __int32 Mask)
 {
 	if (Entity == nullptr)
@@ -111,7 +104,7 @@ __int8 __fastcall Autowall_World_Should_Hit(void* Filter, void* Unused, void* En
 		return 1;
 	}
 
-	return Entity != ((Autowall_World_Filter_Structure*)Filter)->Skip && *(void**)Entity != (void*)607350148;
+	return *(void**)Entity != (void*)607350148;
 }
 
 __int32 __fastcall Autowall_World_Trace_Type(void* Filter, void* Unused)
@@ -121,7 +114,7 @@ __int32 __fastcall Autowall_World_Trace_Type(void* Filter, void* Unused)
 
 void* Autowall_World_Filter_Table[2] = { (void*)Autowall_World_Should_Hit, (void*)Autowall_World_Trace_Type };
 
-void Autowall_Trace_Line_World_Raw(float* Start, float* End, Autowall_Trace_Structure* Trace, void* Skip)
+void Autowall_Trace_Line_World(float* Start, float* End, Autowall_Trace_Structure* Trace)
 {
 	using Initialize_Ray_Type = void(__thiscall*)(void* Ray, float* Start, float* End);
 
@@ -131,15 +124,13 @@ void Autowall_Trace_Line_World_Raw(float* Start, float* End, Autowall_Trace_Stru
 
 	Initialize_Ray_Type(537380224)(&Ray, Start, End);
 
-	Autowall_World_Filter_Structure Filter = { Autowall_World_Filter_Table, Skip };
+	struct
+	{
+		void** Table;
+	}
+	Filter = { Autowall_World_Filter_Table };
 
 	Perform_Trace_Type(537565888)((void*)540446304, &Ray, 1174421515, &Filter, Trace);
-}
-
-// World traces are counted for COMBAT PLANNER (v7.6.33: no longer cached, see Penetration_Math.hpp)
-void Autowall_Trace_Line_World(float* start, float* end, Autowall_Trace_Structure* trace, void* skip = nullptr) {
-    ++Autowall_Trace_Calls;
-    Autowall_Trace_Line_World_Raw(start, end, trace, skip);
 }
 
 void Autowall_Clip_Trace_To_Players(float* Start, float* End, void* Skip, Autowall_Trace_Structure* Trace)
@@ -171,7 +162,26 @@ unsigned __int16 Autowall_Get_Material(Autowall_Trace_Structure* Trace)
 
 void Autowall_Get_Material_Parameters(unsigned __int16 Material, float* Penetration_Modifier, float* Damage_Modifier)
 {
-    Penetration_Math::Material(Material, *Penetration_Modifier, *Damage_Modifier);
+	switch (Material)
+	{
+		case 'C': *Penetration_Modifier = 0.4f; *Damage_Modifier = 0.25f; return;
+
+		case 'D': *Penetration_Modifier = 0.5f; *Damage_Modifier = 0.3f; return;
+
+		case 'G': *Penetration_Modifier = 1.f; *Damage_Modifier = 0.99f; return;
+
+		case 'M': *Penetration_Modifier = 0.5f; *Damage_Modifier = 0.3f; return;
+
+		case 'P': *Penetration_Modifier = 0.4f; *Damage_Modifier = 0.45f; return;
+
+		case 'T': *Penetration_Modifier = 0.65f; *Damage_Modifier = 0.3f; return;
+
+		case 'V': *Penetration_Modifier = 0.5f; *Damage_Modifier = 0.45f; return;
+
+		case 'W': *Penetration_Modifier = 1.f; *Damage_Modifier = 0.6f; return;
+
+		default: *Penetration_Modifier = 1.f; *Damage_Modifier = 0.5f; return;
+	}
 }
 
 // TraceToExit (0x241CE960): step forward until the point is outside solid geometry
@@ -235,7 +245,6 @@ float Autowall_Hitgroup_Multiplier(__int32 Group)
 float Autowall_Damage(float* Eye_Position, float* Direction, void* Local_Player, void* Weapon, void* Target, __int32* Hitgroup, __int8* Penetrated, float Stop_Distance = 0.f)
 {
 	*Hitgroup = 0;
-    Autowall_Path_Verified = true;
 
 	*Penetrated = 0;
 
@@ -269,7 +278,7 @@ float Autowall_Damage(float* Eye_Position, float* Direction, void* Local_Player,
 
 	Segment_Label:
 	{
-		if (Damage <= 0.f || Distance <= 0.f || Segments == 8)
+		if (Damage <= 0.f || Segments == 8)
 		{
 			return 0.f;
 		}
@@ -296,8 +305,7 @@ float Autowall_Damage(float* Eye_Position, float* Direction, void* Local_Player,
 
 			if (Current_Distance + Trace.Fraction * Distance >= Stop_Distance)
 			{
-				if (Trace.Start_Solid || Trace.All_Solid) { Autowall_Path_Verified = false; return 0.f; }
-                return Penetration_Math::Falloff(Damage, Range_Modifier, Stop_Distance);
+				return Damage * __builtin_powf(Range_Modifier, Stop_Distance / 500.f);
 			}
 		}
 		else
@@ -321,9 +329,7 @@ float Autowall_Damage(float* Eye_Position, float* Direction, void* Local_Player,
 			return 0.f;
 		}
 
-		if (Trace.Start_Solid || Trace.All_Solid) { Autowall_Path_Verified = false; return 0.f; }
-        unsigned __int16 Enter_Material = Autowall_Get_Material(&Trace);
-        if (!Penetration_Math::Material_Trusted(Enter_Material, Trace.Entity == Target, (Trace.Contents & 8) != 0)) Autowall_Path_Verified = false;
+		unsigned __int16 Enter_Material = Autowall_Get_Material(&Trace);
 
 		float Penetration_Modifier;
 
@@ -342,7 +348,7 @@ float Autowall_Damage(float* Eye_Position, float* Direction, void* Local_Player,
 
 		Current_Distance += Trace.Fraction * Distance;
 
-		Damage = Penetration_Math::Falloff(Damage, Range_Modifier, Current_Distance);
+		Damage *= __builtin_powf(Range_Modifier, Current_Distance / 500.f);
 
 		if (Current_Distance > Penetration_Distance)
 		{
@@ -383,21 +389,17 @@ float Autowall_Damage(float* Eye_Position, float* Direction, void* Local_Player,
 
 		Autowall_Trace_Structure Exit_Trace;
 
-		if (Stop_Distance > 0.f) Autowall_Trace_Line_World(Exit, Trace.End, &Exit_Trace);
-        else Autowall_Trace_Line(Exit, Trace.End, nullptr, &Exit_Trace);
+		Autowall_Trace_Line(Exit, Trace.End, nullptr, &Exit_Trace);
 
 		if (Exit_Trace.Entity != Trace.Entity)
 		{
 			if (Exit_Trace.Entity != nullptr)
 			{
-				if (Stop_Distance > 0.f) Autowall_Trace_Line_World(Exit, Trace.End, &Exit_Trace, Exit_Trace.Entity);
-                else Autowall_Trace_Line(Exit, Trace.End, Exit_Trace.Entity, &Exit_Trace);
+				Autowall_Trace_Line(Exit, Trace.End, Exit_Trace.Entity, &Exit_Trace);
 			}
 		}
 
-		if (Exit_Trace.Start_Solid || Exit_Trace.All_Solid || Exit_Trace.Fraction >= 1.f) { Autowall_Path_Verified = false; return 0.f; }
-        unsigned __int16 Exit_Material = Autowall_Get_Material(&Exit_Trace);
-        if (!Penetration_Math::Known(Exit_Material) && !Hit_Grate) Autowall_Path_Verified = false;
+		unsigned __int16 Exit_Material = Autowall_Get_Material(&Exit_Trace);
 
 		if (Enter_Material == Exit_Material)
 		{
@@ -409,7 +411,7 @@ float Autowall_Damage(float* Eye_Position, float* Direction, void* Local_Player,
 
 		float Trace_Distance = __builtin_sqrtf(__builtin_powf(Exit_Trace.End[0] - Trace.End[0], 2.f) + __builtin_powf(Exit_Trace.End[1] - Trace.End[1], 2.f) + __builtin_powf(Exit_Trace.End[2] - Trace.End[2], 2.f));
 
-		if (Trace_Distance < .001f || Trace_Distance > Penetration_Power * Penetration_Modifier)
+		if (Trace_Distance > Penetration_Power * Penetration_Modifier)
 		{
 			return 0.f;
 		}
@@ -478,7 +480,14 @@ float Autowall_Apply_Armor(float Damage, __int32 Group, void* Weapon, void* Targ
 			Armor_Ratio = 1.5f;
 		}
 
-		return Penetration_Math::Armor(Damage, Armor_Ratio, Armor, true);
+		float Health_Damage = Damage * Armor_Ratio * 0.5f;
+
+		if ((Damage - Health_Damage) * 0.5f > Armor)
+		{
+			Health_Damage = Damage - Armor * 2.f;
+		}
+
+		Damage = Health_Damage;
 	}
 
 	return __builtin_floorf(Damage);
@@ -497,18 +506,6 @@ float Autowall_Required_Damage(void* Target)
 
     const float requested = V7_Damage_Active ? Interface_V7_Override_Damage.Floating_Point : V7_Effective.Damage;
 	return min(requested, (float)Health);
-}
-
-// Strict mode requires a known-material, non-solid, complete penetration path.
-// Distance/damage alone cannot establish whether an otherwise valid path fails.
-__int8 Autowall_Wall_Shot_Trusted(float Damage, float Distance)
-{
-	if (Interface_Autowall_Strict.Integer == 0)
-	{
-		return 1;
-	}
-
-	return Penetration_Math::Trusted(Damage, Distance, Autowall_Path_Verified);
 }
 
 float Autowall_Last_Damage;

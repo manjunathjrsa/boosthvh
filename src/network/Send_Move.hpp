@@ -68,7 +68,6 @@ void Redirected_Send_Move()
 		if (Write_Command_Type(604533440)(*(void**)540494868, (void*)((unsigned __int32)&Message + 52), From_Command_Number, To_Command_Number, nullptr) == 0)
 		{
 			Statistics_Log("SHOT DELIVERY -> command serialization failed at %d; packet not submitted", To_Command_Number);
-            Anti_Aim_Animation.Reset();
             if (V7_Shift.In_Burst) V7_Shift.Fail("command serialization failed");
 			return;
 		}
@@ -92,19 +91,36 @@ void Redirected_Send_Move()
 	using Send_Message_Type = void(__thiscall*)(void* Network_Channel, void* Message, void* Unknown_Parameter);
 
 	Send_Message_Type(537917776)(Network_Channel, &Message, nullptr);
-    Defense_Context Submitted_Context;
+    Defense_Packets.Reset(); // A new plan begins only after actual message submission.
     const float Submitted_Time = (*(Global_Variables_Structure**)607726732)->Real_Time;
-    if (Defense_Submissions.Submit((unsigned int)First_Command_Number, (unsigned int)Next_Command_Number,
-        Submitted_Time, Submitted_Context))
+    Defense_Context Submitted_Context;
+    float Submitted_Origin[3];
+    const bool Defense_Known = Defense_Submissions.Submit(
+        static_cast<unsigned int>(First_Command_Number), static_cast<unsigned int>(Next_Command_Number),
+        Submitted_Time, Submitted_Context, Submitted_Origin);
+    Submitted_Context.Choked = Choked_Commands;
+    if (Defense_Known)
     {
-        Statistics_On_Send(Submitted_Context.Origin, Submitted_Context.Choked);
+        Statistics_On_Send(Submitted_Origin, Choked_Commands);
         Submitted_Context.Send_Distance = Statistics_Last_Send_Distance;
-        Statistics_Last_Defense_Context = Submitted_Context;
-        Defense_Packet_History.Record_Context(Submitted_Context);
+        ++Defense_Submitted_Known;
     }
-    else if (Defense_Submissions.Staging(Submitted_Time))
+    else ++Defense_Submitted_Unknown;
+    // Unknown final commands explicitly end the previous known interval.
+    // Never extend old anti-aim evidence across an unobserved submission.
+    Defense_Packet_History.Record_Context(Submitted_Context);
+    static float Next_Defense_Delivery_Log = 0.f;
+    if (Submitted_Time >= Next_Defense_Delivery_Log || Submitted_Time < Next_Defense_Delivery_Log - 10.f)
     {
-        ++Statistics_Sends_Unmatched;
+        Statistics_Log("DEFENSE DELIVERY -> known %u unknown %u | final input %d context %s | actual choked %d | serialized/submitted, not server acknowledgement",
+            Defense_Submitted_Known, Defense_Submitted_Unknown, Next_Command_Number - 1,
+            Defense_Known ? "matched" : "unknown", Choked_Commands);
+        if (Defense_Known && Submitted_Context.Packet_Controlled)
+            Statistics_Log("DEFENSE RESULT -> planned choke %d actual %d | displacement %.1f units | crossed 64 %d | desired %.1f modeled %.1f | animation estimate valid %d",
+                Submitted_Context.Planned_Choke, Choked_Commands, Submitted_Context.Send_Distance,
+                Submitted_Context.Send_Distance > 64.f, Submitted_Context.Desired_Desync,
+                Submitted_Context.Modeled_Desync, Submitted_Context.Animation_Valid);
+        Next_Defense_Delivery_Log = Submitted_Time + 10.f;
     }
     V7_Shift.Serialized(First_Command_Number, Next_Command_Number - 1,
         (*(Global_Variables_Structure**)607726732)->Real_Time);

@@ -2,7 +2,7 @@
 
 ## Starting point
 
-The November 21 Kaise session contains 47 outgoing shots. The client recorded 16 hits (14 chest and 2 arm), 24 misses labeled prediction, one miss labeled record timing, and six unregistered shots. One outgoing shot used a 190 ms forecast. The log records the client's diagnosis. Determining which estimates were wrong requires an independent reference. [Session log](../logs/runtime/Compitator_Ware_Log.1.txt)
+The November 21 Kaise session contains 47 outgoing shots. The client recorded 16 hits (14 chest and 2 arm), 24 misses labeled prediction, one miss labeled record timing, and six unregistered shots. One outgoing shot used a 190 ms forecast. The log records the client's diagnosis. Determining which estimates were wrong requires an independent reference. [Session log](Release/Compitator_Ware_Log.1.txt)
 
 Evaluate three quantities separately. Movement prediction estimates the opponent's position. The facing-angle resolver estimates the opponent's body yaw. The anti-aim check compares the local player's expected body yaw with the body yaw the server applied. A movement improvement can help the first metric while leaving the other two unchanged.
 
