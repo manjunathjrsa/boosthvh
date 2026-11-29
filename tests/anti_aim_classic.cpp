@@ -116,6 +116,30 @@ template <typename Step> Run_Result Run(int Commands, int Minimum, int Maximum, 
     return Result;
 }
 
+// r8 jitter: runs the new decider alone with a per-group extra choke drawn from Draw(); returns the group lengths
+template <typename Step, typename Draw_Extra> Run_Result Run_Jitter(int Commands, int Minimum, int Maximum, Step Path, Draw_Extra Draw)
+{
+    Run_Result Result{};
+    float Networked[3];
+    Path(0, Networked);
+    int Choked = 0, Extra_Left = 0;
+    for (int Command = 0; Command < Commands; ++Command)
+    {
+        if (Choked == 0) Extra_Left = Draw();
+        float Before[3], After[3];
+        Path(Command, Before);
+        Path(Command + 1, After);
+        const Classic_Choke_Result New = Classic_Choke_Decide(Choked, Minimum, Maximum, Before, After, Networked, &Extra_Left);
+        if (New.Send)
+        {
+            if (Result.Group_Count < 512) Result.Groups[Result.Group_Count++] = Choked + 1;
+            Choked = 0;
+        }
+        else ++Choked;
+    }
+    return Result;
+}
+
 int main()
 {
     // Standing still: never 64 units, so every group runs to the maximum (21 choked + the sent one)
@@ -164,6 +188,50 @@ int main()
         Run(300, Minimum, Maximum, Curved);
     }
 
+    // r8 jitter. Extra 0 on every group is the old source (8-command groups at 1000 u/s).
+    {
+        auto Fast_Path = [](int Command, float* At) { At[0] = 10.f * Command; At[1] = 0.f; At[2] = 0.f; };
+        Run_Result None = Run_Jitter(400, 2, 21, Fast_Path, [] { return 0; });
+        for (int Group = 0; Group < None.Group_Count; ++Group) Check(None.Groups[Group] == 8, "jitter 0: the old 8-command groups");
+
+        // 0-2 extra per group: groups of 8-10, all three lengths seen, rhythm no longer fixed
+        std::mt19937 Draws(42);
+        Run_Result Jittered = Run_Jitter(4000, 2, 21, Fast_Path, [&] { return static_cast<int>(Draws() % 3); });
+        int Seen[32] = {};
+        for (int Group = 0; Group < Jittered.Group_Count; ++Group)
+        {
+            Check(Jittered.Groups[Group] >= 8 && Jittered.Groups[Group] <= 10, "jitter 2 at 1000 u/s: groups of 8-10");
+            ++Seen[Jittered.Groups[Group]];
+        }
+        Check(Seen[8] > 0 && Seen[9] > 0 && Seen[10] > 0, "jitter 2: all three lengths occur");
+
+        // Never past the maximum: a break near the cap sends at the cap whatever is left
+        Run_Result Capped = Run_Jitter(400, 2, 9, Fast_Path, [] { return 6; });
+        for (int Group = 0; Group < Capped.Group_Count; ++Group) Check(Capped.Groups[Group] <= 10, "jitter never passes Maximum_Choked_Commands");
+
+        // Standing: no break, so the jitter changes nothing (22-command groups)
+        auto Still_Path = [](int, float* At) { At[0] = 5.f; At[1] = 5.f; At[2] = 0.f; };
+        Run_Result Standing_Jitter = Run_Jitter(220, 2, 21, Still_Path, [] { return 2; });
+        for (int Group = 0; Group < Standing_Jitter.Group_Count; ++Group) Check(Standing_Jitter.Groups[Group] == 22, "jitter only acts past 64 units");
+
+        // Predicted send stays truthful with jitter: after a "predicted send" the next command sends
+        float Networked[3] = { 0.f, 0.f, 0.f };
+        int Choked = 0, Extra_Left = 0;
+        bool Previous_Predicted = false;
+        std::mt19937 More(7);
+        for (int Command = 0; Command < 2000; ++Command)
+        {
+            if (Choked == 0) Extra_Left = static_cast<int>(More() % 3);
+            float Before[3], After[3];
+            Fast_Path(Command, Before);
+            Fast_Path(Command + 1, After);
+            const Classic_Choke_Result R = Classic_Choke_Decide(Choked, 2, 21, Before, After, Networked, &Extra_Left);
+            if (Command > 0 && Previous_Predicted) Check(R.Send, "jitter: a predicted send is the next command's send");
+            Previous_Predicted = R.Predicted_Send;
+            if (R.Send) Choked = 0; else ++Choked;
+        }
+    }
+
     // Yaw: the same angles as the old source for both parities, sent and choked, negative command numbers too
     for (int Command = -5; Command < 6; ++Command)
         for (int Send = 0; Send < 2; ++Send)
@@ -194,6 +262,60 @@ int main()
     Check(Classic_Base_Choose(false, true, 40.f, 50.f) == Classic_Base_View, "view at 10 s");
     Check(Classic_Base_Choose(false, true, 0.f, 50.f) == Classic_Base_View, "view when no enemy was ever faced");
     Check(Classic_Base_Choose(false, true, 60.f, 50.f) == Classic_Base_View, "view after a clock rewind");
+
+    // r7 side learner. With nothing known, a head hit flips (as r6 did).
+    {
+        Classic_Side_Learner Learner;
+        Learner.Observe(3, -1.f, true);
+        Check(Learner.Choose(3, -1.f) == 1.f, "first head hit with no record flips");
+    }
+    // Kaise in r6: 19 head hits in 180 shots on +1, 18 in 569 on -1, interleaved. A head hit on -1 keeps -1; a head hit
+    // on +1 goes to -1. Everyone else (others) hit both sides alike and still flip on a head hit.
+    {
+        Classic_Side_Learner Learner;
+        int Plus_Shots = 0, Minus_Shots = 0, Plus_Heads = 0, Minus_Heads = 0;
+        for (int Shot = 0; Shot < 749; ++Shot)
+        {
+            // Spread his 180 +1 shots evenly through the 749
+            const bool On_Plus = (Shot * 180) / 749 != ((Shot + 1) * 180) / 749;
+            if (On_Plus)
+            {
+                const bool Head = (Plus_Shots * 19) / 180 != ((Plus_Shots + 1) * 19) / 180;
+                Learner.Observe(3, 1.f, Head);
+                ++Plus_Shots; Plus_Heads += Head;
+            }
+            else
+            {
+                const bool Head = (Minus_Shots * 18) / 569 != ((Minus_Shots + 1) * 18) / 569;
+                Learner.Observe(3, -1.f, Head);
+                ++Minus_Shots; Minus_Heads += Head;
+            }
+        }
+        Check(Plus_Shots == 180 && Minus_Shots == 569 && Plus_Heads == 19 && Minus_Heads == 18, "Kaise sample built as logged");
+        Check(Learner.Rate(3, 0) > 2.f * Learner.Rate(3, 1), "his head rate on +1 is well above -1");
+        Check(Learner.Choose(3, -1.f) == -1.f, "head hit on -1: keep -1 against Kaise");
+        Check(Learner.Choose(3, 1.f) == -1.f, "head hit on +1: go to -1 against Kaise");
+
+        // Another shooter with the same head rate on both sides (1 in 28 each): his own record can't decide, so the
+        // pooled rates do, and Kaise made -1 the safer side overall: a head hit keeps -1 or goes to it
+        for (int Shot = 0; Shot < 556; ++Shot)
+            Learner.Observe(5, Shot % 2 ? 1.f : -1.f, (Shot / 2) % 28 == 0);
+        Check(Learner.Rate(5, 0) > Learner.Rate(5, 1) && Learner.Rate(5, 0) < 1.5f * Learner.Rate(5, 1), "equal record: rates close, pool favours -1");
+        Check(Learner.Choose(5, -1.f) == -1.f && Learner.Choose(5, 1.f) == -1.f, "equal record: the side everyone hits less wins");
+
+        // A shooter who hits -1 far more than +1 is moved to +1 even though the pool favours -1
+        for (int Shot = 0; Shot < 200; ++Shot)
+            Learner.Observe(7, Shot % 2 ? 1.f : -1.f, Shot % 2 == 0 && Shot % 8 == 0);
+        Check(Learner.Choose(7, -1.f) == 1.f, "his own record outweighs the pool");
+
+        // A side he learns to hit stops looking safe: 60 shots on -1 with 15 heads after that
+        for (int Shot = 0; Shot < 60; ++Shot) Learner.Observe(3, -1.f, Shot % 4 == 0);
+        Check(Learner.Choose(3, -1.f) == 1.f, "after he adapts to -1, a head hit moves back to +1");
+
+        Learner.Reset(3);
+        Check(Learner.Shots[3][0] == 0.f && Learner.Heads[3][1] == 0.f, "reset clears his record");
+        Check(Learner.Rate(0, 0) == Learner.Pooled(0) && Learner.Rate(65, 1) == Learner.Pooled(1), "out-of-range shooter uses the pool");
+    }
 
     // Target order: priority first, then distance
     Check(Classic_Target_Before(0, 100.f, 0, 200.f) && !Classic_Target_Before(0, 300.f, 0, 200.f), "equal priority: nearer first");

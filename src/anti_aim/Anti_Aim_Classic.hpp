@@ -27,8 +27,14 @@ struct Classic_Choke_Result
 
 // Previous_Origin: before this command's prediction ran; Origin: after it. Networked: where the last sent command
 // left me, updated with Origin when this command is sent.
+//
+// r8 Extra_Left (nullptr = the old source exactly): commands this group still chokes after it is past 64 units, drawn
+// per group by the caller (Anti_Aim_Classic_Jitter). The old rule sends on the first command past 64 units, so at a
+// given speed every packet group has the same length (9 commands at 730 u/s, 5 at 1280 u/s, 100 tick): a rhythm an
+// enemy's packet predictor times exactly. tiktok in r7.1: 17 hits in 19 shots at me while I was fast, 10 in the head
+// (52.6% of shots; 22.5% against the jittered pipeline). Never past Maximum.
 inline Classic_Choke_Result Classic_Choke_Decide(int Choked, int Minimum, int Maximum, const float* Previous_Origin,
-    const float* Origin, float* Networked)
+    const float* Origin, float* Networked, int* Extra_Left = nullptr)
 {
     auto Far = [&](const float* At) -> bool
     {
@@ -52,8 +58,15 @@ inline Classic_Choke_Result Classic_Choke_Decide(int Choked, int Minimum, int Ma
     if (Choked < Maximum)
     {
         Result.Send = Far(Previous_Origin);
+        if (Result.Send && Extra_Left != nullptr && *Extra_Left > 0 && Choked + 1 < Maximum)
+        {
+            // Past the break, but this group chokes a little longer
+            *Extra_Left -= 1;
+            Result.Send = false;
+        }
         if (Result.Send) Store();
-        Result.Predicted_Send = Choked + 1 == Maximum ? true : Far(Origin);
+        const bool Extra_Pending = Extra_Left != nullptr && *Extra_Left > 0;
+        Result.Predicted_Send = Choked + 1 == Maximum ? true : Far(Origin) && !Extra_Pending;
         return Result;
     }
 
@@ -71,6 +84,70 @@ inline float Classic_Yaw(float Base, int Command_Number, bool Send, float First_
     if (Send) return Base + Side * Sent;
     return Base + Side * ((Command_Number % 2) == 0 ? First_Choked : Second_Choked);
 }
+
+// r7: which side to be on, learned per shooter (Anti_Aim_Classic_Flip 2). r6 flipped after every head hit, which
+// also flipped away from a side that was working. In the r6 log Kaise/maxpro (#3) hit my head on 19 of his 180 shots
+// on side +1 (the old source's offsets) but on 18 of 569 on side -1 (10.6% against 3.2%); every other shooter
+// together hit the head 3.6% on both sides. So: every shot he fires at me counts for the side that was on, and after
+// he hits my head the side changes only if his record on the other side is no worse. His own numbers are shrunk
+// toward everyone's on that side (Prior_Weight shots' worth), and old shots fade (Decay per shot of his), so a side
+// he learns to hit stops looking safe.
+struct Classic_Side_Learner
+{
+    static constexpr float Decay = 0.995f;
+
+    static constexpr float Prior_Weight = 20.f;
+
+    float Shots[65][2] = {};
+
+    float Heads[65][2] = {};
+
+    static int Index(float Side) { return Side < 0.f ? 1 : 0; }
+
+    void Reset(int Shooter)
+    {
+        if (Shooter <= 0 || Shooter >= 65) return;
+        for (int S = 0; S != 2; ++S) Shots[Shooter][S] = Heads[Shooter][S] = 0.f;
+    }
+
+    // One shot of his at me while Side was on; Head: it hit my head or killed me
+    void Observe(int Shooter, float Side, bool Head)
+    {
+        if (Shooter <= 0 || Shooter >= 65) return;
+        for (int S = 0; S != 2; ++S)
+        {
+            Shots[Shooter][S] *= Decay;
+            Heads[Shooter][S] *= Decay;
+        }
+        Shots[Shooter][Index(Side)] += 1.f;
+        Heads[Shooter][Index(Side)] += Head ? 1.f : 0.f;
+    }
+
+    // Everyone's head hits per shot on side S (1 head in 25 shots before anything is known)
+    float Pooled(int S) const
+    {
+        float All_Shots = 0.f, All_Heads = 0.f;
+        for (int Shooter = 1; Shooter != 65; ++Shooter)
+        {
+            All_Shots += Shots[Shooter][S];
+            All_Heads += Heads[Shooter][S];
+        }
+        return (All_Heads + 1.f) / (All_Shots + 25.f);
+    }
+
+    float Rate(int Shooter, int S) const
+    {
+        if (Shooter <= 0 || Shooter >= 65) return Pooled(S);
+        return (Heads[Shooter][S] + Prior_Weight * Pooled(S)) / (Shots[Shooter][S] + Prior_Weight);
+    }
+
+    // After Shooter hit my head on Current: the other side, unless his head rate on it is higher
+    float Choose(int Shooter, float Current) const
+    {
+        const int C = Index(Current), O = 1 - C;
+        return Rate(Shooter, O) <= Rate(Shooter, C) ? -Current : Current;
+    }
+};
 
 // r6: where the classic anti-aim takes its direction from. The old source had no anti-aim while no enemy was sent to
 // me; r5 kept that, and its log had no anti-aim on 42% of the commands I was alive, with deaths in those windows.

@@ -107,6 +107,14 @@ namespace Boost_Combat_Policy
 		return Reason == Miss_Resolver || Reason == Miss_Unknown;
 	}
 
+	// r7 (Resolver_Extrapolated): an extrapolated head-aimed shot says something about his angle only when it hit him.
+	// A head hit confirms the angle; a body hit means the bullet reached him but his head wasn't where the angle put
+	// it. A plain miss can be a path error, so it stays out, as before.
+	inline bool Resolver_Extrapolated_Relevant(bool Body_Aim, bool Damaged)
+	{
+		return !Body_Aim && Damaged;
+	}
+
 	inline float Resolver_Score(float Global_Shots, float Global_Hits, float Context_Shots, float Context_Hits, float Context_Total)
 	{
 		// The global result is a four-shot empirical Bayes prior for this choke

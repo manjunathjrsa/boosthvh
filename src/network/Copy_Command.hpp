@@ -624,6 +624,37 @@ void __thiscall Redirected_Copy_Command(void* Unknown_Parameter, Command_Structu
 									Target.Valid *= Usable;
 								}
 
+								// r7.1 TARGET STUCK: no usable record and nothing for Extrapolate (its first check is Updated and
+								// Will_Break) for over a second. Logs his simulation times, update acceptance and the server clock,
+								// so a player whose updates never register (r7 log: MR.P.U.T.I.N, 0 shots in 1.5 min) shows why.
+								{
+									const float Stuck_Now = Global_Variables->Real_Time;
+
+									if (Target.Valid != 0 || (Player_Data->Updated == 1 && Player_Data->Will_Break == 1))
+									{
+										Player_Data->Stuck_Since = 0.f;
+									}
+									else
+									{
+										if (Player_Data->Stuck_Since == 0.f || Stuck_Now < Player_Data->Stuck_Since)
+										{
+											Player_Data->Stuck_Since = Stuck_Now;
+										}
+
+										if (Stuck_Now - Player_Data->Stuck_Since >= 1.f && (Stuck_Now >= Player_Data->Stuck_Log_Time || Stuck_Now < Player_Data->Stuck_Log_Time - 6.f))
+										{
+											Player_Data->Stuck_Log_Time = Stuck_Now + 5.f;
+
+											Statistics_Log("TARGET STUCK -> #%d | no record and no extrapolation for %.1f s | accepted update %d, last %.2f s ago, moved %.0f units, choke %d, will break %d | his sim %.3f (previous %.3f), last accepted %.3f, server %.3f | record time valid %d, simulated %d | updates with unchanged sim time %d, of which moved him %d",
+												Entity_Number, Stuck_Now - Player_Data->Stuck_Since, Player_Data->Updated, Stuck_Now - Player_Data->Update_Real_Time,
+												Player_Data->Update_Distance, Player_Data->Choked_Ticks, Player_Data->Will_Break,
+												*(float*)((unsigned __int32)Entity + 104), *(float*)((unsigned __int32)Entity + 108), Player_Data->Update_Simulation_Time,
+												Statistics_Server_Time, Combat_Current_Timing.Record_Valid(Entity_Time) ? 1 : 0, Player_Data->Simulated,
+												Player_Data->Same_Time_Updates, Player_Data->Same_Time_Moves);
+										}
+									}
+								}
+
 								// Resolver memory (Bruteforce.hpp): this slot's counters are this player's, by name
 
 								Bruteforce_Bind_Name(Entity_Number);
@@ -894,7 +925,7 @@ void __thiscall Redirected_Copy_Command(void* Unknown_Parameter, Command_Structu
 
 					Command->Angles[1] = Classic_Yaw(Classic_Base_Yaw, Command->Command_Number, Send_Packet != 0,
 						Interface_First_Choked_Angle_Y.Floating_Point, Interface_Second_Choked_Angle_Y.Floating_Point,
-						Interface_Angle_Y.Floating_Point, Anti_Aim_Classic_Side);
+						Interface_Angle_Y.Floating_Point, Anti_Aim_Classic_Effective_Side());
 				}
 			}
 			else if (Combat_Apply_Anti_Aim(false, Keep_View != 0, Keep_View == 0 && Anti_Aim_Compute_Base(Local_Player, Local_Origin, Command->Angles[1], &Anti_Aim_Base) == 1))
@@ -1085,11 +1116,11 @@ void __thiscall Redirected_Copy_Command(void* Unknown_Parameter, Command_Structu
 			__builtin_memset(Defense_Counts, 0, sizeof(Defense_Counts));
 			Defense_Log_Time = Global_Variables->Real_Time + 5.f;
 			if (Interface_Anti_Aim_Classic.Integer == 1)
-				Statistics_Log("AA CLASSIC -> facing #%d (%s) | side %+.0f, flips %d | pitch %.1f | choked yaw %+.0f (even) / %+.0f (odd), sent %+.0f | choke %d-%d, last group %d commands, moved %.0f units",
-					Classic_Last_Target, Classic_Base_Name(Keep_View ? Classic_Base_None : Classic_Last_Source), Anti_Aim_Classic_Side,
+				Statistics_Log("AA CLASSIC -> facing #%d (%s) | side %+.0f, flips %d | pitch %.1f | choked yaw %+.0f (even) / %+.0f (odd), sent %+.0f | choke %d-%d plus 0-%d past 64 units, last group %d commands, moved %.0f units",
+					Classic_Last_Target, Classic_Base_Name(Keep_View ? Classic_Base_None : Classic_Last_Source), Anti_Aim_Classic_Effective_Side(),
 					Anti_Aim_Classic_Flips, Interface_Angle_X.Floating_Point, Interface_First_Choked_Angle_Y.Floating_Point,
 					Interface_Second_Choked_Angle_Y.Floating_Point, Interface_Angle_Y.Floating_Point,
-					Interface_Minimum_Choked_Commands.Integer, Interface_Maximum_Choked_Commands.Integer,
+					Interface_Minimum_Choked_Commands.Integer, Interface_Maximum_Choked_Commands.Integer, Interface_Anti_Aim_Classic_Jitter.Integer,
 					Statistics_Last_Send_Choked + 1, Statistics_Last_Send_Distance);
 			else
 			{

@@ -45,8 +45,7 @@ extern Interface_Structure Interface_First_Choked_Angle_Y;
 
 extern Interface_Structure Interface_Second_Choked_Angle_Y;
 
-// Classic anti-aim side (r6), defined in Anti_Bruteforce.hpp, which is included after this file
-extern float Anti_Aim_Classic_Side;
+// Classic anti-aim side (r6/r7): Anti_Aim_Classic_Effective_Side() is in Anti_Bruteforce.hpp, included before this file
 
 struct Statistics_Resolver_Structure
 {
@@ -984,7 +983,7 @@ void Statistics_Format_My_State(char* Text, __int32 Size)
 
 	if (Interface_Anti_Aim_Classic.Integer == 1)
 	{
-		snprintf(Text, Size, "me: %s, speed %.0f, %s, last packet choked %d and moved %.0f units (lagcomp %s), aa classic pitch %.0f choked %+.0f/%+.0f sent %+.0f (side %+.0f)", Statistics_Move_State_Name(Statistics_My_Move_State()), __builtin_hypotf(Velocity[0], Velocity[1]), On_Ground == 1 ? "on ground" : "in air", Statistics_Last_Send_Choked, Statistics_Last_Send_Distance, Statistics_Last_Send_Distance > 64.f ? "BROKEN" : "intact", Interface_Angle_X.Floating_Point, Anti_Aim_Classic_Side * Interface_First_Choked_Angle_Y.Floating_Point, Anti_Aim_Classic_Side * Interface_Second_Choked_Angle_Y.Floating_Point, Anti_Aim_Classic_Side * Interface_Angle_Y.Floating_Point, Anti_Aim_Classic_Side);
+		snprintf(Text, Size, "me: %s, speed %.0f, %s, last packet choked %d and moved %.0f units (lagcomp %s), aa classic pitch %.0f choked %+.0f/%+.0f sent %+.0f (side %+.0f)", Statistics_Move_State_Name(Statistics_My_Move_State()), __builtin_hypotf(Velocity[0], Velocity[1]), On_Ground == 1 ? "on ground" : "in air", Statistics_Last_Send_Choked, Statistics_Last_Send_Distance, Statistics_Last_Send_Distance > 64.f ? "BROKEN" : "intact", Interface_Angle_X.Floating_Point, Anti_Aim_Classic_Effective_Side() * Interface_First_Choked_Angle_Y.Floating_Point, Anti_Aim_Classic_Effective_Side() * Interface_Second_Choked_Angle_Y.Floating_Point, Anti_Aim_Classic_Effective_Side() * Interface_Angle_Y.Floating_Point, Anti_Aim_Classic_Effective_Side());
 
 		return;
 	}
@@ -1272,9 +1271,13 @@ void Statistics_Finalize_Shot()
 
 			// Prediction, stale-record and penetration failures say nothing about his real feet yaw. Previously these
 			// poisoned the resolver table and made a good angle look bad.
-			__int8 Resolver_Relevant = Boost_Combat_Policy::Resolver_Feedback_Relevant(
-				Statistics_Shot.Body != 0, Head_Hit != 0, Miss_Reason, Statistics_Shot.Record_Path != 0,
-				Statistics_Shot.Safe_Covered, Statistics_Shot.Safe_Total);
+			// r7: extrapolated shots only carry an angle with Resolver_Extrapolated 1; they count when they hit him
+			// (head: the angle was right; body from a head aim: it wasn't), never on a plain miss.
+			__int8 Resolver_Relevant = Statistics_Shot.Extrapolated == 1
+				? Boost_Combat_Policy::Resolver_Extrapolated_Relevant(Statistics_Shot.Body != 0, Statistics_Shot.Damage != 0)
+				: Boost_Combat_Policy::Resolver_Feedback_Relevant(
+					Statistics_Shot.Body != 0, Head_Hit != 0, Miss_Reason, Statistics_Shot.Record_Path != 0,
+					Statistics_Shot.Safe_Covered, Statistics_Shot.Safe_Total);
 
 			if (Resolver_Relevant == 1)
 			{

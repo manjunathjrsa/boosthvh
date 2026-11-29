@@ -1215,6 +1215,20 @@ void Aimbot_Scan_And_Fire(Command_Structure* Command, void* Local_Player, void* 
 
 			float Bones[128][3][4];
 
+			// r7 (Resolver_Extrapolated): the resolver's current angle for him, set on the torso right before the bones
+			// are built, as the record path does, so the angle the shot is registered with is the one its head point
+			// was built with (Compute_Torso_Rotation otherwise applies it only on the frame's animation update)
+
+			Player_Data_Structure* Extrapolated_Resolver_Data = Candidate_Data;
+
+			const bool Extrapolated_Resolver = Interface_Resolver_Extrapolated.Integer == 1 && Lead_Head == 1
+				&& Interface_Bruteforce.Integer == 1 && Extrapolated_Resolver_Data->Priority != -2 && Bruteforce_Angles_Count > 0;
+
+			if (Extrapolated_Resolver)
+			{
+				Redirected_Compute_Torso_Rotation((void*)(*(unsigned __int32*)((unsigned __int32)Candidate.Self + 3968) - 148));
+			}
+
 			// Rebuilt at his current origin: a cached setup from before his last packet would put the head
 			// where he was then, and the offset below would carry that error to the predicted feet
 
@@ -1658,7 +1672,15 @@ void Aimbot_Scan_And_Fire(Command_Structure* Command, void* Local_Player, void* 
 
 			In_Attack = Command->Buttons |= 1;
 
-	Statistics_Shot_Structure* Recorded_Shot = Statistics_Record_Shot(Candidate_Number, Lead_Head ^ 1, 0, 0.f, 0, 0.f, 0, Global_Variables->Time, Latency, Interpolation_Time, Global_Variables->Tick_Number - Candidate.Tick_Number, __builtin_sqrtf(Candidate.Distance), 0, 0.f, Candidate_Data->Health <= 0 ? 100 : Candidate_Data->Health);
+			// r7: the resolver angle these bones were built with (above). The angle isn't advanced at shot time as on the
+			// record path; Statistics_Finalize_Shot moves it on a body hit and keeps it on a head hit.
+
+			const __int8 Extrapolated_Memorized = Extrapolated_Resolver && Extrapolated_Resolver_Data->Memory_Tolerance != 0;
+
+			const float Extrapolated_Angle = !Extrapolated_Resolver ? 0.f : Extrapolated_Memorized
+				? Extrapolated_Resolver_Data->Memorized_Y : Bruteforce_Angles[Extrapolated_Resolver_Data->Shots_Fired % Bruteforce_Angles_Count];
+
+	Statistics_Shot_Structure* Recorded_Shot = Statistics_Record_Shot(Candidate_Number, Lead_Head ^ 1, 0, 0.f, Extrapolated_Resolver ? 1 : 0, Extrapolated_Angle, Extrapolated_Memorized, Global_Variables->Time, Latency, Interpolation_Time, Global_Variables->Tick_Number - Candidate.Tick_Number, __builtin_sqrtf(Candidate.Distance), 0, 0.f, Candidate_Data->Health <= 0 ? 100 : Candidate_Data->Health);
 
 			Recorded_Shot->Extrapolated = 1;
             if (Pose_Model_Active) Statistics_Log("POSE PREDICT -> #%d serial %d | %d timing hypotheses | %d yaw candidates | selected tick %d | yaw state %d | modeled head score %.1f%%",

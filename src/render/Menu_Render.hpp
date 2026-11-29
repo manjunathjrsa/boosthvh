@@ -24,7 +24,9 @@ const wchar_t* Menu_Description(const Menu_Item_Structure& item)
     if (item.Interface == &Interface_Anti_Aim_Side_Learn) return L"Learn matched final sides; each keeps at least a 25% chance.";
     if (item.Interface == &Interface_Extrapolate_Wait_Ticks) return L"Optional hold. Zero keeps immediate valid shots.";
     if (item.Interface == &Interface_Hide_Shot) return L"Legacy one-command hold; separate from shifted hide-shots.";
-    if (item.Interface == &Interface_Anti_Aim_Classic_Flip) return L"Mirrors the classic yaws after each head or fatal hit on you.";
+    if (item.Interface == &Interface_Anti_Aim_Classic_Flip) return L"2: after a head hit, switch only if his record on the other side is no worse.";
+    if (item.Interface == &Interface_Anti_Aim_Classic_Jitter) return L"Random 0-N extra commands per group after the break; 0 = old source.";
+    if (item.Interface == &Interface_Resolver_Extrapolated) return L"Head and body hits on lag-comp breakers update the resolver angle.";
     if (item.Interface == &Interface_Anti_Aim_Always) return L"Off: no anti-aim while no enemy is sent (old source).";
     if (item.Interface == &Interface_Circle_Strafe) return L"Insomnia steering: accumulated movement yaw and fixed sidemove.";
     if (item.Interface == &Interface_Lag_Exploit) return L"Longer randomized packet groups; default off.";

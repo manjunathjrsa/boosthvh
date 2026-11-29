@@ -60,7 +60,19 @@ void Fakelag_Decide(void* Local_Player, float* Local_Origin, float* Local_Previo
 
 		Force_Send_Packet = 0;
 
-		const Classic_Choke_Result Classic = Classic_Choke_Decide(Choked_Commands, Classic_Minimum, Classic_Maximum, Local_Previous_Origin, Local_Origin, Local_Networked_Origin);
+		// r8: 0..Anti_Aim_Classic_Jitter extra commands once the group is past 64 units, drawn at each group's start
+		// (Anti_Aim_Classic.hpp). 0 is the old source's send on the first command past 64 units.
+
+		static __int32 Classic_Extra_Left;
+
+		if (Choked_Commands == 0)
+		{
+			const __int32 Classic_Jitter = std::clamp(Interface_Anti_Aim_Classic_Jitter.Integer, 0, 6);
+
+			Classic_Extra_Left = Classic_Jitter != 0 ? (__int32)(Choke_Random_U32() % (unsigned __int32)(Classic_Jitter + 1)) : 0;
+		}
+
+		const Classic_Choke_Result Classic = Classic_Choke_Decide(Choked_Commands, Classic_Minimum, Classic_Maximum, Local_Previous_Origin, Local_Origin, Local_Networked_Origin, &Classic_Extra_Left);
 
 		Send_Packet = Classic.Send ? 1 : 0;
 

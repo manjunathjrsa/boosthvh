@@ -222,6 +222,19 @@ struct Player_Data_Structure
 	float Turn_Rate;
 
 	float Previous_Turn_Rate;
+
+	// r7.1 TARGET STUCK (Copy_Command.hpp): updates Post_Data_Update skipped because his simulation time hadn't changed,
+	// and how many of those still moved him; since when he could be shot neither at a record nor by extrapolation
+	// (0 = he can), and when that may be logged next. In the r7 log MR.P.U.T.I.N (#1) was in that state for 1.5 min
+	// (rejection mask 9 on every scan) while he shot at me 183 times.
+
+	__int32 Same_Time_Updates;
+
+	__int32 Same_Time_Moves;
+
+	float Stuck_Since;
+
+	float Stuck_Log_Time;
 };
 
 Player_Data_Structure Players_Data[65];

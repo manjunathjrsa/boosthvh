@@ -1,4 +1,5 @@
 #include "Defense_History.hpp"
+#include "Anti_Aim_Classic.hpp"
 
 __int32 Anti_Bruteforce_Angles_Count;
 
@@ -566,11 +567,25 @@ __int32 Anti_Aim_Threat;
 float Anti_Aim_Threat_Time;
 
 // Classic anti-aim side (r6, Anti_Aim_Classic.hpp Classic_Yaw): +1 the old source's offsets, -1 mirrored.
-// Flush_Shots_At_Me (Event_Processor.hpp) flips it after a head or fatal hit when Anti_Aim_Classic_Flip is 1.
+// Flush_Shots_At_Me (Event_Processor.hpp) changes it after a head or fatal hit: Anti_Aim_Classic_Flip 1 always
+// flips, 2 (r7) asks the per-shooter learner. r7 starts on -1: the two players who beat the classic anti-aim in
+// the logs hit the old offsets far more ([T-B] Gamer CSS v34 in r5: 10 head hits in 25 shots, all on +1; Kaise in
+// r6: 10.6% of his shots in the head on +1, 3.2% on -1), and everyone else hit both sides the same (3.6%).
 
-float Anti_Aim_Classic_Side = 1.f;
+float Anti_Aim_Classic_Side = -1.f;
 
 __int32 Anti_Aim_Classic_Flips;
+
+// Head hits per shot on each side, per shooter (Anti_Aim_Classic.hpp)
+
+Classic_Side_Learner Anti_Aim_Classic_Sides;
+
+// The side Copy_Command applies: Anti_Aim_Classic_Flip 0 keeps the old source's offsets
+
+inline float Anti_Aim_Classic_Effective_Side()
+{
+	return Interface_Anti_Aim_Classic_Flip.Integer == 0 ? 1.f : Anti_Aim_Classic_Side;
+}
 
 // Freestanding (Anti_Aim.hpp): 0 none, 1 my head goes to the left side of the strongest enemy (seen from me facing him),
 // 2 to his right; and when a side was last seen

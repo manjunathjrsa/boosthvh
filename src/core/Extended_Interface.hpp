@@ -44,8 +44,15 @@ Interface_Structure Interface_Defense_Controller;
 // Anti_Aim_Classic (r5, Anti_Aim_Classic.hpp): 1 the old Segregation anti-aim and fakelag, 0 the r4 desync pipeline
 Interface_Structure Interface_Anti_Aim_Classic;
 
-// Anti_Aim_Classic_Flip (r6): 1 mirrors the classic offsets after each head hit on me (Event_Processor.hpp)
+// Anti_Aim_Classic_Flip: 0 the old source's fixed offsets, 1 (r6) mirror them after each head hit on me, 2 (r7) choose
+// the side per shooter from his head hits per shot on each (Event_Processor.hpp, Anti_Aim_Classic.hpp)
 Interface_Structure Interface_Anti_Aim_Classic_Flip;
+
+// Resolver_Extrapolated (r7): my extrapolated head shots tell the resolver what they found (Aimbot.hpp, Statistics.hpp)
+Interface_Structure Interface_Resolver_Extrapolated;
+
+// Anti_Aim_Classic_Jitter (r8): classic fakelag chokes 0..N more commands after passing 64 units (Fakelag.hpp)
+Interface_Structure Interface_Anti_Aim_Classic_Jitter;
 
 Interface_Structure Interface_Backtrack;
 
@@ -428,8 +435,31 @@ void Implement_Extended_Interface()
 	// resolver found the fixed offsets he hit 6 of his last 7 shots, all headshot kills. 1 mirrors the offsets
 	// (Anti_Aim_Classic_Side) after every head hit or fatal hit, so the side he found is gone; misses and body hits
 	// keep the side that worked. 0 keeps the old source's fixed offsets.
+	// r7: 2 (default). In r6, flipping after every head hit kept handing Kaise/maxpro back the side he hit: 10.6% of his
+	// shots in my head on +1, 3.2% on -1 (19 of 180 against 18 of 569), while everyone else hit both sides 3.6%. Now
+	// each shooter's head hits per shot are kept per side and a head hit flips only if his rate on the other side is
+	// no higher. The start side is -1 (Anti_Bruteforce.hpp).
 
-	Create_Interface(Pointer_Name(Interface_Anti_Aim_Classic_Flip), (char*)"1", nullptr);
+	Create_Interface(Pointer_Name(Interface_Anti_Aim_Classic_Flip), (char*)"2", nullptr);
+
+	// r7: extrapolated shots (the target broke lag compensation) were registered without a resolver angle, so the
+	// resolver never learned from them, though their bones carry its angle (Compute_Torso_Rotation). In r5-r6, head-aimed
+	// extrapolated shots hit the head 13 times and the body 128 times; with his feet predicted within 8 units it was 0
+	// head and 7 body in 21, so his position was right and his head wasn't where the angle put it. Kaise broke lag
+	// compensation on 138 of my 163 shots at him, so his angle never moved. 1: these shots carry the angle; a head hit
+	// counts for it, a body hit from a head aim counts against it and picks the next angle. Plain misses still don't
+	// count (they can be path errors). 0 is the r6 behaviour.
+
+	Create_Interface(Pointer_Name(Interface_Resolver_Extrapolated), (char*)"1", nullptr);
+
+	// r8: the classic fakelag sent on the first command past 64 units, so every broken group had the same length at a
+	// given speed. Over all logs, tiktok against the classic anti-aim while I was fast: 17 hits in 19 shots, 10 in the
+	// head (52.6% of shots); against the pipeline, which jitters that send (Break_Lag_Jitter 2, made for him on 25 Nov):
+	// 42 hits in 89, 20 in the head (22.5%). Classic was still better against everyone else (darkniger 4.2% against
+	// 13.0%, BY Insomnia 0.4% against 4.1%). 2: each group chokes 0-2 more commands past the break, never past the cap.
+	// 0 is the old source.
+
+	Create_Interface(Pointer_Name(Interface_Anti_Aim_Classic_Jitter), (char*)"2", nullptr);
 
 	Create_Interface(Pointer_Name(Interface_Backtrack), (char*)"1", nullptr);
 
@@ -607,13 +637,13 @@ void Implement_Extended_Interface()
 
 	Create_Interface(Pointer_Name(Interface_Hit_Marker_Time), (char*)"1.5", nullptr);
 
-	Statistics_Log("AA MODE -> %s | pitch %.1f | choked yaw %+.0f (even) / %+.0f (odd), sent %+.0f | choke %d-%d, send past 64 units | flip side on head hit %d | no enemy sent: %s | aimbot send rules unchanged: alternative %d hide shot %d",
+	Statistics_Log("AA MODE -> %s | pitch %.1f | choked yaw %+.0f (even) / %+.0f (odd), sent %+.0f | choke %d-%d, send past 64 units plus 0-%d | side after head hit %d (0 fixed, 1 flip, 2 learned per shooter), start %+.0f | no enemy sent: %s | resolver learns from extrapolated shots %d | aimbot send rules unchanged: alternative %d hide shot %d",
 		Interface_Anti_Aim_Classic.Integer == 1 ? "classic Segregation" : "r4 desync pipeline", Interface_Angle_X.Floating_Point,
 		Interface_First_Choked_Angle_Y.Floating_Point, Interface_Second_Choked_Angle_Y.Floating_Point, Interface_Angle_Y.Floating_Point,
-		Interface_Minimum_Choked_Commands.Integer, Interface_Maximum_Choked_Commands.Integer, Interface_Anti_Aim_Classic_Flip.Integer,
-		Interface_Anti_Aim_Always.Integer == 1 ? "last enemy faced 10 s, then view" : "no anti-aim",
-		Interface_Alternative.Integer, Interface_Hide_Shot.Integer);
-	Statistics_Log("COMPITATOR v7.6.1-r6 -> classic anti-aim on without a sent enemy (last seen, then view) | classic side mirrored after a head hit | classic Segregation anti-aim and fakelag (Anti_Aim_Classic 1) | hidden shots by default | continuous animation controller | five-hypothesis terminal planning | submission-bound movement packet plans | configuration-scoped feedback | body-risk defense | bounded cold-start AA feedback | adaptive yaw profiles default | auto-stop needs a visible enemy and a ready gun | V/P bindings untouched | mandatory forecast head-first geometry | submitted-command defense history | break-lag jitter %d | compiled %s %s", Interface_Break_Lag_Jitter.Integer, __DATE__, __TIME__);
+		Interface_Minimum_Choked_Commands.Integer, Interface_Maximum_Choked_Commands.Integer, Interface_Anti_Aim_Classic_Jitter.Integer,
+		Interface_Anti_Aim_Classic_Flip.Integer, Anti_Aim_Classic_Effective_Side(), Interface_Anti_Aim_Always.Integer == 1 ? "last enemy faced 10 s, then view" : "no anti-aim",
+		Interface_Resolver_Extrapolated.Integer, Interface_Alternative.Integer, Interface_Hide_Shot.Integer);
+	Statistics_Log("COMPITATOR v7.6.1-r8 -> classic fakelag jitter past 64 units (0-%d) | TARGET STUCK diagnostic for enemies no aim path can take | classic side learned per shooter, starting mirrored | resolver learns from extrapolated head shots | classic anti-aim on without a sent enemy (last seen, then view) | classic side mirrored after a head hit | classic Segregation anti-aim and fakelag (Anti_Aim_Classic 1) | hidden shots by default | continuous animation controller | five-hypothesis terminal planning | submission-bound movement packet plans | configuration-scoped feedback | body-risk defense | bounded cold-start AA feedback | adaptive yaw profiles default | auto-stop needs a visible enemy and a ready gun | V/P bindings untouched | mandatory forecast head-first geometry | submitted-command defense history | break-lag jitter %d | compiled %s %s", Interface_Anti_Aim_Classic_Jitter.Integer, Interface_Break_Lag_Jitter.Integer, __DATE__, __TIME__);
     Statistics_Log("V7 DEFAULTS -> shift mode %d maximum %d (local validation plus idle trials required; server effects unconfirmed) | spread minimum %.2f (private RNG verification required) | grounded stop %d scope %d peek key %d | jitter adaptation %d | session %u",
         Interface_V7_Shift_Mode.Integer, Interface_V7_Shift_Maximum.Integer, Interface_V7_Spread_Minimum.Floating_Point,
         Interface_V7_Auto_Stop.Integer, Interface_V7_Auto_Scope.Integer, Interface_V7_Auto_Peek_Key.Integer,

@@ -1,12 +1,45 @@
 # COMPITATOR WARE
 
-Current source and build: **v7.6.1-r6**, with the classic anti-aim and fakelag from the old Segregation source enabled by default (`Anti_Aim_Classic 1`). r6 keeps it on while no enemy is sent and mirrors it after a head hit. The r4 predictive-defense pipeline is still in the build and comes back with `Anti_Aim_Classic 0`. The saved v7.6.1 BEST build remains available for rollback.
+Current source and build: **v7.6.1-r7**, with the classic anti-aim and fakelag from the old Segregation source enabled by default (`Anti_Aim_Classic 1`). r6 keeps it on while no enemy is sent. r7 learns which side each shooter hits less, and lets the resolver learn from shots at lag-comp breakers. The r4 predictive-defense pipeline is still in the build and comes back with `Anti_Aim_Classic 0`. The saved v7.6.1 BEST build remains available for rollback.
 
 - [Current CPL](Release/Compitator_Ware.cpl)
 - [Saved BEST CPL](Release/baseline/Compitator_Ware_v7_6_1_BEST.cpl)
 - [Baseline configuration and build instructions](docs/CONFIGURATION.md)
 
-The saved BEST CPL remains unchanged, with SHA256 `EE96D26D031CF0C9A7AE500937B75E55514BD7A578EF3F2936C7567846129C43`. The current CPL identifies itself as `v7.6.1-r6` in its session header; its SHA256 is `A1A842CBE77A0215F4F214720970A8F0E0C188CA7599A30FBC5DD60F506C5A48`. The r5 CPL (SHA256 `89DDA897D205AA38F217B26A978E8C0891633C1955E9D7A34BAED280311B3E5E`) is kept in `logs/rollback/20261128-classic-r5/`. The r4 CPL (SHA256 `3577C3410F8D54BE106AF54E170C86058D389D8551E596BB04719AE7C8211346`) was overwritten by the r5 build without a copy; r4's anti-aim is reproduced by the settings line in the r5 section. The r1 CPL (SHA256 `D1BA8EDA443D3247F4C5F60DF5C28A68EEDCDB673D8F7940C5ACFCF5EFEB9613`) and its source are kept in `logs/rollback/20261128-aa-r2/`.
+The saved BEST CPL remains unchanged, with SHA256 `EE96D26D031CF0C9A7AE500937B75E55514BD7A578EF3F2936C7567846129C43`. The current CPL identifies itself as `v7.6.1-r7.1` in its session header; its SHA256 is `6948F515740C933E3462B6438DBFD40CC5E20AB545FDC80D3C46865CBD78362A`. The r7 CPL (SHA256 `983EEE96FADE970C6BB65A98FC85A8E463A04E3237D2A21687A63DC2B8AFB5D0`) is kept in `logs/rollback/20261128-classic-r7/`. The r6 CPL (SHA256 `A1A842CBE77A0215F4F214720970A8F0E0C188CA7599A30FBC5DD60F506C5A48`) is kept in `logs/rollback/20261128-classic-r6/`. The r5 CPL (SHA256 `89DDA897D205AA38F217B26A978E8C0891633C1955E9D7A34BAED280311B3E5E`) is kept in `logs/rollback/20261128-classic-r5/`. The r4 CPL (SHA256 `3577C3410F8D54BE106AF54E170C86058D389D8551E596BB04719AE7C8211346`) was overwritten by the r5 build without a copy; r4's anti-aim is reproduced by the settings line in the r5 section. The r1 CPL (SHA256 `D1BA8EDA443D3247F4C5F60DF5C28A68EEDCDB673D8F7940C5ACFCF5EFEB9613`) and its source are kept in `logs/rollback/20261128-aa-r2/`.
+
+## r7.1 - "Not shooting" in the r7 session
+
+The 4-minute r7 session (23:12-23:16) has 9 shots. From 23:13:10 to 23:14:48 there were none, while MR.P.U.T.I.N (#1) shot at me 183 times. Every scan in that time ended with rejection mask 9: no usable record of him (1), and nothing for Extrapolate (8), whose first check needs an accepted update from him and a predicted lag-comp break. So his updates never registered as usable. That gate is before any r7 code and unchanged since r5, so r5 and r6 would have stalled on him too. He appears in no earlier log. In the same session the aimbot fired normally at the others: 8 extrapolated shots at BY Insomnia in 3 s, and a record shot at tiktok.
+
+The logs can't say yet whether his simulation time stays frozen (the update hook skips those updates) or runs outside the lag-compensation window. r7.1 logs a `TARGET STUCK` line for any enemy that no aim path can take for over a second. It gives his current, previous and last accepted simulation times, the server clock, whether his record time is valid, and how many of his updates kept the same simulation time while still moving him. A fix should wait for that line. No aim behaviour changed.
+
+## r7 - Against Kaise (maxpro)
+
+From the r6 session (22:11-22:53). Kaise and maxpro are one player (#3, renamed at 22:37). In 16 minutes he fired 749 shots at me and hit 86, 37 of them in the head, and killed me 30 times. I hit him 56 times in 163 shots, but only 5 in the head. Both of us bhop at about 1280 u/s and break lag compensation on nearly every packet.
+
+r6's fix worked: no anti-aim on 0% of commands, against 42% in r5.
+
+| Against Kaise, r6 | his shots | head hits | per shot |
+|---|---|---|---|
+| my side +1 (old offsets) | 180 | 19 | 10.6% |
+| my side -1 (mirrored) | 569 | 18 | 3.2% |
+| everyone else, +1 / -1 | 250 / 307 | 9 / 11 | 3.6% / 3.6% |
+
+**Anti-aim: `Anti_Aim_Classic_Flip 2` (default).** r6 flipped after every head hit, so each head hit on -1 handed him back +1, his best side. Now every shot at me counts for the side that was on, per shooter. After a head hit the side changes only if his own head rate on the other side is no higher, with everyone's rates as the prior and old shots fading. It starts on -1: both players who beat the classic anti-aim hit +1 far more, and nobody else showed a difference. The log shows `AA CLASSIC FLIP` or `AA CLASSIC KEEP` with his rates on both sides. 1 is r6's behaviour; 0 is the old fixed offsets.
+
+**Resolver: `Resolver_Extrapolated 1` (default).** Against a lag-comp breaker my shots are extrapolated (138 of 163 at him), and they were registered with no resolver angle. So the resolver never learned from them, although their head point is built with its angle. In r5-r6, head-aimed extrapolated shots hit the head 13 times and the body 128 times. When his feet were predicted within 8 units it was 0 head and 7 body in 21: the position was right, the head wasn't where the angle put it. Now these shots carry their angle (also shown on `MY SHOT`):
+- a head hit counts for the angle;
+- a body hit from a head aim counts against it and picks the next angle;
+- a plain miss still counts for nothing, because it can be a path error.
+
+The angle is also set on the torso right before the extrapolated bones are built, as the record path already did. `Resolver_Extrapolated 0` is r6.
+
+**For the next log:** `PREDICT CHECK` now says whether he was ducked when the head point was built and when the shot ran. That will show whether the chest hits on bhoppers come from crouch-jumping, a cause the r6 log couldn't rule out.
+
+Not changed: pose-aware prediction stays off. In v7.6.37-v7.6.44 it hit 0 heads in 60 extrapolated shots.
+
+Validation: Release/Win32 with zero warnings/errors (`logs/build/V7_6_1_R7_BUILD.log`), and all 25 checks (`logs/build/V7_6_1_R7_CHECKS.log`). `tests/anti_aim_classic.cpp` replays Kaise's r6 counts through the side learner. `tests/boost_combat_policy.cpp` covers which extrapolated outcomes reach the resolver. Not played yet.
 
 ## r6 - Classic anti-aim against [T-B] Gamer CSS v34
 
@@ -100,4 +133,4 @@ Home opens the menu. V toggles third person, P requests `cl_cmdrate 1` (the engi
 
 Runtime logs, profiles, and resolver data remain beside the current CPL in `Release/`. Previous rollback records remain in `logs/rollback/`.
 
-The recent gameplay log was found beside the BEST CPL in `C:/Users/Home/Downloads/`. Launch the current CPL linked above to use r6; launching that downloaded BEST file continues to run the baseline.
+The recent gameplay log was found beside the BEST CPL in `C:/Users/Home/Downloads/`. Launch the current CPL linked above to use r7; launching that downloaded BEST file continues to run the baseline.

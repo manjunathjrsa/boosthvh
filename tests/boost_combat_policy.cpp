@@ -37,6 +37,10 @@ int main()
 	Check(!Resolver_Feedback_Relevant(false, false, Miss_Penetration, true, 2, 5), "penetration miss excluded from yaw learning");
 	Check(!Resolver_Feedback_Relevant(true, true, Miss_Unknown, false, 0, 0), "body aim excluded from yaw learning");
 	Check(Resolver_Feedback_Relevant(false, false, Miss_Unknown, false, 0, 0), "legacy shots retain existing feedback");
+	// r7 Resolver_Extrapolated: an extrapolated head aim counts when it hit him (head or body), never on a plain miss
+	Check(Resolver_Extrapolated_Relevant(false, true), "extrapolated head aim that hit him is resolver evidence");
+	Check(!Resolver_Extrapolated_Relevant(false, false), "extrapolated plain miss stays out of yaw learning");
+	Check(!Resolver_Extrapolated_Relevant(true, true), "extrapolated body aim stays out of yaw learning");
 	Check(Boost_Combat_Policy::Resolver_Context(0) == 0, "resolver no choke");
 	Check(Boost_Combat_Policy::Resolver_Context(7) == 1, "resolver medium choke");
 	Check(Boost_Combat_Policy::Resolver_Context(20) == 2, "resolver long choke");

@@ -37,6 +37,13 @@ struct Prediction_Check_Structure
 	float Ray[3];
 
 	float Aimed_Height;
+
+	// r7: FL_DUCKING on the update the head point was built from, and on the last update before the shot ran. A ducked
+	// player's head is about 18 units lower; the r6 log couldn't tell whether chest hits on bhoppers came from that.
+
+	bool Aim_Ducked;
+
+	bool Last_Ducked;
 };
 
 Prediction_Check_Structure Prediction_Checks[65];
@@ -107,6 +114,10 @@ void Prediction_Check_Add(__int32 Target, float Base_Simulation_Time, const floa
 	}
 
 	Check->Aimed_Height = Aimed_Height;
+
+	Check->Aim_Ducked = Players_Data[Target].Prediction_Ducked;
+
+	Check->Last_Ducked = Check->Aim_Ducked;
 }
 
 // Each accepted update of a player (below): a packet newer than the shot's server time ends the check
@@ -146,6 +157,8 @@ void Prediction_Check_On_Update(__int32 Number, float Simulation_Time, const flo
 		Check->Last_Simulation_Time = Simulation_Time;
 
 		Byte_Manager::Copy_Bytes(1, Check->Last_Origin, sizeof(Check->Last_Origin), (void*)Origin);
+
+		Check->Last_Ducked = Players_Data[Number].Prediction_Ducked;
 
 		return;
 	}
@@ -188,8 +201,8 @@ void Prediction_Check_On_Update(__int32 Number, float Simulation_Time, const flo
 
 	float Bullet_Height = Passed[2] - Check->Last_Origin[2];
 
-	Statistics_Log("PREDICT CHECK -> #%d | his packets before my shot ran: predicted %d, real %d | his feet were %.0f units off (along his motion %+.0f, sideways %+.0f, up %+.0f) | my shot ran %.0f ms after his last packet before it, %.0f ms before the next | bullet passed %.0f units from his real spot, %.0f above his feet (aimed at %.0f) | lead calibration %+.2f ticks (%d samples, error %.2f) | so far %d checks, packet count right %d, mean error %.0f",
-		Number, Check->Predicted_Packets, Check->Packets, Size, Along, Side, Error[2], (Check->Shot_Server_Time - Check->Last_Simulation_Time) * 1000.f, (Simulation_Time - Check->Shot_Server_Time) * 1000.f, Bullet_Miss, Bullet_Height, Check->Aimed_Height, Players_Data[Number].Prediction_Lead_Calibration.Applied_Ticks(), Players_Data[Number].Prediction_Lead_Calibration.Samples, Players_Data[Number].Prediction_Lead_Calibration.Error_Ticks, Prediction_Check_Count, Prediction_Check_Packets_Right, (float)(Prediction_Check_Error_Sum / Prediction_Check_Count));
+	Statistics_Log("PREDICT CHECK -> #%d | his packets before my shot ran: predicted %d, real %d | his feet were %.0f units off (along his motion %+.0f, sideways %+.0f, up %+.0f) | my shot ran %.0f ms after his last packet before it, %.0f ms before the next | bullet passed %.0f units from his real spot, %.0f above his feet (aimed at %.0f) | ducked at aim %d, when it ran %d | lead calibration %+.2f ticks (%d samples, error %.2f) | so far %d checks, packet count right %d, mean error %.0f",
+		Number, Check->Predicted_Packets, Check->Packets, Size, Along, Side, Error[2], (Check->Shot_Server_Time - Check->Last_Simulation_Time) * 1000.f, (Simulation_Time - Check->Shot_Server_Time) * 1000.f, Bullet_Miss, Bullet_Height, Check->Aimed_Height, Check->Aim_Ducked ? 1 : 0, Check->Last_Ducked ? 1 : 0, Players_Data[Number].Prediction_Lead_Calibration.Applied_Ticks(), Players_Data[Number].Prediction_Lead_Calibration.Samples, Players_Data[Number].Prediction_Lead_Calibration.Error_Ticks, Prediction_Check_Count, Prediction_Check_Packets_Right, (float)(Prediction_Check_Error_Sum / Prediction_Check_Count));
 }
 
 void* Original_Post_Data_Update_Caller;
@@ -207,6 +220,24 @@ void __thiscall Redirected_Post_Data_Update(void* Entity, void* Unknown_Paramete
 	double Hook_Start = Packet_Read_Hook_Start();
 
 	__int32 Entity_Number = *(__int32*)((unsigned __int32)Entity + 72);
+
+	// r7.1 (TARGET STUCK): an update whose simulation time didn't change is skipped below. Normal players only send
+	// those without moving; count them, and the ones that moved him anyway, for the stuck-target log line.
+
+	if (Entity_Number > 0 && Entity_Number < 65
+		&& (unsigned int)Entity != (unsigned int)*(void**)607867332 + 8
+		&& *(float*)((unsigned __int32)Entity + 96) == *(float*)((unsigned __int32)Entity + 100))
+	{
+		Player_Data_Structure* Same_Data = &Players_Data[Entity_Number];
+
+		const float* Same_Origin = (float*)((unsigned __int32)Entity + 660);
+
+		const float Same_Delta[3] = { Same_Origin[0] - Same_Data->Update_Origin[0], Same_Origin[1] - Same_Data->Update_Origin[1], Same_Origin[2] - Same_Data->Update_Origin[2] };
+
+		Same_Data->Same_Time_Updates += 1;
+
+		Same_Data->Same_Time_Moves += Same_Delta[0] * Same_Delta[0] + Same_Delta[1] * Same_Delta[1] + Same_Delta[2] * Same_Delta[2] > 0.01f;
+	}
 
 	// Resolver motion/history is never used for our own player. Local updates
 	// are frequent and already have their separate native prediction path.

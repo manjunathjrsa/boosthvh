@@ -153,6 +153,7 @@ Shot_At_Me_Structure Shots_At_Me[65];
 void Event_Reset_Incoming_Shot(int Number)
 {
     if (Number > 0 && Number < 65) Shots_At_Me[Number] = {};
+    Anti_Aim_Classic_Sides.Reset(Number);
 }
 
 void Note_Shot_At_Me(__int32 Enemy, __int8 Hurt, float Distance, bool Head = false, int Damage = 0, bool Fatal = false)
@@ -235,7 +236,16 @@ void Flush_Shots_At_Me()
 
 			Statistics_On_Shot_At_Me(Enemy, Shot->Hurt, Shot->Distance);
 
-			if (Shot->Hurt == 1 && (Shot->Head || Shot->Fatal))
+			const bool Classic_Head = Shot->Hurt == 1 && (Shot->Head || Shot->Fatal);
+
+			// r7: every shot at me counts for the classic side that was on (before this batch's flip)
+
+			if (Interface_Anti_Aim_Classic.Integer == 1)
+			{
+				Anti_Aim_Classic_Sides.Observe(Enemy, Anti_Aim_Classic_Effective_Side(), Classic_Head);
+			}
+
+			if (Classic_Head)
 			{
 				Classic_Head_Shooter = Enemy;
 			}
@@ -266,20 +276,36 @@ void Flush_Shots_At_Me()
 		Anti_Bruteforce_Pending_Shot_At_Me = 1;
 	}
 
-	// r6: classic anti-aim. A head (or fatal) hit means the shooter found where my head is with these offsets, so they
-	// are mirrored; one flip per batch, so two head hits in the same packet don't cancel out. Misses and body hits
-	// keep the side that worked against them.
+	// Classic anti-aim after a head (or fatal) hit: once per batch, so two head hits in the same packet don't cancel
+	// out. Anti_Aim_Classic_Flip 1 (r6) always mirrors the offsets; 2 (r7) mirrors them only if the shooter's head
+	// rate on the other side is no higher (Classic_Side_Learner), so a side that holds him off is kept. Misses and
+	// body hits never change the side.
 
-	if (Classic_Head_Shooter != 0 && Interface_Anti_Aim_Classic.Integer == 1 && Interface_Anti_Aim_Classic_Flip.Integer == 1)
+	if (Classic_Head_Shooter != 0 && Interface_Anti_Aim_Classic.Integer == 1 && Interface_Anti_Aim_Classic_Flip.Integer != 0)
 	{
-		Anti_Aim_Classic_Side = -Anti_Aim_Classic_Side;
+		const float Before = Anti_Aim_Classic_Side;
 
-		Anti_Aim_Classic_Flips += 1;
+		const float Rate_Before = Anti_Aim_Classic_Sides.Rate(Classic_Head_Shooter, Classic_Side_Learner::Index(Before));
 
-		Statistics_Log("AA CLASSIC FLIP -> #%d head or fatal hit on me | side now %+.0f (sent %+.0f, choked %+.0f/%+.0f) | flips %d",
-			Classic_Head_Shooter, Anti_Aim_Classic_Side, Anti_Aim_Classic_Side * Interface_Angle_Y.Floating_Point,
-			Anti_Aim_Classic_Side * Interface_First_Choked_Angle_Y.Floating_Point,
-			Anti_Aim_Classic_Side * Interface_Second_Choked_Angle_Y.Floating_Point, Anti_Aim_Classic_Flips);
+		const float Rate_Other = Anti_Aim_Classic_Sides.Rate(Classic_Head_Shooter, 1 - Classic_Side_Learner::Index(Before));
+
+		Anti_Aim_Classic_Side = Interface_Anti_Aim_Classic_Flip.Integer == 1 ? -Before : Anti_Aim_Classic_Sides.Choose(Classic_Head_Shooter, Before);
+
+		if (Anti_Aim_Classic_Side != Before)
+		{
+			Anti_Aim_Classic_Flips += 1;
+
+			Statistics_Log("AA CLASSIC FLIP -> #%d head or fatal hit on me | side now %+.0f (sent %+.0f, choked %+.0f/%+.0f) | his head rate %.1f%% on %+.0f, %.1f%% on %+.0f | flips %d",
+				Classic_Head_Shooter, Anti_Aim_Classic_Side, Anti_Aim_Classic_Side * Interface_Angle_Y.Floating_Point,
+				Anti_Aim_Classic_Side * Interface_First_Choked_Angle_Y.Floating_Point,
+				Anti_Aim_Classic_Side * Interface_Second_Choked_Angle_Y.Floating_Point,
+				Rate_Before * 100.f, Before, Rate_Other * 100.f, -Before, Anti_Aim_Classic_Flips);
+		}
+		else
+		{
+			Statistics_Log("AA CLASSIC KEEP -> #%d head or fatal hit on me | side stays %+.0f | his head rate %.1f%% on it, %.1f%% on %+.0f",
+				Classic_Head_Shooter, Before, Rate_Before * 100.f, Rate_Other * 100.f, -Before);
+		}
 	}
 
 	if (Any_Hurt == 1)
