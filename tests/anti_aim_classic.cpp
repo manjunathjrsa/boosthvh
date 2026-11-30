@@ -321,5 +321,33 @@ int main()
     Check(Classic_Target_Before(0, 100.f, 0, 200.f) && !Classic_Target_Before(0, 300.f, 0, 200.f), "equal priority: nearer first");
     Check(Classic_Target_Before(1, 900.f, 0, 10.f) && !Classic_Target_Before(0, 10.f, 1, 900.f), "higher priority first at any distance");
 
+    // r11 Classic_Pitch_Learner: up for everyone until a shooter hits the head twice in his last 10 shots on it
+    {
+        Classic_Pitch_Learner Pitch;
+        Check(!Pitch.Use_Down(5) && !Pitch.Use_Down(0) && !Pitch.Use_Down(70), "everyone starts up, view and bad numbers too");
+        // A naive shooter at 1 head in 10 never switches it
+        for (int Shot = 0; Shot != 200; ++Shot) Check(!Pitch.Observe(3, false, Shot % 10 == 0), "one head per 10 shots keeps up");
+        Check(!Pitch.Use_Down(3), "still up after 200 shots at 10%");
+        // Two heads in 10: switched for him only
+        Check(!Pitch.Observe(5, false, true), "first head hit only counts");
+        for (int Shot = 0; Shot != 8; ++Shot) Check(!Pitch.Observe(5, false, false), "misses in between");
+        Check(Pitch.Observe(5, false, true), "second head within 10 shots switches");
+        Check(Pitch.Use_Down(5) && !Pitch.Use_Down(3), "down for him, up for the others");
+        // Head hits landing on up (another enemy faced, or in flight) can't switch him again
+        Check(!Pitch.Observe(5, false, true) && !Pitch.Observe(5, false, true), "hits on the pitch he no longer gets");
+        Check(Pitch.Use_Down(5), "stays down");
+        // Two heads in 11 shots: the first has left the window
+        Check(!Pitch.Observe(5, true, true), "first head on down");
+        for (int Shot = 0; Shot != 9; ++Shot) Check(!Pitch.Observe(5, true, false), "nine misses");
+        Check(!Pitch.Observe(5, true, true), "second head 11 shots later does not switch");
+        Check(Pitch.Observe(5, true, true), "a third right after does");
+        Check(!Pitch.Use_Down(5), "back to up");
+        Check(Pitch.Recent_Heads(5, false) == 0 && Pitch.Recent_Heads(5, true) == 0, "both histories clear after the switches");
+        Pitch.Observe(7, false, true); Pitch.Observe(7, false, true);
+        Check(Pitch.Use_Down(7), "two heads in a row switch");
+        Pitch.Reset(7);
+        Check(!Pitch.Use_Down(7) && Pitch.Recent_Heads(7, false) == 0, "reset on connect");
+    }
+
     std::puts("Classic anti-aim regressions passed: old-source parity on 90,000+ commands, standing/moving/slow/minimum groups, mirrored side, direction fallback");
 }

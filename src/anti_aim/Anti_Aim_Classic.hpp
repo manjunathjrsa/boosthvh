@@ -149,6 +149,57 @@ struct Classic_Side_Learner
     }
 };
 
+// r11 (Classic_Pitch_Learner): two pitches look the same to every other client. -180.0055 (Classic_Fake_Up) is clamped
+// by the server to -90 (head up), +179.9945 to +90 (head down); both arrive as 179.91. Most cheats model 179.91 as
+// down, so up is the start (r10.3 against darkniger: 0 head hits in his 35 shots, his hits per shot 6% against 21-33%
+// before). A shooter whose resolver learns the pitch, as ours learned wd40's and Kaise's, starts hitting the head on
+// the pitch I keep: Needed head hits in his last Window shots on it switch the pitch I use while facing him. The switch
+// can't be seen on the network, so a learner chasing it stays one step behind.
+struct Classic_Pitch_Learner
+{
+    static constexpr int Window = 10;
+
+    static constexpr int Needed = 2;
+
+    // His recent shots at me on each pitch (0 up, 1 down), newest in bit 0, a set bit for a head hit
+    unsigned int History[65][2] = {};
+
+    bool Down[65] = {};
+
+    void Reset(int Shooter)
+    {
+        if (Shooter <= 0 || Shooter >= 65) return;
+        History[Shooter][0] = History[Shooter][1] = 0u;
+        Down[Shooter] = false;
+    }
+
+    // The pitch to send while facing Target (0: none, up)
+    bool Use_Down(int Target) const { return Target > 0 && Target < 65 && Down[Target]; }
+
+    int Recent_Heads(int Shooter, bool On_Down) const
+    {
+        if (Shooter <= 0 || Shooter >= 65) return 0;
+        int Count = 0;
+        for (unsigned int Bits = History[Shooter][On_Down ? 1 : 0]; Bits != 0u; Bits >>= 1) Count += (int)(Bits & 1u);
+        return Count;
+    }
+
+    // One shot of his at me while Was_Down was sent; Head: it hit my head. True when his pitch switched.
+    bool Observe(int Shooter, bool Was_Down, bool Head)
+    {
+        if (Shooter <= 0 || Shooter >= 65) return false;
+        unsigned int& Bits = History[Shooter][Was_Down ? 1 : 0];
+        Bits = ((Bits << 1) | (Head ? 1u : 0u)) & ((1u << Window) - 1u);
+        // He hit a pitch I don't use against him any more (another enemy was faced): nothing to switch
+        if (Was_Down != Down[Shooter] || Recent_Heads(Shooter, Was_Down) < Needed) return false;
+        Down[Shooter] = !Was_Down;
+        // Both start over: old head hits on the pitch switched to (in flight, or while another enemy was faced) must
+        // not switch him straight back on its first head hit
+        History[Shooter][0] = History[Shooter][1] = 0u;
+        return true;
+    }
+};
+
 // r6: where the classic anti-aim takes its direction from. The old source had no anti-aim while no enemy was sent to
 // me; r5 kept that, and its log had no anti-aim on 42% of the commands I was alive, with deaths in those windows.
 // With Anti_Aim_Always 1 (as r4 does) it faces the last enemy it faced for up to 10 s, then the view.

@@ -55,7 +55,7 @@ void __thiscall Redirected_Copy_Command(void* Unknown_Parameter, Command_Structu
             || (Command->Buttons & 2) != 0;
         V7_Update_Options(Local_Player);
         // r10: the pitch the anti-aim sends (Classic_Fake_Up changes it without changing Angle_X)
-        const float Defense_Settings[9] = {Interface_Anti_Aim_Classic.Integer == 1 ? Classic_Sent_Pitch() : Interface_Angle_X.Floating_Point, Interface_Angle_Y.Floating_Point,
+        const float Defense_Settings[9] = {Interface_Anti_Aim_Classic.Integer == 1 ? Classic_Base_Pitch() : Interface_Angle_X.Floating_Point, Interface_Angle_Y.Floating_Point,
             Interface_Yaw_Range.Floating_Point, Interface_Desync_Minimum.Floating_Point,
             Interface_Desync_Maximum.Floating_Point, static_cast<float>(Interface_Fake_Pitch.Integer),
             static_cast<float>(Interface_Desync_Pattern.Integer), static_cast<float>(Interface_Yaw_Pattern.Integer), static_cast<float>(Interface_Defense_Controller.Integer)};
@@ -1051,11 +1051,16 @@ void __thiscall Redirected_Copy_Command(void* Unknown_Parameter, Command_Structu
 				{
 					Anti_Aim_Applied = 1;
 
-					// r10 (Classic_Fake_Up): -180.0055 instead of Angle_X, kept negative below
+					// r10 (Classic_Fake_Up): -180.0055 instead of Angle_X, kept negative below. r11 (Classic_Pitch_Learner):
+					// +179.9945 instead while facing an enemy who learned the up pitch
+
+					Classic_Pitch_Target = Classic_Last_Target;
 
 					Command->Angles[0] = Classic_Sent_Pitch();
 
 					Classic_Fake_Up_Sent = Interface_Classic_Fake_Up.Integer == 1;
+
+					Classic_Pitch_Down_Sent = Classic_Fake_Up_Sent && Command->Angles[0] > 0.f;
 
 					Command->Angles[1] = Classic_Yaw(Classic_Base_Yaw, Command->Command_Number, Send_Packet != 0,
 						Interface_First_Choked_Angle_Y.Floating_Point, Interface_Second_Choked_Angle_Y.Floating_Point,
@@ -1323,7 +1328,10 @@ void __thiscall Redirected_Copy_Command(void* Unknown_Parameter, Command_Structu
             Context.Condition = Context.Pattern_Arm = Context.Desync_Side = Context.Pose_Arm = -1;
             Context.Desired_Desync = 0.f;
         }
-        Defense_Submissions.Stage(static_cast<unsigned int>(Command->Command_Number), Context, Local_Origin);
+        // r10.2: the real input number. A firing command's Command_Number is rewritten for spread seed 32 (Aimbot.hpp),
+        // so Submit (Send_Move.hpp, which looks up the real final number) missed every packet ending on a shot: no
+        // MY PATH, send distance or broken count for the packets where I fired.
+        Defense_Submissions.Stage(static_cast<unsigned int>(V7_Command.Input), Context, Local_Origin);
         static float Next_Control_Log = 0.f;
         if (Global_Variables->Real_Time >= Next_Control_Log || Global_Variables->Real_Time < Next_Control_Log - 5.f)
         {

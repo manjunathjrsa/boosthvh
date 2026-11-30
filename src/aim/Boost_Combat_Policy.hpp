@@ -7,9 +7,12 @@
 // independent from engine addresses makes them testable without loading the game.
 namespace Boost_Combat_Policy
 {
-	inline bool Pitch_Feedback_Relevant(bool Extrapolated, bool Wall, int Hitgroup)
+	// r10.3 (Pitch_Wall_Feedback): Wall_Counts lets a record shot through a wall count like one in the open. The bullet
+	// keeps its line through a wall, so a head-aimed chest hit says the same. Kaise (28 Nov, r6): 12 head-aimed hits
+	// through a wall on records at 179.91 (he stood: moved 9 units), all chest, all ignored; he never got a PITCH ARM.
+	inline bool Pitch_Feedback_Relevant(bool Extrapolated, bool Wall, int Hitgroup, bool Wall_Counts = false)
 	{
-		return Hitgroup == 1 || (!Extrapolated && !Wall && (Hitgroup == 2 || Hitgroup == 3));
+		return Hitgroup == 1 || (!Extrapolated && (!Wall || Wall_Counts) && (Hitgroup == 2 || Hitgroup == 3));
 	}
 
 	// r10 (Pitch_Close_Pass): PREDICT CHECK knows where an extrapolated bullet passed his real spot. Passing within 8

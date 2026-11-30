@@ -21,6 +21,11 @@ int main()
 	Check(Boost_Combat_Policy::Pitch_Feedback_Relevant(true, true, 1), "confirmed head contact remains pitch evidence");
 	Check(Boost_Combat_Policy::Pitch_Feedback_Relevant(false, false, 2), "direct chest contact remains pitch evidence");
 	Check(!Boost_Combat_Policy::Pitch_Feedback_Relevant(false, false, 4), "limb contacts excluded from pitch evidence");
+	Check(Boost_Combat_Policy::Pitch_Feedback_Relevant(false, true, 2, true), "r10.3: chest through a wall on a record counts when enabled");
+	Check(Boost_Combat_Policy::Pitch_Feedback_Relevant(false, true, 3, true), "r10.3: stomach through a wall on a record counts when enabled");
+	Check(!Boost_Combat_Policy::Pitch_Feedback_Relevant(true, true, 2, true), "r10.3: extrapolated wall hits still excluded");
+	Check(!Boost_Combat_Policy::Pitch_Feedback_Relevant(false, true, 4, true), "r10.3: arm through a wall still excluded");
+	Check(!Boost_Combat_Policy::Pitch_Feedback_Relevant(false, true, 2, false), "r10.3: switched off is r10");
 	Check(Boost_Combat_Policy::Record_Layout_Compatible(1, 1, 4, 5), "matching record layout accepts last candidate");
 	Check(!Boost_Combat_Policy::Record_Layout_Compatible(1, 2, 0, 5), "changed angle list rejects old hitbox matrices");
 	Check(!Boost_Combat_Policy::Record_Layout_Compatible(1, 1, 4, 1), "unavailable historical candidate rejected");

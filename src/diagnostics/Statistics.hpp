@@ -1437,7 +1437,7 @@ void Statistics_Finalize_Shot()
 
 			if (Statistics_Shot.Body == 0 && Statistics_Shot.Damage != 0
 				&& Boost_Combat_Policy::Pitch_Feedback_Relevant(Statistics_Shot.Extrapolated != 0,
-					Statistics_Shot.Wall != 0, Statistics_Shot.Hitgroup))
+					Statistics_Shot.Wall != 0, Statistics_Shot.Hitgroup, Interface_Pitch_Wall_Feedback.Integer == 1))
 			{
 				Pitch_Arm_Learn(Statistics_Shot.Target, Statistics_Shot.Target_Pitch, Statistics_Shot.Target_Pitch_Used, Statistics_Shot.Hitgroup);
 			}

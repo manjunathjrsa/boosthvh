@@ -580,6 +580,22 @@ __int32 Anti_Aim_Classic_Flips;
 
 Classic_Side_Learner Anti_Aim_Classic_Sides;
 
+// r11 (Classic_Pitch_Learner): up or down per shooter (Anti_Aim_Classic.hpp); the enemy the classic anti-aim faces
+// (Copy_Command.hpp, 0 when it faces the view) and whether the last anti-aim command sent the down pitch
+
+Classic_Pitch_Learner Anti_Aim_Classic_Pitches;
+
+__int32 Classic_Pitch_Target;
+
+bool Classic_Pitch_Down_Sent;
+
+__int32 Classic_Pitch_Switches;
+
+bool Classic_Pitch_Down_Now()
+{
+	return Interface_Classic_Pitch_Learner.Integer == 1 && Anti_Aim_Classic_Pitches.Use_Down(Classic_Pitch_Target);
+}
+
 // The side Copy_Command applies: Anti_Aim_Classic_Flip 0 keeps the old source's offsets
 
 inline float Anti_Aim_Classic_Effective_Side()

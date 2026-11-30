@@ -76,6 +76,11 @@ int main()
         assert(Compress_Angle_Signed(91.f) == ((int)(91.f / 360.f * 65536) & 65535) * step);
         assert(Compress_Angle_Signed(-0.001f) == 0.f);
         assert(Compress_Angle_Signed(-90.f) < 0.f && std::fabs(Compress_Angle_Signed(-90.f) + 90.f) < step);
+        // r11 Classic_Fake_Down_Pitch: +179.9945 stays under 180 (server clamps to +90) and lands in the same network bucket
+        const float down = Compress_Angle_Signed(179.9945f);
+        assert(down > 179.99f && down < 180.f);
+        assert(std::fabs(down - wrapped) < step);
+        assert((int)(down / 360.f * 2048.f) == 1023);
     }
     std::puts("Combat angle regressions passed");
 }

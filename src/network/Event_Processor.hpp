@@ -155,6 +155,7 @@ void Event_Reset_Incoming_Shot(int Number)
 {
     if (Number > 0 && Number < 65) Shots_At_Me[Number] = {};
     Anti_Aim_Classic_Sides.Reset(Number);
+    Anti_Aim_Classic_Pitches.Reset(Number);
 }
 
 void Note_Shot_At_Me(__int32 Enemy, __int8 Hurt, float Distance, bool Head = false, int Damage = 0, bool Fatal = false)
@@ -249,6 +250,31 @@ void Flush_Shots_At_Me()
 			if (Classic_Head)
 			{
 				Classic_Head_Shooter = Enemy;
+			}
+
+			// r11 (Classic_Pitch_Learner): his head hits on the pitch that was sent (head hits only: a body kill says
+			// nothing about where my head is)
+
+			if (Interface_Anti_Aim_Classic.Integer == 1 && Interface_Classic_Fake_Up.Integer == 1 && Interface_Classic_Pitch_Learner.Integer == 1)
+			{
+				const bool Pitch_Was_Down = Classic_Pitch_Down_Sent;
+
+				const bool Pitch_Head = Shot->Hurt == 1 && Shot->Head;
+
+				const int Pitch_Heads = Anti_Aim_Classic_Pitches.Recent_Heads(Enemy, Pitch_Was_Down) + (Pitch_Head ? 1 : 0);
+
+				if (Anti_Aim_Classic_Pitches.Observe(Enemy, Pitch_Was_Down, Pitch_Head))
+				{
+					Classic_Pitch_Switches += 1;
+
+					char Pitch_Name[132];
+
+					Statistics_Get_Name(Enemy, Pitch_Name);
+
+					Statistics_Log("PITCH SIDE -> %s (#%d) hit my head %d times in his last %d shots on pitch %s | now %s while facing him (sends %+.4f, network still 179.91) | switches %d",
+						Pitch_Name, Enemy, Pitch_Heads, Classic_Pitch_Learner::Window, Pitch_Was_Down ? "down" : "up",
+						Pitch_Was_Down ? "up" : "down", Pitch_Was_Down ? Classic_Fake_Up_Pitch : Classic_Fake_Down_Pitch, Classic_Pitch_Switches);
+				}
 			}
 
 			Anti_Aim_Threat = Enemy;
