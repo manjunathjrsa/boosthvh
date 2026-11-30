@@ -699,13 +699,23 @@ void __thiscall Redirected_Post_Data_Update(void* Entity, void* Unknown_Paramete
 
 			const float Network_Yaw = *(float*)((unsigned int)Entity + 4120);
 
-			const float* My_Origin = (float*)((unsigned __int32)*(void**)607867332 + 668);
+			// r10.1: while joining, enemies' updates arrive before my own player exists (the pointer is null): reading
+			// my origin there crashed the game on connect. Without me, no direction to me and nothing counted.
 
-			const float Yaw_To_Me = __builtin_remainderf(Network_Yaw - __builtin_atan2f(My_Origin[1] - Origin[1], My_Origin[0] - Origin[0]) * 57.29578f, 360.f);
+			void* My_Player = *(void**)607867332;
 
-			if (Players_Data[Entity_Number].Priority != -1)
+			float Yaw_To_Me = 0.f;
+
+			if (My_Player != nullptr)
 			{
-				Enemy_Yaw_Observe(Entity_Number, Network_Yaw, Yaw_To_Me, Global_Variables->Real_Time);
+				const float* My_Origin = (float*)((unsigned __int32)My_Player + 668);
+
+				Yaw_To_Me = __builtin_remainderf(Network_Yaw - __builtin_atan2f(My_Origin[1] - Origin[1], My_Origin[0] - Origin[0]) * 57.29578f, 360.f);
+
+				if (Players_Data[Entity_Number].Priority != -1)
+				{
+					Enemy_Yaw_Observe(Entity_Number, Network_Yaw, Yaw_To_Me, Global_Variables->Real_Time);
+				}
 			}
 
 			Path_Log_Update(Entity_Number, Simulation_Time, Global_Variables->Real_Time, Ticks, Origin, (__int8)((Flags & 1) != 0), Player_Data->Will_Break, Network_Yaw, Yaw_To_Me);
