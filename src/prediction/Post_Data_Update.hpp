@@ -44,13 +44,99 @@ struct Prediction_Check_Structure
 	bool Aim_Ducked;
 
 	bool Last_Ducked;
+
+	// r10: the serial of the shot this check follows (Statistics.hpp), for Pitch_Close_Pass
+
+	__int32 Serial;
 };
 
 Prediction_Check_Structure Prediction_Checks[65];
 
+// r10 (Pitch_Close_Pass): what a finished check said about its shot, and a hit result that came before it. The
+// result of a shot (Statistics_Finalize_Shot) and the end of its check (the target's next packet) can come in
+// either order; whichever comes second feeds the pitch arm, once.
+
+struct Close_Pass_Structure
+{
+	__int32 Serial;
+
+	// -1 not finished, 0 the bullet missed his real spot or passed at another height, 1 a close pass
+
+	__int8 Verdict;
+
+	__int8 Pending;
+
+	__int32 Hitgroup;
+
+	float Network_Pitch;
+
+	float Used_Pitch;
+
+	float Bullet_Miss;
+
+	float Bullet_Height;
+
+	float Aimed_Height;
+};
+
+Close_Pass_Structure Close_Passes[65];
+
+void Pitch_Arm_Learn(__int32 Target, float Network_Pitch, float Used_Pitch, __int32 Hitgroup);
+
+void Close_Pass_Apply(__int32 Target, Close_Pass_Structure* Pass)
+{
+	const char* Group = Pass->Hitgroup == 2 ? "chest" : "stomach";
+
+	Statistics_Log("PITCH EVIDENCE -> #%d | close pass (bullet %.0f units from his real spot, %.0f up, aimed at %.0f) | %s hit | counted for pitch %.0f (network %.2f)",
+		Target, Pass->Bullet_Miss, Pass->Bullet_Height, Pass->Aimed_Height, Group, Pass->Used_Pitch, Pass->Network_Pitch);
+
+	Pitch_Arm_Learn(Target, Pass->Network_Pitch, Pass->Used_Pitch, Pass->Hitgroup);
+
+	Pass->Pending = 0;
+}
+
+// A head-aimed extrapolated chest/stomach hit on Target (Statistics.hpp), not through a wall
+
+void Close_Pass_On_Result(__int32 Target, __int32 Serial, float Network_Pitch, float Used_Pitch, __int32 Hitgroup)
+{
+	if (Interface_Pitch_Close_Pass.Integer != 1 || Target <= 0 || Target >= 65 || (Hitgroup != 2 && Hitgroup != 3))
+	{
+		return;
+	}
+
+	Close_Pass_Structure* Pass = &Close_Passes[Target];
+
+	if (Pass->Serial != Serial || Serial == 0)
+	{
+		return;
+	}
+
+	Pass->Hitgroup = Hitgroup;
+
+	Pass->Network_Pitch = Network_Pitch;
+
+	Pass->Used_Pitch = Used_Pitch;
+
+	if (Pass->Verdict == 1)
+	{
+		Close_Pass_Apply(Target, Pass);
+
+		Pass->Serial = 0;
+	}
+	else if (Pass->Verdict == -1)
+	{
+		Pass->Pending = 1;
+	}
+}
+
 void Prediction_Check_Reset(int Number)
 {
-	if (Number > 0 && Number < 65) Prediction_Checks[Number].Active = 0;
+	if (Number > 0 && Number < 65)
+	{
+		Prediction_Checks[Number].Active = 0;
+
+		Close_Passes[Number] = {};
+	}
 }
 
 __int32 Prediction_Check_Count;
@@ -59,7 +145,7 @@ __int32 Prediction_Check_Packets_Right;
 
 double Prediction_Check_Error_Sum;
 
-void Prediction_Check_Add(__int32 Target, float Base_Simulation_Time, const float* Base_Origin, const float* Predicted, const float* Velocity, __int32 Predicted_Packets, float Cycle, float Shot_Server_Time, float Real_Time, const float* Eye, const float* Direction, float Aimed_Height, float Applied_Correction)
+void Prediction_Check_Add(__int32 Target, float Base_Simulation_Time, const float* Base_Origin, const float* Predicted, const float* Velocity, __int32 Predicted_Packets, float Cycle, float Shot_Server_Time, float Real_Time, const float* Eye, const float* Direction, float Aimed_Height, float Applied_Correction, __int32 Serial)
 {
 	if (Target <= 0 || Target >= 65)
 	{
@@ -78,6 +164,14 @@ void Prediction_Check_Add(__int32 Target, float Base_Simulation_Time, const floa
 	float Speed = __builtin_hypotf(Velocity[0], Velocity[1]);
 
 	Check->Active = 1;
+
+	Check->Serial = Serial;
+
+	Close_Passes[Target] = {};
+
+	Close_Passes[Target].Serial = Serial;
+
+	Close_Passes[Target].Verdict = -1;
 
 	Check->Fire_Real_Time = Real_Time;
 
@@ -200,6 +294,28 @@ void Prediction_Check_On_Update(__int32 Number, float Simulation_Time, const flo
 	float Bullet_Miss = __builtin_hypotf(Passed[0] - Check->Last_Origin[0], Passed[1] - Check->Last_Origin[1]);
 
 	float Bullet_Height = Passed[2] - Check->Last_Origin[2];
+
+	// r10: the verdict on this shot for Pitch_Close_Pass; a hit that came first is counted now
+
+	Close_Pass_Structure* Pass = &Close_Passes[Number];
+
+	if (Pass->Serial == Check->Serial && Pass->Serial != 0 && Pass->Verdict == -1)
+	{
+		Pass->Bullet_Miss = Bullet_Miss;
+
+		Pass->Bullet_Height = Bullet_Height;
+
+		Pass->Aimed_Height = Check->Aimed_Height;
+
+		Pass->Verdict = Boost_Combat_Policy::Close_Pass_Geometry(Bullet_Miss, Bullet_Height, Check->Aimed_Height) ? 1 : 0;
+
+		if (Pass->Pending == 1 && Pass->Verdict == 1 && Interface_Pitch_Close_Pass.Integer == 1)
+		{
+			Close_Pass_Apply(Number, Pass);
+
+			Pass->Serial = 0;
+		}
+	}
 
 	Statistics_Log("PREDICT CHECK -> #%d | his packets before my shot ran: predicted %d, real %d | his feet were %.0f units off (along his motion %+.0f, sideways %+.0f, up %+.0f) | my shot ran %.0f ms after his last packet before it, %.0f ms before the next | bullet passed %.0f units from his real spot, %.0f above his feet (aimed at %.0f) | ducked at aim %d, when it ran %d | lead calibration %+.2f ticks (%d samples, error %.2f) | so far %d checks, packet count right %d, mean error %.0f",
 		Number, Check->Predicted_Packets, Check->Packets, Size, Along, Side, Error[2], (Check->Shot_Server_Time - Check->Last_Simulation_Time) * 1000.f, (Simulation_Time - Check->Shot_Server_Time) * 1000.f, Bullet_Miss, Bullet_Height, Check->Aimed_Height, Check->Aim_Ducked ? 1 : 0, Check->Last_Ducked ? 1 : 0, Players_Data[Number].Prediction_Lead_Calibration.Applied_Ticks(), Players_Data[Number].Prediction_Lead_Calibration.Samples, Players_Data[Number].Prediction_Lead_Calibration.Error_Ticks, Prediction_Check_Count, Prediction_Check_Packets_Right, (float)(Prediction_Check_Error_Sum / Prediction_Check_Count));
@@ -578,7 +694,21 @@ void __thiscall Redirected_Post_Data_Update(void* Entity, void* Unknown_Paramete
 
 			// Path_Log.hpp: his raw update, kept in memory, written only around my extrapolated shots at him
 
-			Path_Log_Update(Entity_Number, Simulation_Time, Global_Variables->Real_Time, Ticks, Origin, (__int8)((Flags & 1) != 0), Player_Data->Will_Break);
+			// r10: his networked eye yaw (+4120 on the networkable, as Resolver_Observe_Yaw above), and against the direction
+			// from him to me (ENEMY YAW, Path_Log.hpp)
+
+			const float Network_Yaw = *(float*)((unsigned int)Entity + 4120);
+
+			const float* My_Origin = (float*)((unsigned __int32)*(void**)607867332 + 668);
+
+			const float Yaw_To_Me = __builtin_remainderf(Network_Yaw - __builtin_atan2f(My_Origin[1] - Origin[1], My_Origin[0] - Origin[0]) * 57.29578f, 360.f);
+
+			if (Players_Data[Entity_Number].Priority != -1)
+			{
+				Enemy_Yaw_Observe(Entity_Number, Network_Yaw, Yaw_To_Me, Global_Variables->Real_Time);
+			}
+
+			Path_Log_Update(Entity_Number, Simulation_Time, Global_Variables->Real_Time, Ticks, Origin, (__int8)((Flags & 1) != 0), Player_Data->Will_Break, Network_Yaw, Yaw_To_Me);
 		}
 	}
 

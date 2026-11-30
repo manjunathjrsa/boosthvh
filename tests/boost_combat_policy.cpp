@@ -188,6 +188,29 @@ int main()
 	Check(Boost_Combat_Policy::Coverage_Weight(89.f) == 0.f, "coverage: looking down");
 	Check(Boost_Combat_Policy::Coverage_Weight(40.f) == 0.5f, "coverage: in between");
 
+	// r10 Pitch_Close_Pass: wd40/Kaise close passes (bullet 2-8 units from the feet line, 0-8 over the aimed height)
+	Check(Close_Pass_Pitch_Evidence(5.f, 57.f, 55.f, false, 2), "close chest pass at the aimed height is pitch evidence");
+	Check(Close_Pass_Pitch_Evidence(8.f, 58.f, 58.f, false, 3), "stomach at exactly 8 units counts");
+	Check(!Close_Pass_Pitch_Evidence(8.5f, 58.f, 58.f, false, 2), "past 8 units the position may be wrong");
+	Check(!Close_Pass_Pitch_Evidence(5.f, 47.f, 55.f, false, 2), "a bullet passing low says nothing about the head");
+	Check(!Close_Pass_Pitch_Evidence(5.f, 70.f, 58.f, false, 2), "a bullet passing over the aimed point is excluded");
+	Check(!Close_Pass_Pitch_Evidence(3.f, 57.f, 55.f, true, 2), "through a wall excluded");
+	Check(!Close_Pass_Pitch_Evidence(3.f, 57.f, 55.f, false, 4), "limb hits excluded");
+	Check(!Close_Pass_Pitch_Evidence(3.f, 57.f, 55.f, false, 1), "head hits go the ordinary way");
+	Check(!Close_Pass_Geometry(-1.f, 57.f, 55.f), "an unset distance is not a pass");
+	// r10 Takeoff_Guard
+	Check(!Takeoff_Guard_Blocks(0, true, 0.f, true), "mode 0 never holds");
+	Check(Takeoff_Guard_Blocks(1, true, 99.f, true), "mode 1 holds a jump from 99 u/s in sight");
+	Check(!Takeoff_Guard_Blocks(1, true, 100.f, true), "mode 1 lets a running takeoff go");
+	Check(!Takeoff_Guard_Blocks(1, true, 0.f, false), "nobody sees me: no hold");
+	Check(!Takeoff_Guard_Blocks(1, false, 0.f, true), "in the air: nothing to hold");
+	Check(Takeoff_Guard_Blocks(2, true, 289.f, true), "mode 2 holds under 290");
+	Check(!Takeoff_Guard_Blocks(2, true, 290.f, true), "a bhop chain landing at 290 is never held");
+	// r10 TAKEOFF: 250 to 290 u/s at sv_airaccelerate 21 (add capped at 30, speed^2 +900 a command) is 24 commands
+	Check(Takeoff_Minimum_Ticks(250.f, 290.f, 21.f, 250.f, .01f) == 24, "250 to 290 takes 24 commands at best");
+	Check(Takeoff_Minimum_Ticks(210.f, 290.f, 21.f, 210.f, .01f) == 45, "210 to 290 takes 45 commands at best");
+	Check(Takeoff_Minimum_Ticks(300.f, 290.f, 21.f, 250.f, .01f) == 0, "already fast");
+	Check(Takeoff_Minimum_Ticks(250.f, 290.f, 0.f, 250.f, .01f) == -1, "no air acceleration: never");
 	std::printf("%d checks, %d failures\n", Checks, Failures);
 	return Failures == 0 ? 0 : 1;
 }

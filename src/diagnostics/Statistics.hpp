@@ -909,6 +909,33 @@ void Statistics_On_Send(float* Origin, __int32 Choked)
 
 	Statistics_Sends += 1;
 
+	// r10 MY PATH: my own packets in the PATH UPDATE format (ticks = commands in the packet), so the same offline
+	// replay grades how predictable my path is against wd40's and Kaise's. Only within 2 s of a shot at me or of my
+	// own shot (the fights), and only with Path_Log on.
+
+	if (Interface_Path_Log.Integer != 0)
+	{
+		static __int32 My_Path_Sequence;
+
+		void* My_Player = *(void**)607867332;
+
+		Global_Variables_Structure* My_Globals = *(Global_Variables_Structure**)607726732;
+
+		const float Now = My_Globals->Real_Time;
+
+		const bool In_Fight = (Now - V7_Last_Incoming >= 0.f && Now - V7_Last_Incoming < 2.f) || (Now - V7_Last_Shot >= 0.f && Now - V7_Last_Shot < 2.f);
+
+		if (In_Fight && My_Player != nullptr && *(__int8*)((unsigned __int32)My_Player + 135) == 0)
+		{
+			const float* My_Velocity = (float*)((unsigned __int32)My_Player + 224);
+
+			My_Path_Sequence += 1;
+
+			Statistics_Log("MY PATH -> seq %d | time %.4f | real %.4f | ticks %d | pos %.2f %.2f %.2f | ground %d | speed %.0f", My_Path_Sequence, Statistics_Server_Time, Now, Choked + 1, Origin[0], Origin[1], Origin[2],
+				*(void**)((unsigned __int32)My_Player + 456) != INVALID_HANDLE_VALUE ? 1 : 0, __builtin_hypotf(My_Velocity[0], My_Velocity[1]));
+		}
+	}
+
 	Statistics_Sends_Broken += Statistics_Last_Send_Distance > 64.f;
 }
 
@@ -967,6 +994,8 @@ const char* Statistics_Move_State_Name(__int8 State)
 
 void Pitch_Arm_Learn(__int32 Target, float Network_Pitch, float Used_Pitch, __int32 Hitgroup);
 
+void Close_Pass_On_Result(__int32 Target, __int32 Serial, float Network_Pitch, float Used_Pitch, __int32 Hitgroup);
+
 __int32 Pitch_Arm_Current(Player_Data_Structure* Player_Data);
 
 float Pitch_Arm_Candidate(float Network_Pitch, __int32 Arm);
@@ -981,9 +1010,15 @@ void Statistics_Format_My_State(char* Text, __int32 Size)
 
 	char Pose_Text[40] = "";
 
+	// r10: move type (2 walking, 9 ladder) and water level, for the "air, speed 0" deaths (19 head hits in 21 shots)
+
+	const __int32 Move_Type = *(__int8*)((unsigned __int32)Local_Player + 308);
+
+	const __int32 Water_Level = *(unsigned char*)((unsigned __int32)Local_Player + 0x13E);
+
 	if (Interface_Anti_Aim_Classic.Integer == 1)
 	{
-		snprintf(Text, Size, "me: %s, speed %.0f, %s, last packet choked %d and moved %.0f units (lagcomp %s), aa classic pitch %.0f choked %+.0f/%+.0f sent %+.0f (side %+.0f)", Statistics_Move_State_Name(Statistics_My_Move_State()), __builtin_hypotf(Velocity[0], Velocity[1]), On_Ground == 1 ? "on ground" : "in air", Statistics_Last_Send_Choked, Statistics_Last_Send_Distance, Statistics_Last_Send_Distance > 64.f ? "BROKEN" : "intact", Interface_Angle_X.Floating_Point, Anti_Aim_Classic_Effective_Side() * Interface_First_Choked_Angle_Y.Floating_Point, Anti_Aim_Classic_Effective_Side() * Interface_Second_Choked_Angle_Y.Floating_Point, Anti_Aim_Classic_Effective_Side() * Interface_Angle_Y.Floating_Point, Anti_Aim_Classic_Effective_Side());
+		snprintf(Text, Size, "me: %s, speed %.0f, %s, last packet choked %d and moved %.0f units (lagcomp %s), aa classic pitch %.0f choked %+.0f/%+.0f sent %+.0f (side %+.0f), move type %d, water %d", Statistics_Move_State_Name(Statistics_My_Move_State()), __builtin_hypotf(Velocity[0], Velocity[1]), On_Ground == 1 ? "on ground" : "in air", Statistics_Last_Send_Choked, Statistics_Last_Send_Distance, Statistics_Last_Send_Distance > 64.f ? "BROKEN" : "intact", Classic_Sent_Pitch(), Anti_Aim_Classic_Effective_Side() * Interface_First_Choked_Angle_Y.Floating_Point, Anti_Aim_Classic_Effective_Side() * Interface_Second_Choked_Angle_Y.Floating_Point, Anti_Aim_Classic_Effective_Side() * Interface_Angle_Y.Floating_Point, Anti_Aim_Classic_Effective_Side(), Move_Type, Water_Level);
 
 		return;
 	}
@@ -993,7 +1028,7 @@ void Statistics_Format_My_State(char* Text, __int32 Size)
 		snprintf(Pose_Text, sizeof(Pose_Text), ", pose break %s", Pose_Break_Arm_Name(Pose_Break_Arm_At(Statistics_Anti_Aim_Lag())));
 	}
 
-	snprintf(Text, Size, "me: %s, speed %.0f, %s, last packet choked %d and moved %.0f units (lagcomp %s), aa pitch %.0f yaw %.0f%s%s%s", Statistics_Move_State_Name(Statistics_My_Move_State()), __builtin_hypotf(Velocity[0], Velocity[1]), On_Ground == 1 ? "on ground" : "in air", Statistics_Last_Send_Choked, Statistics_Last_Send_Distance, Statistics_Last_Send_Distance > 64.f ? "BROKEN" : "intact", Interface_Angle_X.Floating_Point, Interface_Angle_Y.Floating_Point, Anti_Aim_Freestand_Side == 0 ? "" : Anti_Aim_Freestand_Side == 1 ? ", freestanding left" : ", freestanding right", Pose_Text, Fake_Duck_Tag_At(Statistics_Anti_Aim_Lag()));
+	snprintf(Text, Size, "me: %s, speed %.0f, %s, last packet choked %d and moved %.0f units (lagcomp %s), aa pitch %.0f yaw %.0f%s%s%s, move type %d, water %d", Statistics_Move_State_Name(Statistics_My_Move_State()), __builtin_hypotf(Velocity[0], Velocity[1]), On_Ground == 1 ? "on ground" : "in air", Statistics_Last_Send_Choked, Statistics_Last_Send_Distance, Statistics_Last_Send_Distance > 64.f ? "BROKEN" : "intact", Interface_Angle_X.Floating_Point, Interface_Angle_Y.Floating_Point, Anti_Aim_Freestand_Side == 0 ? "" : Anti_Aim_Freestand_Side == 1 ? ", freestanding left" : ", freestanding right", Pose_Text, Fake_Duck_Tag_At(Statistics_Anti_Aim_Lag()), Move_Type, Water_Level);
 }
 
 float Statistics_Anti_Aim_Angle()
@@ -1405,6 +1440,15 @@ void Statistics_Finalize_Shot()
 					Statistics_Shot.Wall != 0, Statistics_Shot.Hitgroup))
 			{
 				Pitch_Arm_Learn(Statistics_Shot.Target, Statistics_Shot.Target_Pitch, Statistics_Shot.Target_Pitch_Used, Statistics_Shot.Hitgroup);
+			}
+
+			// r10 (Pitch_Close_Pass): an extrapolated chest/stomach hit counts when PREDICT CHECK saw the bullet pass his real
+			// spot at the aimed height (Post_Data_Update.hpp), now or when that check ends
+
+			else if (Statistics_Shot.Body == 0 && Statistics_Shot.Damage != 0 && Statistics_Shot.Extrapolated != 0
+				&& Statistics_Shot.Wall == 0 && (Statistics_Shot.Hitgroup == 2 || Statistics_Shot.Hitgroup == 3))
+			{
+				Close_Pass_On_Result(Statistics_Shot.Target, Statistics_Shot.Serial, Statistics_Shot.Target_Pitch, Statistics_Shot.Target_Pitch_Used, Statistics_Shot.Hitgroup);
 			}
 
 			// Any hit (head or body) gives the head another try: body shots only did ~20 damage and never killed

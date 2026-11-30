@@ -1,0 +1,84 @@
+# r10 plan: beat wd40 and Kaise (offense first, then their pitch trick, then slow takeoffs)
+
+## Context
+
+Your goal is to win against wd40 and Kaise, the two strongest players in the logs. Both sessions read the same way:
+
+| | wd40 (29 Nov, r7.1) | Kaise (28 Nov, r6) |
+|---|---|---|
+| He killed me / I killed him | 17 / 3 | 20 / (3 head hits) |
+| His shots at me, head hits | 739, 54 (7.3%) | 611, 25 (4.1%) |
+| My shots at him, head hits | 206, 3 (1.5%) | 147, 3 (2.0%) |
+| My shots extrapolated (his lag comp broken) | 178 of 206 | 126 of 147 |
+| His network pitch | 179.91 on 179 shots | 179.91 on 145 of 147 |
+| My hits on him | 47 body, 3 head | 46 body, 3 head |
+| My bullet within 8 units of his real feet, 52–66 units up | 0 head, 9 chest/arm, 10 miss | 0 head, 7 chest/arm, 8 miss |
+| His head hits per shot when I'm fast (lag comp broken) | 6.5% (38 of 589) | 3.9% (20 of 514) |
+
+What the table says:
+1. **Offense is where the games are lost.** Bullets that went through his real position at head height hit his chest every time they hit anything: 0 heads in 34 close passes over both players. My head model for 179.91 (pitch 90, head 54–59 up) is too low for both of them. It's not too low for everyone: darkniger also sends 179.91 and takes 53% head hits at 90. Over all logs, record shots at 179.91 aimed as -90 hit 10 heads to 3 bodies.
+2. **The likely reason is a pitch trick, and it corrects what I said last round.** The same network value meaning "head down" for darkniger and "head up" for wd40 and Kaise fits them sending a negative pitch around -180.1. The server keeps it and clamps it to -90 (up). Every other client receives it wrapped to 179.91 and models it as 90 (down), so enemy aimbots, ours included, aim at a head that isn't there. My earlier "not a trick to copy" relied on the server only seeing 0–360, which was never verified. Our own code wraps the pitch itself before sending (`Compress_Angle(..., 65536)` at `src/network/Copy_Command.hpp:1093`, which runs for the classic AA too), so we have **never sent a negative pitch**. The old `Fake_Pitch` test used 180 and 180.0055, both positive, so it doesn't settle this.
+3. **Defense at full speed is not the problem.** Their per-shot head rate when I'm fast is normal (3.8% for everyone). Side +1 is worse (14% and 12% against 6% and 2% on -1), but Kaise's session was r6, before the per-shooter side learner, which now keeps the better side. They win at speed through volume and my 1.5–2.0% accuracy.
+4. **The slow window** (last round's finding): in the air under 290 u/s, enemies hit my head on 43.9% of shots. That's 27% of all head hits taken, and no AA can hide the head there.
+
+## Changes (each behind its own setting, so r9 behaviour is one switch away)
+
+### O1. Close-pass pitch evidence (`Pitch_Close_Pass`, default 1). Offense, biggest gain.
+Today the pitch learner ignores body hits on extrapolated shots, because their position is uncertain (`Boost_Combat_Policy::Pitch_Feedback_Relevant`). `PREDICT CHECK` already measures where the bullet passed his real position (`Prediction_Check_On_Update`, `src/prediction/Post_Data_Update.hpp:122–205`), so the clean cases can be used:
+- New pure function in `src/aim/Boost_Combat_Policy.hpp`: `Close_Pass_Pitch_Evidence(bullet_miss, bullet_height, aimed_height, hitgroup)`. It's true for a chest/stomach hit when the bullet passed within 8 units horizontally and within -4 to +8 units of the aimed height.
+- Linking, in either order: store the shot's serial and fire time in `Prediction_Check_Structure` when the shot is added (`Prediction_Check_Add`, called from `src/aim/Aimbot.hpp` about line 1700). Then:
+  - If the check finishes after the shot's result, `Prediction_Check_On_Update` calls `Pitch_Arm_Learn` with the stored network pitch, used pitch and hitgroup.
+  - If the result arrives later (`Statistics.hpp` around line 1401), it finds a finished check for the same serial and applies it.
+  - Store the result on the check so it's never counted twice.
+- With wd40's and Kaise's numbers this switches to -90 within the first few close passes, instead of never (Kaise) or once (wd40).
+- Log line: `PITCH EVIDENCE -> #N | close pass (bullet D units, H up, aimed A) | chest | counted for P`.
+
+### O2. Pitch memory by name (`Pitch_Memory`, default 1). Offense: start the next game already right.
+- Keep a small per-name table, separate from the resolver memory so the existing `Compitator_Ware_Resolver.bin` stays valid. For each name: the fake-pitch slot key (network value 90–270), its arm, and its head/body counts.
+- Fill it where `Bruteforce_Memory_Store` runs, and restore it in `Bruteforce_Bind_Name` (`src/aim/Bruteforce.hpp:511–660`).
+- Save and load it as `Compitator_Ware_Pitch.bin` next to the CPL, following `Bruteforce_Memory_Save_File` (magic, version, count).
+- On restore, create his slot for that key with the learned arm (`Pitch_Arm_Slot`, `src/prediction/Update_Animation.hpp`) and log `PITCH MEMORY -> wd40: 179.91 starts at -90 (3 head / 1 body)`.
+
+### D1. Fake-up pitch (`Classic_Fake_Up`, default 1). Defense: use their trick.
+- In the classic AA branch (`Copy_Command.hpp:920–929`), non-firing AA commands send pitch **-180.0055**. The server, if it keeps the sign, clamps that to -90 (head up). Every enemy receives about 179.91 and models a head looking down.
+- **Keep the sign through quantization:** replace the pitch's `Compress_Angle` at line 1093 with a signed variant for AA commands. Quantize to the same 16-bit step, then subtract 360 if the input was negative.
+  - New `Compress_Angle_Signed` in `src/aim/Combat_Angles.hpp`, tested.
+  - Firing and real-view commands keep today's `Compress_Angle` unchanged.
+- **Worst case is no change.** If the server wraps the pitch after all, it gets 179.99, which clamps to +90: head down, exactly as today's 91. Enemies still see 179.91, which looks like "down" to them too.
+- Add the mode to `Defense_Settings` (`Copy_Command.hpp:57`) so the side learner starts a new epoch instead of mixing pitch-up and pitch-down feedback. Show it in the `me:` text (`aa classic pitch -180`).
+- **Check while implementing:** movement correction must treat -180 like 91. Both have a negative cosine, so forward is reversed either way, but confirm the correction uses the final command angles and not a `pitch > 90` test.
+
+### D2. Takeoff guard (`Takeoff_Guard`, default 1 = under 100 u/s only). Defense in the slow window, with no momentum cost.
+- As in the previous plan. New pure function `Takeoff_Guard_Blocks(mode, on_ground, speed, enemy_sees_me)` in `Boost_Combat_Policy.hpp`.
+- Applied after the bhop jump handling in `Copy_Command.hpp` (lines 107–116). It clears jump for that command only when on the ground, under 100 u/s and an enemy can see me.
+- Mode 2 (under 290 u/s) exists but is off.
+- Visibility: factor the nearest-3-enemies eye-to-head trace out of `V7_Auto_Stop_Wanted` (`src/core/V7_Features.hpp:134–179`) into `V7_Enemy_Sees_Me`. Only evaluate it when a jump is pressed on the ground.
+- Bhop chains are never affected: once you're at 290 or more, every landing jump stays fast.
+
+### Diagnostics, no behaviour change
+- Move type (+308), water level (+0x13E) and the ground flag on the `me:` text (`src/diagnostics/Statistics.hpp:986`, `:996`). This answers whether the "air, speed 0" deaths (19 head hits in 21 shots) are ladders or water.
+- A `TAKEOFF` line per jump from the ground: start speed, ticks to 290 against the physical minimum, whether an enemy could see me, and shots and head hits taken meanwhile.
+
+### Not changing
+- Classic yaw, side and choke rules, and the r8 timing jitter. Per-shot defense at speed is already normal, and r8's jitter hasn't been played against them yet.
+- The extrapolation path model. It's a large rewrite; the offline replay gave 12 against 5 close predictions out of 136 but no better median. Revisit only if O1 and O2 still leave me at about 2%.
+
+## Steps
+1. Back up `Release/Compitator_Ware.cpl` (r9) to `logs/rollback/20261130-r9/`.
+2. Implement O1, O2, D1, D2 and the diagnostics. Register each setting in `src/core/Extended_Interface.hpp` with a comment carrying the numbers above. Add a menu entry in `src/render/Menu.hpp` (O1/O2 next to "Keep learned pitch through round starts", D1/D2 in the AA and movement categories), tooltips in `src/render/Menu_Render.hpp` and rows in `docs/CONFIGURATION.md`. Bump the version line to `v7.6.1-r10`, listing the modes.
+3. Tests:
+   - `tests/boost_combat_policy.cpp`: `Close_Pass_Pitch_Evidence` (inside and outside 8 units, height band, limbs excluded) and `Takeoff_Guard_Blocks`.
+   - `tests/combat_angles.cpp`: `Compress_Angle_Signed(-180.0055)` stays negative, within one step, and wraps to 179.91 in 11 bits. Positive values match `Compress_Angle`.
+4. Build Release/Win32 to `logs/build/V7_6_1_R10_BUILD.log` and run `tests/run_tests.ps1` to `logs/build/V7_6_1_R10_CHECKS.log`.
+5. README: an r10 section with the table above, and **correct the r9 note** that called the 179.91 pitch "not a trick to copy". Update the header and hashes.
+
+## Verification (next sessions against wd40 or Kaise)
+- **Offense:**
+  - `PITCH EVIDENCE` and `PITCH ARM` lines early in the game, then most of his shot lines showing `pitch arm: aimed as -90`.
+  - Head hits per extrapolated shot on him against 1.5% (wd40) and 2.0% (Kaise).
+  - Close passes landing on the head instead of the chest.
+  - The next game against the same name starts with `PITCH MEMORY`.
+- **Defense (fake-up):**
+  - Enemies' head share of their hits on me (classic so far: 222 of 704, 32%) and head hits per shot (7.0%) against r9.
+  - If their hits move to the chest while shot counts stay the same, the server keeps the sign and the trick works. If nothing moves, it wraps, and `Classic_Fake_Up` makes no difference either way.
+- **Slow window:** `TAKEOFF GUARD` holds only from a near standstill in sight. Head hits per shot in the air at 0–99 u/s against 29 of 43.

@@ -131,18 +131,13 @@ bool V7_Can_Charge()
 // it is still the previous command's: with auto-stop on, WASD was replaced by braking whenever anyone was in the PVS.
 // Now: a gun with ammo that is ready within two ticks, and a clear line from my eyes to the head of one of the three
 // nearest enemies. The entity list is read fresh (no pointers kept from the last command), at most three traces.
-bool V7_Auto_Stop_Wanted(void* player)
+// r10: a clear line from my eyes to the head of one of the three nearest enemies (auto-stop, the takeoff guard). Who
+// gets that enemy's number. The entity list is read fresh, at most three traces.
+bool V7_Enemy_Sees_Me(void* player, int* who = nullptr)
 {
-    using Get_Weapon = void*(__thiscall*)(void*);
-    void* weapon = Get_Weapon(604036352)(player);
-    if (!weapon) return false;
-    const auto gun = reinterpret_cast<unsigned int>(weapon);
-    if (*reinterpret_cast<int*>(gun + 1780) == -1 || *reinterpret_cast<int*>(gun + 1788) <= 0) return false;
     auto* globals = *reinterpret_cast<Global_Variables_Structure**>(607726732);
     const auto base = reinterpret_cast<unsigned int>(player);
-    const float ready = (std::max)(*reinterpret_cast<float*>(base + 2544), *reinterpret_cast<float*>(gun + 1720));
-    if (!(ready <= Statistics_Server_Time + 2.f * globals->Interval_Per_Tick)) return false;
-    struct Candidate { void* Entity; float Distance; };
+    struct Candidate { void* Entity; float Distance; int Number; };
     Candidate nearest[3]{};
     int count = 0;
     const float* origin = reinterpret_cast<float*>(base + 668);
@@ -157,8 +152,8 @@ bool V7_Auto_Stop_Wanted(void* player)
         const float* other = reinterpret_cast<float*>(at + 668);
         const float distance = (other[0] - origin[0]) * (other[0] - origin[0])
             + (other[1] - origin[1]) * (other[1] - origin[1]) + (other[2] - origin[2]) * (other[2] - origin[2]);
-        if (count < 3) nearest[count++] = {enemy, distance};
-        else if (distance < nearest[2].Distance) nearest[2] = {enemy, distance};
+        if (count < 3) nearest[count++] = {enemy, distance, number};
+        else if (distance < nearest[2].Distance) nearest[2] = {enemy, distance, number};
         else continue;
         for (int index = count - 1; index > 0 && nearest[index].Distance < nearest[index - 1].Distance; --index)
             std::swap(nearest[index], nearest[index - 1]);
@@ -176,9 +171,27 @@ bool V7_Auto_Stop_Wanted(void* player)
         float head[3] = {other[0], other[1], other[2] + height};
         Autowall_Trace_Structure trace;
         Autowall_Trace_Line(eye, head, player, &trace);
-        if (trace.Fraction >= .97f || trace.Entity == nearest[index].Entity) return true;
+        if (trace.Fraction >= .97f || trace.Entity == nearest[index].Entity)
+        {
+            if (who) *who = nearest[index].Number;
+            return true;
+        }
     }
     return false;
+}
+
+bool V7_Auto_Stop_Wanted(void* player)
+{
+    using Get_Weapon = void*(__thiscall*)(void*);
+    void* weapon = Get_Weapon(604036352)(player);
+    if (!weapon) return false;
+    const auto gun = reinterpret_cast<unsigned int>(weapon);
+    if (*reinterpret_cast<int*>(gun + 1780) == -1 || *reinterpret_cast<int*>(gun + 1788) <= 0) return false;
+    auto* globals = *reinterpret_cast<Global_Variables_Structure**>(607726732);
+    const auto base = reinterpret_cast<unsigned int>(player);
+    const float ready = (std::max)(*reinterpret_cast<float*>(base + 2544), *reinterpret_cast<float*>(gun + 1720));
+    if (!(ready <= Statistics_Server_Time + 2.f * globals->Interval_Per_Tick)) return false;
+    return V7_Enemy_Sees_Me(player);
 }
 
 template <typename Command> void V7_Auto_Peek(Command* command, void* player, const float* origin, float move_yaw, bool manual_move)

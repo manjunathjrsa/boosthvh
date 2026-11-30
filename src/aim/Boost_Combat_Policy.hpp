@@ -12,6 +12,42 @@ namespace Boost_Combat_Policy
 		return Hitgroup == 1 || (!Extrapolated && !Wall && (Hitgroup == 2 || Hitgroup == 3));
 	}
 
+	// r10 (Pitch_Close_Pass): PREDICT CHECK knows where an extrapolated bullet passed his real spot. Passing within 8
+	// units of the vertical line through his feet, at the height it was aimed at (-4 to +8), the position was right, so a
+	// chest/stomach hit says his head is not where the pitch put it. wd40 and Kaise, both 179.91: 0 head and 18 chest/arm
+	// hits on such passes (15 misses), while their records were also all chest at 90.
+	inline bool Close_Pass_Geometry(float Bullet_Miss, float Bullet_Height, float Aimed_Height)
+	{
+		const float Offset = Bullet_Height - Aimed_Height;
+		return Bullet_Miss >= 0.f && Bullet_Miss <= 8.f && Offset >= -4.f && Offset <= 8.f;
+	}
+
+	inline bool Close_Pass_Pitch_Evidence(float Bullet_Miss, float Bullet_Height, float Aimed_Height, bool Wall, int Hitgroup)
+	{
+		return !Wall && (Hitgroup == 2 || Hitgroup == 3) && Close_Pass_Geometry(Bullet_Miss, Bullet_Height, Aimed_Height);
+	}
+
+	// r10 (Takeoff_Guard): a jump from the ground while an enemy sees me. In the air under 290 u/s lag compensation
+	// can't break (22 commands at most, 64 units), and enemies hit my head on 43.9% of those shots (61 of 139; 0-99
+	// u/s: 29 of 43). Mode 1 holds the jump only under 100 u/s, mode 2 under 290. A bhop chain lands at 290 or more
+	// and is never held.
+	inline bool Takeoff_Guard_Blocks(int Mode, bool On_Ground, float Speed, bool Enemy_Sees_Me)
+	{
+		if (Mode <= 0 || !On_Ground || !Enemy_Sees_Me) return false;
+		return Speed < (Mode == 1 ? 100.f : 290.f);
+	}
+
+	// Air strafing adds at most 60a - a^2 to speed^2 per command, a = min(air accelerate * wish speed * interval, 30)
+	// (CGameMovement::AirAccelerate, 30 is the air wish speed cap). Ticks from Speed to Target at that best rate.
+	inline int Takeoff_Minimum_Ticks(float Speed, float Target, float Air_Accelerate, float Wish_Speed, float Interval)
+	{
+		const float Add = (std::min)((std::max)(Air_Accelerate * Wish_Speed * Interval, 0.f), 30.f);
+		const float Gain = 60.f * Add - Add * Add;
+		if (Speed >= Target) return 0;
+		if (!(Gain > 0.f)) return -1;
+		return (int)std::ceil((Target * Target - Speed * Speed) / Gain);
+	}
+
 	inline bool Record_Layout_Compatible(unsigned int Stored, unsigned int Current, int Candidate, int Count)
 	{
 		return Stored == Current && Candidate >= 0 && Candidate < Count;

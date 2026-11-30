@@ -48,6 +48,36 @@ inline bool Pitch_Key_Matches(float stored, float current)
     return std::fabs(std::remainder(current - stored, 360.f)) <= 0.36f;
 }
 
+// r10 (Classic_Fake_Up): the user command's 16-bit quantization without the wrap into 0-360, so a negative pitch
+// stays negative. Compress_Angle (Copy_Command.hpp) turned -180.0055 into 179.9945, which the server clamps down (+90);
+// sent as -180.0055 it clamps up (-90), while every other client still receives it mod 360 (about 179.91).
+inline float Compress_Angle_Signed(float value)
+{
+    const float wrapped = ((int)(value / 360.f * 65536) & 65535) * (360.f / 65536);
+    return value < 0.f && wrapped > 0.f ? wrapped - 360.f : wrapped;
+}
+
+// r9 (Pitch_Arm_Keep): the pitch slot a new network value takes. Keep false is the old rule: the least recently seen.
+// Learned arms were lost at round starts (of 13 switches to -90 at 179.91 in the 27-29 Nov logs, 6 went back to the
+// network value, each right after "local spawn"): in freeze time his real pitch arrives as a new value nearly every update,
+// and four of them pushed out his fake pitch's slot with its arm and hit counts. Keep true: replace a slot with no hits
+// first, then one with hits still on its first arm, and one that moved to another arm only when all of them have.
+inline int Pitch_Slot_Replace(const int* seen, const int* arm, const float* heads, const float* bodies, int count, bool keep)
+{
+    int best = 0;
+    int best_rank = 3;
+    for (int index = 0; index < count; ++index)
+    {
+        const int rank = !keep ? 0 : arm[index] != 0 ? 2 : (heads[index] + bodies[index] > 0.f ? 1 : 0);
+        if (rank < best_rank || (rank == best_rank && seen[index] < seen[best]))
+        {
+            best = index;
+            best_rank = rank;
+        }
+    }
+    return best;
+}
+
 // Inspect bits because the release build assumes finite floating-point inputs.
 inline float Anti_Aim_Roll_Value(float requested)
 {

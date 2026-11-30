@@ -1,12 +1,75 @@
 # COMPITATOR WARE
 
-Current source and build: **v7.6.1-r7**, with the classic anti-aim and fakelag from the old Segregation source enabled by default (`Anti_Aim_Classic 1`). r6 keeps it on while no enemy is sent. r7 learns which side each shooter hits less, and lets the resolver learn from shots at lag-comp breakers. The r4 predictive-defense pipeline is still in the build and comes back with `Anti_Aim_Classic 0`. The saved v7.6.1 BEST build remains available for rollback.
+Current source and build: **v7.6.1-r10**, with the classic anti-aim and fakelag from the old Segregation source enabled by default (`Anti_Aim_Classic 1`). r6 keeps it on while no enemy is sent. r10 learns a fake pitch from close extrapolated passes and remembers it by player name, sends a fake-up pitch, and holds slow takeoffs in sight. r9 keeps the pitch learned for an enemy's fake pitch through round starts. r8 adds 0-2 random extra choked commands past 64 units to the classic fakelag. r7 learns which side each shooter hits less, and lets the resolver learn from shots at lag-comp breakers. The r4 predictive-defense pipeline is still in the build and comes back with `Anti_Aim_Classic 0`. The saved v7.6.1 BEST build remains available for rollback.
 
 - [Current CPL](Release/Compitator_Ware.cpl)
 - [Saved BEST CPL](Release/baseline/Compitator_Ware_v7_6_1_BEST.cpl)
 - [Baseline configuration and build instructions](docs/CONFIGURATION.md)
 
-The saved BEST CPL remains unchanged, with SHA256 `EE96D26D031CF0C9A7AE500937B75E55514BD7A578EF3F2936C7567846129C43`. The current CPL identifies itself as `v7.6.1-r7.1` in its session header; its SHA256 is `6948F515740C933E3462B6438DBFD40CC5E20AB545FDC80D3C46865CBD78362A`. The r7 CPL (SHA256 `983EEE96FADE970C6BB65A98FC85A8E463A04E3237D2A21687A63DC2B8AFB5D0`) is kept in `logs/rollback/20261128-classic-r7/`. The r6 CPL (SHA256 `A1A842CBE77A0215F4F214720970A8F0E0C188CA7599A30FBC5DD60F506C5A48`) is kept in `logs/rollback/20261128-classic-r6/`. The r5 CPL (SHA256 `89DDA897D205AA38F217B26A978E8C0891633C1955E9D7A34BAED280311B3E5E`) is kept in `logs/rollback/20261128-classic-r5/`. The r4 CPL (SHA256 `3577C3410F8D54BE106AF54E170C86058D389D8551E596BB04719AE7C8211346`) was overwritten by the r5 build without a copy; r4's anti-aim is reproduced by the settings line in the r5 section. The r1 CPL (SHA256 `D1BA8EDA443D3247F4C5F60DF5C28A68EEDCDB673D8F7940C5ACFCF5EFEB9613`) and its source are kept in `logs/rollback/20261128-aa-r2/`.
+The saved BEST CPL remains unchanged, with SHA256 `EE96D26D031CF0C9A7AE500937B75E55514BD7A578EF3F2936C7567846129C43`. The current CPL identifies itself as `v7.6.1-r10` in its session header; its SHA256 is `F38D794F820A3230CA4389649A22A4FCC1A65AA4F3BE3883DD3E4DF39CA47FF8`. The r9 CPL (SHA256 `4035A5181FB06BAC90BAA68A3E4B261FFD88FB6A0A567351536F7E6D6B13F122`) is kept in `logs/rollback/20261130-r9/`. The r8 CPL (SHA256 `6F9FA687FA4A309A7CBE9288C8568A97D4C75C6B8D076571961421C28E778A6C`) is kept in `logs/rollback/20261130-r8/`. The r7.1 CPL had SHA256 `6948F515740C933E3462B6438DBFD40CC5E20AB545FDC80D3C46865CBD78362A`; it was replaced by the r8 build without a copy. The r7 CPL (SHA256 `983EEE96FADE970C6BB65A98FC85A8E463A04E3237D2A21687A63DC2B8AFB5D0`) is kept in `logs/rollback/20261128-classic-r7/`. The r6 CPL (SHA256 `A1A842CBE77A0215F4F214720970A8F0E0C188CA7599A30FBC5DD60F506C5A48`) is kept in `logs/rollback/20261128-classic-r6/`. The r5 CPL (SHA256 `89DDA897D205AA38F217B26A978E8C0891633C1955E9D7A34BAED280311B3E5E`) is kept in `logs/rollback/20261128-classic-r5/`. The r4 CPL (SHA256 `3577C3410F8D54BE106AF54E170C86058D389D8551E596BB04719AE7C8211346`) was overwritten by the r5 build without a copy; r4's anti-aim is reproduced by the settings line in the r5 section. The r1 CPL (SHA256 `D1BA8EDA443D3247F4C5F60DF5C28A68EEDCDB673D8F7940C5ACFCF5EFEB9613`) and its source are kept in `logs/rollback/20261128-aa-r2/`.
+
+## r10 - Against wd40 and Kaise
+
+The two strongest players in the logs. Both sessions read the same way:
+
+| | wd40 (29 Nov, r7.1) | Kaise (28 Nov, r6) |
+|---|---|---|
+| He killed me | 17 times (I killed him 3) | 20 times |
+| His shots at me, head hits | 739, 54 (7.3%) | 611, 25 (4.1%) |
+| My shots at him, head hits | 206, 3 (1.5%) | 147, 3 (2.0%) |
+| My shots extrapolated | 178 | 126 |
+| His network pitch | 179.91 on 179 shots | 179.91 on 145 of 147 |
+| My bullet within 8 units of his real feet, at the aimed height | 0 head, 8 chest/arm, 9 misses | 0 head, 10 chest/arm, 6 misses |
+| His head hits per shot when I'm fast (lag comp broken) | 6.5% (38 of 589) | 3.9% (20 of 514) |
+
+(A prediction check follows only the first shot of a burst; the close-pass counts pair each check with that shot.)
+
+**Offense is where these games are lost.** When my bullet went through his real position at head height, it hit his chest, never his head. The head model for 179.91 (pitch 90, head 54-59 units up) is too low for them. It isn't for everyone: darkniger also sends 179.91 and takes head hits at 90 (40 head / 35 body on records).
+
+**The likely reason is a pitch trick.** One network value with two server pitches fits wd40 and Kaise sending a negative pitch, about -180.1. The server keeps it and clamps it to -90 (head up), while every client receives it mod 360 as 179.91 and models +90 (head down). This cheat wrapped its own pitch into 0-360 before sending (`Compress_Angle`, `Copy_Command.hpp`), so it had never sent one. The fourteenth-round `Fake_Pitch` test used 180 and 180.0055, both positive, so it doesn't settle this.
+
+**Defense at speed is normal.** Their head hits per shot when I'm fast are close to everyone's 3.8%. They win through volume and my accuracy.
+
+**The slow window.** Over r5-r8, in the air under 290 u/s (lag comp intact; 22 commands can't cover 64 units), enemies hit my head on 43.9% of shots (61 of 139); 0-99 u/s was 29 of 43. Standing was 2.6%, fast in the air 3.8%. The r4 pipeline was just as bad there (37.0%), and moving further between packets didn't help (42.1% at 44-64 units), so no anti-aim fixes it.
+
+Changes, each with its own setting:
+- **`Pitch_Close_Pass 1`**: an extrapolated chest/stomach hit counts for the pitch arm when `PREDICT CHECK` saw the bullet pass within 8 units of his real feet at the aimed height. The shot's result and its check can come in either order and are linked by the shot serial (`Post_Data_Update.hpp`). Log: `PITCH EVIDENCE`.
+- **`Pitch_Memory 1`**: his fake-pitch arm and hit counts are kept by name and in `Compitator_Ware_Pitch.bin`, and restored when the slot gets his name (`Bruteforce.hpp`). Log: `PITCH MEMORY`.
+- **`Classic_Fake_Up 1`**: the classic anti-aim sends -180.0055, quantized to 16 bits without the wrap (`Compress_Angle_Signed`). Firing and real-view commands are unchanged. If the server wraps it after all, it gets 179.99 (down), the same as `Angle_X 91`. The pitch sent is part of the side learner's configuration epoch.
+- **`Takeoff_Guard 1`**: no jump from the ground under 100 u/s while one of the three nearest enemies sees my head (`V7_Enemy_Sees_Me`, factored out of auto-stop). A running takeoff and every bhop chain go as before. Mode 2 (under 290 u/s) is there but off.
+- Diagnostics: `move type` and `water` on every `me:` text (are the "air, speed 0" deaths ladders?), and a `TAKEOFF` line per takeoff under 290 u/s with the commands to 290 next to the fastest possible. Their fakelag needs nothing new (at speed wd40 sends on the first command past 64 units, as r7.1 did; Kaise about one command later, median 78 units, as r8 does), but their yaw was never logged. So: `PATH UPDATE` (format v2) adds his networked eye yaw and that yaw against the direction to me; an `ENEMY YAW` line per enemy every 10 s gives where it points (facing me, his left, his right, back) and how far it moves per update (under 10, 10-60, 60-150 jitter, over 150 flip). That is the visible half of their anti-aim, the half that can be copied. `MY PATH` writes my own packets in the same format during fights (within 2 s of a shot at me or mine), so the offline replay can grade my path the way it graded theirs (their prediction error: median 36-38 units; both turn about 130 deg/s and reverse on 12-16% of packets).
+
+Not changed: classic yaw, side and choke rules, the r8 jitter (not played against them yet), and the extrapolation path model.
+
+What to look for in the next log against them: `PITCH EVIDENCE` / `PITCH ARM` early, then `pitch arm: aimed as -90` on most shot lines, and head hits per extrapolated shot against 1.5% and 2.0%. For the fake-up pitch: enemies' head share of their hits on me (classic so far 222 of 704, 32%) and head hits per shot (7.0%). If their hits move to the chest, the server keeps the sign. The `COMMAND DEFENSE` line's `last pitch` shows -180.01 when it is being sent.
+
+Validation: Release/Win32 with zero warnings/errors (`logs/build/V7_6_1_R10_BUILD.log`), and all 25 checks (`logs/build/V7_6_1_R10_CHECKS.log`). New checks cover the close-pass geometry, the takeoff guard and its tick minimum, and the signed quantization. Not played yet.
+
+## r9 - Against wd40
+
+wd40 (#3) played the 29 Nov session from 14:57 to 15:07 on r7.1. He killed me 17 times and I killed him 3 times.
+
+| | Shots | Hits | Head hits | Head hits per shot |
+|---|---|---|---|---|
+| wd40 at me | 739 | 123 | 54 | 7.3% |
+| Me at wd40 | 206 | 50 | 3 | 1.5% |
+
+**Defence: no cause found.** His 7.3% head hits per shot is in the usual range for this anti-aim (darkniger 7.3% in r5, maxpro 8.7% in r6). He won by volume: he fired 739 times, more than anyone else in the logs. His hit rate was the same at every choke length of mine (about 15%). The side learner already held the better side, -1 (6.4% head per shot against 12.7% on +1). No anti-aim change.
+
+**Offence: his fake pitch.** 178 of my 206 shots were extrapolated, because he breaks lag compensation (choke 4-5, 64-65 units, about 1300 u/s in the air). His network pitch was 179.91 on 179 shots. The client models that pitch as 90 (looking down), which puts his head 54-59 units above his feet.
+- Shots from records, aimed at the head at 90: 0 head hits, 8 chest/arm hits.
+- Extrapolated shots whose bullet passed within 8 units of his real feet, 52-66 units up: 0 head hits, 9 chest/arm hits, 10 misses. Bullets at the aimed height hit his chest, so on the server his head is higher than the model puts it. (Corrected in r10: an earlier note here said this was not a pitch trick to copy, because the server would only see 0-360. That was never verified, and the wrap it pointed to, `Compress_Angle`, is this cheat's own. darkniger also sends 179.91 and takes head hits at 90, so the same network value means two server pitches. See r10.)
+- All logs, head-aimed record shots at 179.91: aimed as 90, 90 head / 114 body hits; aimed as -90, 10 head / 3 body hits. darkniger is 53% head at 90, so this differs per player and has to be learned.
+
+The pitch-arm learner did switch him to -90 at 14:57:52, after 3 chest hits. That lasted 3 shots. After my next spawn his shots were back at 90, and they stayed there: 203 of 206 shots at 90. The learner needs record body hits to switch, and only 28 of my shots used records, so it never switched again.
+
+**Cause.** Each enemy has 4 pitch slots, one per network value, and a new value replaced the least recently seen slot. In freeze time an enemy's real pitch arrives as a new value nearly every update. That pushed out his 179.91 slot, together with its learned arm and hit counts. Of 13 switches to -90 at 179.91 in the 27-29 Nov logs, 6 were lost later, each right after a local spawn (one also after a reconnect). Nothing else clears these slots.
+
+**Fix (`Pitch_Arm_Keep 1`, menu: "Keep learned pitch through round starts").** A new value replaces a slot with no hits first, then one with hits still on its first arm. A slot that switched arm is replaced only when all four have. `Pitch_Arm_Keep 0` is the r8 rule. Nothing else changed: the learner's evidence, its thresholds, the aimbot and the anti-aim are the same.
+
+**Not changed, worth knowing.** My extrapolation of him missed his feet by a median of 38 units (25 sideways), with 186 ms ping and 200 ms of lead at 1300 u/s. In an offline replay of his logged path, a 3-update constant-turn arc put his feet within 8 units 12 times out of 136, against 5 for the current predictor. The median was no better, so I left the predictor alone. If he still beats r9, that is the next thing to look at, together with counting extrapolated chest hits as pitch evidence when the bullet is known to have passed close to him.
+
+Validation: Release/Win32 with zero warnings/errors (`logs/build/V7_6_1_R9_BUILD.log`), and all 25 checks (`logs/build/V7_6_1_R9_CHECKS.log`). `tests/combat_angles.cpp` replays a learned slot through a stream of new values under both rules. Not played yet. In the next log, look for `pitch arm: aimed as -90` on his shot lines after a round start.
 
 ## r7.1 - "Not shooting" in the r7 session
 

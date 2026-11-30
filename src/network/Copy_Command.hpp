@@ -54,7 +54,8 @@ void __thiscall Redirected_Copy_Command(void* Unknown_Parameter, Command_Structu
         const bool V7_Manual_Move = std::fabs(Command->Move[0]) > 1.f || std::fabs(Command->Move[1]) > 1.f
             || (Command->Buttons & 2) != 0;
         V7_Update_Options(Local_Player);
-        const float Defense_Settings[9] = {Interface_Angle_X.Floating_Point, Interface_Angle_Y.Floating_Point,
+        // r10: the pitch the anti-aim sends (Classic_Fake_Up changes it without changing Angle_X)
+        const float Defense_Settings[9] = {Interface_Anti_Aim_Classic.Integer == 1 ? Classic_Sent_Pitch() : Interface_Angle_X.Floating_Point, Interface_Angle_Y.Floating_Point,
             Interface_Yaw_Range.Floating_Point, Interface_Desync_Minimum.Floating_Point,
             Interface_Desync_Maximum.Floating_Point, static_cast<float>(Interface_Fake_Pitch.Integer),
             static_cast<float>(Interface_Desync_Pattern.Integer), static_cast<float>(Interface_Yaw_Pattern.Integer), static_cast<float>(Interface_Defense_Controller.Integer)};
@@ -158,6 +159,133 @@ void __thiscall Redirected_Copy_Command(void* Unknown_Parameter, Command_Structu
 		else
 		{
 			Bhop_Strafe_Reset();
+		}
+
+		// r10 (Takeoff_Guard, Boost_Combat_Policy.hpp): no jump from a slow takeoff while an enemy sees me. The TAKEOFF
+		// line: how long each jump from the ground took to reach 290 u/s, where lag compensation can break.
+
+		{
+			static __int32 Takeoff_Guard_Held;
+
+			static __int32 Takeoff_Guard_Who;
+
+			static float Takeoff_Guard_Speed;
+
+			static __int8 Takeoff_Active;
+
+			static __int32 Takeoff_Air_Ticks;
+
+			static __int32 Takeoff_Reached;
+
+			static __int32 Takeoff_Minimum;
+
+			static float Takeoff_Start_Speed;
+
+			static __int32 Takeoff_Seen_By;
+
+			static __int32 Takeoff_Ground_Wait;
+
+			const bool Takeoff_On_Ground = *(void**)((unsigned __int32)Local_Player + 456) != INVALID_HANDLE_VALUE;
+
+			const float Takeoff_Speed = __builtin_hypotf(Velocity[0], Velocity[1]);
+
+			const bool Takeoff_Jump = Move_Type == 2 && Takeoff_On_Ground && (Command->Buttons & 2) != 0;
+
+			__int32 Guard_Who = 0;
+
+			// The traces only when this mode would hold at this speed
+
+			if (Takeoff_Jump && Boost_Combat_Policy::Takeoff_Guard_Blocks(Interface_Takeoff_Guard.Integer, true, Takeoff_Speed, true)
+				&& V7_Enemy_Sees_Me(Local_Player, &Guard_Who))
+			{
+				Command->Buttons &= ~2;
+
+				if (Takeoff_Guard_Held == 0)
+				{
+					Takeoff_Guard_Speed = Takeoff_Speed;
+
+					Takeoff_Guard_Who = Guard_Who;
+				}
+
+				Takeoff_Guard_Held += 1;
+			}
+			else
+			{
+				if (Takeoff_Guard_Held != 0 && (Takeoff_Jump || !Takeoff_On_Ground || (Command->Buttons & 2) == 0))
+				{
+					Statistics_Log("TAKEOFF GUARD -> held the jump %d commands | %.0f u/s when first held, %.0f now | seen by #%d | %s",
+						Takeoff_Guard_Held, Takeoff_Guard_Speed, Takeoff_Speed, Takeoff_Guard_Who, Takeoff_Jump ? "jumped" : "jump released");
+
+					Takeoff_Guard_Held = 0;
+				}
+
+				// Landed (a bhop jumps again on this same command): log the flight first if it started under 290 u/s
+
+				if (Takeoff_Active == 1 && Takeoff_On_Ground && (Takeoff_Air_Ticks > 0 || ++Takeoff_Ground_Wait > 2))
+				{
+					if (Takeoff_Air_Ticks > 0 && Takeoff_Start_Speed < 290.f)
+					{
+						char Reached_Text[64];
+
+						if (Takeoff_Reached >= 0)
+						{
+							snprintf(Reached_Text, sizeof(Reached_Text), "290 u/s after %d commands", Takeoff_Reached);
+						}
+						else
+						{
+							snprintf(Reached_Text, sizeof(Reached_Text), "landed under 290 u/s");
+						}
+
+						char Seen_Text[16] = "none";
+
+						if (Takeoff_Seen_By != 0)
+						{
+							snprintf(Seen_Text, sizeof(Seen_Text), "#%d", Takeoff_Seen_By);
+						}
+
+						Statistics_Log("TAKEOFF -> from %.0f u/s | %s (fastest possible %d) | %d commands in the air, landed at %.0f u/s | enemy in sight at takeoff: %s",
+							Takeoff_Start_Speed, Reached_Text, Takeoff_Minimum, Takeoff_Air_Ticks, Takeoff_Speed, Seen_Text);
+					}
+
+					Takeoff_Active = 0;
+				}
+
+				if (Takeoff_Jump)
+				{
+					Global_Variables_Structure* Takeoff_Globals = *(Global_Variables_Structure**)607726732;
+
+					const float Takeoff_Wish = *(float*)((unsigned int)Local_Player + 0xDA0);
+
+					Takeoff_Active = 1;
+
+					Takeoff_Air_Ticks = 0;
+
+					Takeoff_Ground_Wait = 0;
+
+					Takeoff_Reached = -1;
+
+					Takeoff_Start_Speed = Takeoff_Speed;
+
+					Takeoff_Minimum = Boost_Combat_Policy::Takeoff_Minimum_Ticks(Takeoff_Speed, 290.f, Strafe_Get_Air_Accelerate(),
+						Combat_Angle_Finite(Takeoff_Wish) && Takeoff_Wish > 0.f ? Takeoff_Wish : 250.f, Takeoff_Globals->Interval_Per_Tick);
+
+					Takeoff_Seen_By = 0;
+
+					if (Takeoff_Speed < 290.f)
+					{
+						V7_Enemy_Sees_Me(Local_Player, &Takeoff_Seen_By);
+					}
+				}
+				else if (Takeoff_Active == 1 && Takeoff_On_Ground == 0)
+				{
+					Takeoff_Air_Ticks += 1;
+
+					if (Takeoff_Reached == -1 && Takeoff_Speed >= 290.f)
+					{
+						Takeoff_Reached = Takeoff_Air_Ticks;
+					}
+				}
+			}
 		}
 
 		Previous_Move_Angle_Y = Command->Angles[1];
@@ -906,6 +1034,8 @@ void __thiscall Redirected_Copy_Command(void* Unknown_Parameter, Command_Structu
 
 			Anti_Aim_Base_Structure Anti_Aim_Base;
 
+			bool Classic_Fake_Up_Sent = false;
+
 			if (Interface_Anti_Aim_Classic.Integer == 1)
 			{
 				// Classic anti-aim (Anti_Aim_Classic.hpp, from the old Segregation source): pitch Angle_X, and from the
@@ -921,7 +1051,11 @@ void __thiscall Redirected_Copy_Command(void* Unknown_Parameter, Command_Structu
 				{
 					Anti_Aim_Applied = 1;
 
-					Command->Angles[0] = Interface_Angle_X.Floating_Point;
+					// r10 (Classic_Fake_Up): -180.0055 instead of Angle_X, kept negative below
+
+					Command->Angles[0] = Classic_Sent_Pitch();
+
+					Classic_Fake_Up_Sent = Interface_Classic_Fake_Up.Integer == 1;
 
 					Command->Angles[1] = Classic_Yaw(Classic_Base_Yaw, Command->Command_Number, Send_Packet != 0,
 						Interface_First_Choked_Angle_Y.Floating_Point, Interface_Second_Choked_Angle_Y.Floating_Point,
@@ -1090,7 +1224,9 @@ void __thiscall Redirected_Copy_Command(void* Unknown_Parameter, Command_Structu
 				}
 			}
 
-			Command->Angles[0] = Compress_Angle(Command->Angles[0], 65536);
+			// r10: the classic fake-up pitch keeps its sign (Compress_Angle_Signed, Combat_Angles.hpp); everything else wraps
+
+			Command->Angles[0] = Classic_Fake_Up_Sent ? Compress_Angle_Signed(Command->Angles[0]) : Compress_Angle(Command->Angles[0], 65536);
 
 			Command->Angles[1] = Compress_Angle(Command->Angles[1], 65536);
 
@@ -1116,9 +1252,9 @@ void __thiscall Redirected_Copy_Command(void* Unknown_Parameter, Command_Structu
 			__builtin_memset(Defense_Counts, 0, sizeof(Defense_Counts));
 			Defense_Log_Time = Global_Variables->Real_Time + 5.f;
 			if (Interface_Anti_Aim_Classic.Integer == 1)
-				Statistics_Log("AA CLASSIC -> facing #%d (%s) | side %+.0f, flips %d | pitch %.1f | choked yaw %+.0f (even) / %+.0f (odd), sent %+.0f | choke %d-%d plus 0-%d past 64 units, last group %d commands, moved %.0f units",
+				Statistics_Log("AA CLASSIC -> facing #%d (%s) | side %+.0f, flips %d | pitch %.4f | choked yaw %+.0f (even) / %+.0f (odd), sent %+.0f | choke %d-%d plus 0-%d past 64 units, last group %d commands, moved %.0f units",
 					Classic_Last_Target, Classic_Base_Name(Keep_View ? Classic_Base_None : Classic_Last_Source), Anti_Aim_Classic_Effective_Side(),
-					Anti_Aim_Classic_Flips, Interface_Angle_X.Floating_Point, Interface_First_Choked_Angle_Y.Floating_Point,
+					Anti_Aim_Classic_Flips, Classic_Sent_Pitch(), Interface_First_Choked_Angle_Y.Floating_Point,
 					Interface_Second_Choked_Angle_Y.Floating_Point, Interface_Angle_Y.Floating_Point,
 					Interface_Minimum_Choked_Commands.Integer, Interface_Maximum_Choked_Commands.Integer, Interface_Anti_Aim_Classic_Jitter.Integer,
 					Statistics_Last_Send_Choked + 1, Statistics_Last_Send_Distance);

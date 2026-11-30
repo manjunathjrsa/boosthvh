@@ -40,8 +40,6 @@ float Pitch_Arm_Candidate(float Network_Pitch, __int32 Arm)
 
 __int32 Pitch_Arm_Slot(Player_Data_Structure* Player_Data, float Network_Pitch, __int8 Create)
 {
-	__int32 Oldest = 0;
-
 	for (__int32 Index = 0; Index != 4; Index += 1)
 	{
 		if (Player_Data->Pitch_Slot_Seen[Index] != 0 && Pitch_Key_Matches(Player_Data->Pitch_Slot_Key[Index], Network_Pitch))
@@ -55,17 +53,16 @@ __int32 Pitch_Arm_Slot(Player_Data_Structure* Player_Data, float Network_Pitch, 
 
 			return Index;
 		}
-
-		if (Player_Data->Pitch_Slot_Seen[Index] < Player_Data->Pitch_Slot_Seen[Oldest])
-		{
-			Oldest = Index;
-		}
 	}
 
 	if (Create == 0)
 	{
 		return -1;
 	}
+
+	// r9: a slot that learned something is not replaced by a passing value (Pitch_Slot_Replace, Combat_Angles.hpp)
+
+	__int32 Oldest = Pitch_Slot_Replace(Player_Data->Pitch_Slot_Seen, Player_Data->Pitch_Slot_Arm, Player_Data->Pitch_Slot_Heads, Player_Data->Pitch_Slot_Bodies, 4, Interface_Pitch_Arm_Keep.Integer == 1);
 
 	Player_Data->Pitch_Slot_Clock += 1;
 
@@ -146,6 +143,10 @@ void Pitch_Arm_Learn(__int32 Target, float Network_Pitch, float Used_Pitch, __in
 
 	if (Player_Data->Pitch_Slot_Bodies[Slot] < 3.f || Player_Data->Pitch_Slot_Heads[Slot] * 3.f >= Player_Data->Pitch_Slot_Bodies[Slot])
 	{
+		// r10 (Pitch_Memory): what this slot has, under his name
+
+		Pitch_Memory_Store(Target);
+
 		return;
 	}
 
@@ -170,6 +171,8 @@ void Pitch_Arm_Learn(__int32 Target, float Network_Pitch, float Used_Pitch, __in
 	Player_Data->Pitch_Slot_Heads[Slot] = 0.f;
 
 	Player_Data->Pitch_Slot_Bodies[Slot] = 0.f;
+
+	Pitch_Memory_Store(Target);
 }
 
 __int8 Update_Animation_Type;

@@ -1699,7 +1699,7 @@ void Aimbot_Scan_And_Fire(Command_Structure* Command, void* Local_Player, void* 
 
 			// Where he really was when this shot ran (PREDICT CHECK in the log, Post_Data_Update.hpp)
 
-			Prediction_Check_Add(Candidate_Number, Candidate_Data->Update_Simulation_Time, Candidate_Data->Update_Origin, Feet, Start_Velocity, Phase.Cycles, Cycle, Statistics_Server_Time, Global_Variables->Real_Time, Eye_Position, Direction, Aim_Point[2] - Render_Origin[2], (Distribution == 1 || Phase.Cycles != 0) ? Lead_Calibration_Ticks : 0.f);
+			Prediction_Check_Add(Candidate_Number, Candidate_Data->Update_Simulation_Time, Candidate_Data->Update_Origin, Feet, Start_Velocity, Phase.Cycles, Cycle, Statistics_Server_Time, Global_Variables->Real_Time, Eye_Position, Direction, Aim_Point[2] - Render_Origin[2], (Distribution == 1 || Phase.Cycles != 0) ? Lead_Calibration_Ticks : 0.f, Recorded_Shot->Serial);
 
 			// What the prediction assumed, next to the MY SHOT line, so the next log can tell timing
 			// errors from path errors

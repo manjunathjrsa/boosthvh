@@ -43,6 +43,7 @@ void Event_Reset_Connection(int Number)
 	Prediction_Check_Reset(Number);
 	Lag_Records_Reset_Player(Number);
 	Path_Log_Reset(Number);
+	Enemy_Yaw_Reset(Number);
 	if (Recent_Player_Data_Number == Number) Recent_Player_Data_Number = 0;
 	Statistics_Log("OPPONENT RESET -> #%d connected: fresh resolver, pitch, motion and slot-bound defense history; discarded %d pending shots", Number, Removed);
 }

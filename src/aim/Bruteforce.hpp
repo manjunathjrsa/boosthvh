@@ -573,6 +573,8 @@ void Bruteforce_Reset_Player_History(int Number)
 	Bruteforce_Shot_Index[Number] = 0;
 }
 
+void Pitch_Memory_Restore(__int32 Player_Number, const char* Name);
+
 // Every command for every enemy in the target list (Copy_Command.hpp): make sure the slot holds this player's counters
 
 void Bruteforce_Bind_Name(__int32 Player_Number)
@@ -604,6 +606,10 @@ void Bruteforce_Bind_Name(__int32 Player_Number)
 	__builtin_memset(Bruteforce_Slot_Name[Player_Number], 0, sizeof(Bruteforce_Slot_Name[Player_Number]));
 
 	__builtin_strncpy(Bruteforce_Slot_Name[Player_Number], Information, 31);
+
+	// r10: his remembered fake-pitch arm (Pitch_Memory, below)
+
+	Pitch_Memory_Restore(Player_Number, Information);
 	__builtin_memset(Bruteforce_Context_Failures[Player_Number], 0, sizeof(Bruteforce_Context_Failures[Player_Number]));
     __builtin_memset(Bruteforce_Yaw_Shots[Player_Number], 0, sizeof(Bruteforce_Yaw_Shots[Player_Number]));
     __builtin_memset(Bruteforce_Yaw_Hits[Player_Number], 0, sizeof(Bruteforce_Yaw_Hits[Player_Number]));
@@ -785,6 +791,320 @@ void Bruteforce_Memory_Load_File()
 
 				wprintf(L"[ + ] Resolver memory -> %d players from Compitator_Ware_Resolver.bin\n", Bruteforce_Memory_Count);
 			}
+		}
+	}
+
+	CloseHandle(File);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// r10 (Pitch_Memory): an enemy's fake-pitch arm by name (Update_Animation.hpp pitch arms). wd40 and Kaise send 179.91
+// and their head was not where pitch 90 puts it; the learned arm was gone at every new game (and before r9 at every
+// round). Kept: the slot of a network value no real pitch has (90-270) that switched arm or has hits, stored whenever
+// the learner counts a hit and written to Compitator_Ware_Pitch.bin next to the resolver memory.
+// ---------------------------------------------------------------------------------------------------------------
+
+struct Pitch_Memory_Structure
+{
+	char Name[32];
+
+	unsigned __int32 Last_Used;
+
+	float Key;
+
+	__int32 Arm;
+
+	float Heads;
+
+	float Bodies;
+};
+
+constexpr __int32 Pitch_Memory_Size = 64;
+
+Pitch_Memory_Structure Pitch_Memory[Pitch_Memory_Size];
+
+__int32 Pitch_Memory_Count;
+
+unsigned __int32 Pitch_Memory_Clock;
+
+__int8 Pitch_Memory_Loaded;
+
+float Pitch_Arm_Candidate(float Network_Pitch, __int32 Arm);
+
+void Pitch_Memory_Load_File();
+
+void Pitch_Memory_Ensure_Loaded()
+{
+	if (Pitch_Memory_Loaded == 0)
+	{
+		Pitch_Memory_Loaded = 1;
+
+		Pitch_Memory_Load_File();
+	}
+}
+
+Pitch_Memory_Structure* Pitch_Memory_Find(const char* Name, __int8 Create)
+{
+	for (__int32 Index = 0; Index != Pitch_Memory_Count; Index += 1)
+	{
+		if (__builtin_strncmp(Pitch_Memory[Index].Name, Name, sizeof(Pitch_Memory[Index].Name)) == 0)
+		{
+			return &Pitch_Memory[Index];
+		}
+	}
+
+	if (Create == 0)
+	{
+		return nullptr;
+	}
+
+	Pitch_Memory_Structure* Entry = &Pitch_Memory[0];
+
+	if (Pitch_Memory_Count != Pitch_Memory_Size)
+	{
+		Entry = &Pitch_Memory[Pitch_Memory_Count];
+
+		Pitch_Memory_Count += 1;
+	}
+	else
+	{
+		for (__int32 Index = 1; Index != Pitch_Memory_Size; Index += 1)
+		{
+			if (Pitch_Memory[Index].Last_Used < Entry->Last_Used)
+			{
+				Entry = &Pitch_Memory[Index];
+			}
+		}
+	}
+
+	__builtin_memset(Entry, 0, sizeof(Pitch_Memory_Structure));
+
+	__builtin_strncpy(Entry->Name, Name, sizeof(Entry->Name) - 1);
+
+	return Entry;
+}
+
+// His slots -> memory, under the name the slot belongs to (Pitch_Arm_Learn, after every counted hit)
+
+void Pitch_Memory_Store(__int32 Player_Number)
+{
+	if (Interface_Pitch_Memory.Integer != 1 || Player_Number <= 0 || Player_Number >= 65 || Bruteforce_Slot_Name[Player_Number][0] == 0)
+	{
+		return;
+	}
+
+	Player_Data_Structure* Player_Data = &Players_Data[Player_Number];
+
+	__int32 Best = -1;
+
+	for (__int32 Index = 0; Index != 4; Index += 1)
+	{
+		const float Key = Player_Data->Pitch_Slot_Key[Index];
+
+		const float Evidence = Player_Data->Pitch_Slot_Heads[Index] + Player_Data->Pitch_Slot_Bodies[Index];
+
+		const __int8 Switched = Player_Data->Pitch_Slot_Arm[Index] != 0;
+
+		if (Player_Data->Pitch_Slot_Seen[Index] == 0 || !(Key > 90.f && Key < 270.f) || (Switched == 0 && Evidence <= 0.f))
+		{
+			continue;
+		}
+
+		if (Best != -1)
+		{
+			const __int8 Best_Switched = Player_Data->Pitch_Slot_Arm[Best] != 0;
+
+			const float Best_Evidence = Player_Data->Pitch_Slot_Heads[Best] + Player_Data->Pitch_Slot_Bodies[Best];
+
+			if (Switched < Best_Switched || (Switched == Best_Switched && Evidence <= Best_Evidence))
+			{
+				continue;
+			}
+		}
+
+		Best = Index;
+	}
+
+	if (Best == -1)
+	{
+		return;
+	}
+
+	Pitch_Memory_Ensure_Loaded();
+
+	Pitch_Memory_Structure* Entry = Pitch_Memory_Find(Bruteforce_Slot_Name[Player_Number], 1);
+
+	Entry->Key = Player_Data->Pitch_Slot_Key[Best];
+
+	Entry->Arm = Player_Data->Pitch_Slot_Arm[Best];
+
+	Entry->Heads = Player_Data->Pitch_Slot_Heads[Best];
+
+	Entry->Bodies = Player_Data->Pitch_Slot_Bodies[Best];
+
+	Pitch_Memory_Clock += 1;
+
+	Entry->Last_Used = Pitch_Memory_Clock;
+}
+
+// Memory -> his slots, when a slot gets a name (Bruteforce_Bind_Name)
+
+void Pitch_Memory_Restore(__int32 Player_Number, const char* Name)
+{
+	if (Interface_Pitch_Memory.Integer != 1 || Player_Number <= 0 || Player_Number >= 65 || Name[0] == 0)
+	{
+		return;
+	}
+
+	Pitch_Memory_Ensure_Loaded();
+
+	Pitch_Memory_Structure* Entry = Pitch_Memory_Find(Name, 0);
+
+	if (Entry == nullptr)
+	{
+		return;
+	}
+
+	Player_Data_Structure* Player_Data = &Players_Data[Player_Number];
+
+	__int32 Slot = -1;
+
+	for (__int32 Index = 0; Index != 4; Index += 1)
+	{
+		if (Player_Data->Pitch_Slot_Seen[Index] != 0 && Pitch_Key_Matches(Player_Data->Pitch_Slot_Key[Index], Entry->Key))
+		{
+			Slot = Index;
+		}
+	}
+
+	if (Slot == -1)
+	{
+		Slot = Pitch_Slot_Replace(Player_Data->Pitch_Slot_Seen, Player_Data->Pitch_Slot_Arm, Player_Data->Pitch_Slot_Heads, Player_Data->Pitch_Slot_Bodies, 4, true);
+	}
+
+	Player_Data->Pitch_Slot_Clock += 1;
+
+	Player_Data->Pitch_Slot_Key[Slot] = Entry->Key;
+
+	Player_Data->Pitch_Slot_Arm[Slot] = Entry->Arm;
+
+	Player_Data->Pitch_Slot_Heads[Slot] = Entry->Heads;
+
+	Player_Data->Pitch_Slot_Bodies[Slot] = Entry->Bodies;
+
+	Player_Data->Pitch_Slot_Seen[Slot] = Player_Data->Pitch_Slot_Clock;
+
+	Pitch_Memory_Clock += 1;
+
+	Entry->Last_Used = Pitch_Memory_Clock;
+
+	Statistics_Log("PITCH MEMORY -> #%d %s: network pitch %.2f starts at %.0f (%.0f head / %.0f chest-stomach hits remembered)", Player_Number, Name, Entry->Key, Pitch_Arm_Candidate(Entry->Key, Entry->Arm), Entry->Heads, Entry->Bodies);
+}
+
+struct Pitch_Memory_File_Header
+{
+	unsigned __int32 Magic;
+
+	__int32 Version;
+
+	__int32 Count;
+};
+
+constexpr unsigned __int32 Pitch_Memory_Magic = 0x314D5057;
+
+__int8 Pitch_Memory_Path(wchar_t* Path, DWORD Size)
+{
+	if (Bruteforce_Memory_Path(Path, Size) == 0)
+	{
+		return 0;
+	}
+
+	wchar_t* Separator = wcsrchr(Path, L'\\');
+
+	if (Separator == nullptr)
+	{
+		return 0;
+	}
+
+	Separator[1] = 0;
+
+	return wcsncat_s(Path, Size, L"Compitator_Ware_Pitch.bin", _TRUNCATE) == 0;
+}
+
+void Pitch_Memory_Save_File()
+{
+	if (Pitch_Memory_Count == 0)
+	{
+		return;
+	}
+
+	wchar_t Path[MAX_PATH];
+
+	if (Pitch_Memory_Path(Path, MAX_PATH) == 0)
+	{
+		return;
+	}
+
+	HANDLE File = CreateFileW(Path, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+
+	if (File == INVALID_HANDLE_VALUE)
+	{
+		return;
+	}
+
+	Pitch_Memory_File_Header Header = { Pitch_Memory_Magic, 1, Pitch_Memory_Count };
+
+	DWORD Written = 0;
+
+	WriteFile(File, &Header, sizeof(Header), &Written, nullptr);
+
+	WriteFile(File, Pitch_Memory, sizeof(Pitch_Memory_Structure) * Pitch_Memory_Count, &Written, nullptr);
+
+	CloseHandle(File);
+}
+
+void Pitch_Memory_Load_File()
+{
+	wchar_t Path[MAX_PATH];
+
+	if (Pitch_Memory_Path(Path, MAX_PATH) == 0)
+	{
+		return;
+	}
+
+	HANDLE File = CreateFileW(Path, GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+
+	if (File == INVALID_HANDLE_VALUE)
+	{
+		return;
+	}
+
+	Pitch_Memory_File_Header Header = { };
+
+	DWORD Read = 0;
+
+	if (ReadFile(File, &Header, sizeof(Header), &Read, nullptr) != 0 && Read == sizeof(Header)
+		&& Header.Magic == Pitch_Memory_Magic && Header.Version == 1 && Header.Count > 0 && Header.Count <= Pitch_Memory_Size)
+	{
+		DWORD Wanted = sizeof(Pitch_Memory_Structure) * Header.Count;
+
+		if (ReadFile(File, Pitch_Memory, Wanted, &Read, nullptr) != 0 && Read == Wanted)
+		{
+			Pitch_Memory_Count = Header.Count;
+
+			for (__int32 Index = 0; Index != Pitch_Memory_Count; Index += 1)
+			{
+				Pitch_Memory[Index].Name[sizeof(Pitch_Memory[Index].Name) - 1] = 0;
+
+				if (Pitch_Memory[Index].Arm < 0 || Pitch_Memory[Index].Arm > 2)
+				{
+					Pitch_Memory[Index].Arm = 0;
+				}
+
+				Pitch_Memory_Clock = max(Pitch_Memory_Clock, Pitch_Memory[Index].Last_Used);
+			}
+
+			wprintf(L"[ + ] Pitch memory -> %d players from Compitator_Ware_Pitch.bin\n", Pitch_Memory_Count);
 		}
 	}
 

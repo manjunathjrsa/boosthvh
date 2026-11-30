@@ -54,6 +54,35 @@ Interface_Structure Interface_Resolver_Extrapolated;
 // Anti_Aim_Classic_Jitter (r8): classic fakelag chokes 0..N more commands after passing 64 units (Fakelag.hpp)
 Interface_Structure Interface_Anti_Aim_Classic_Jitter;
 
+// Pitch_Arm_Keep (r9): a pitch slot with hits or a learned arm survives the freeze-time stream of real pitches (Update_Animation.hpp)
+Interface_Structure Interface_Pitch_Arm_Keep;
+
+// Pitch_Close_Pass (r10): extrapolated chest hits count for the pitch arm when PREDICT CHECK saw the bullet pass his real
+// spot at the aimed height (Post_Data_Update.hpp, Statistics.hpp)
+Interface_Structure Interface_Pitch_Close_Pass;
+
+// Pitch_Memory (r10): an enemy's learned fake-pitch arm is kept by name, also on disk (Bruteforce.hpp)
+Interface_Structure Interface_Pitch_Memory;
+
+// Classic_Fake_Up (r10): the classic anti-aim sends pitch -180.0055 instead of Angle_X, without the 0-360 wrap
+// (Copy_Command.hpp, Combat_Angles.hpp Compress_Angle_Signed)
+Interface_Structure Interface_Classic_Fake_Up;
+
+// Takeoff_Guard (r10): 0 off, 1 no jump from under 100 u/s while an enemy sees me, 2 the same under 290 u/s
+// (Copy_Command.hpp, Boost_Combat_Policy.hpp)
+Interface_Structure Interface_Takeoff_Guard;
+
+extern Interface_Structure Interface_Angle_X;
+
+constexpr float Classic_Fake_Up_Pitch = -180.0055f;
+
+// The pitch the classic anti-aim puts in its commands
+
+inline float Classic_Sent_Pitch()
+{
+	return Interface_Classic_Fake_Up.Integer == 1 ? Classic_Fake_Up_Pitch : Interface_Angle_X.Floating_Point;
+}
+
 Interface_Structure Interface_Backtrack;
 
 Interface_Structure Interface_Safe_Point;
@@ -461,6 +490,46 @@ void Implement_Extended_Interface()
 
 	Create_Interface(Pointer_Name(Interface_Anti_Aim_Classic_Jitter), (char*)"2", nullptr);
 
+	// r9: the pitch learned for an enemy's fake pitch was thrown away at round starts. 179.91 is the usual fake pitch
+	// here. wd40 (29 Nov 14:57-15:07, he killed me 17 times, I killed him 3) had 0 head / 8 body hits on head-aimed record
+	// shots at 90; the switch to -90 at 14:57:52 lasted 3 shots and was gone after my next spawn. Of 13 switches to -90 at
+	// 179.91 in the 27-29 Nov logs, 6 were lost, each after my next spawn (4 slots, least recently seen replaced; his real
+	// pitch in freeze time fills them). 203 of my 206 shots at wd40 went out at 90: 3 head hits. My extrapolated bullets
+	// that passed within 8 units of his real feet, 52-66 units up: 0 head, 9 chest/arm. Head-aimed record shots at 179.91
+	// over all logs: at 90, 90 head / 114 body hits; at -90, 10 / 3.
+	// 1: slots with hits or a learned arm are replaced last (Pitch_Slot_Replace). 0 is r8.
+
+	Create_Interface(Pointer_Name(Interface_Pitch_Arm_Keep), (char*)"1", nullptr);
+
+	// r10, against wd40 and Kaise (the two best players in the logs; both send 179.91). Kaise (28 Nov 22:37-22:49, r6):
+	// he killed me 20 times; my 147 shots at him, 126 extrapolated, hit 46 body / 3 head, all aimed at a head looking
+	// down. My extrapolated bullets that passed within 8 units of his real feet at the aimed height: 0 head, 10
+	// chest/arm, 6 misses (wd40: 0 head, 8 chest/arm, 9 misses). The pitch learner ignored all of them (extrapolated
+	// body hits are not evidence), and Kaise never got a PITCH ARM line. 1: such passes count (Close_Pass_Pitch_Evidence).
+	// 0 is r9.
+
+	Create_Interface(Pointer_Name(Interface_Pitch_Close_Pass), (char*)"1", nullptr);
+
+	// r10: what the pitch learner found for a player's fake pitch is kept under his name and in
+	// Compitator_Ware_Pitch.bin, so the next game against wd40 or Kaise starts at it. 0: nothing kept or restored.
+
+	Create_Interface(Pointer_Name(Interface_Pitch_Memory), (char*)"1", nullptr);
+
+	// r10: darkniger sends 179.91 too and takes head hits at 90 (40 head / 35 body on records), wd40 and Kaise don't
+	// (0 head on 34 close passes). One network value, two server pitches: they send a negative pitch (about -180.1) that
+	// the server clamps to -90 (up) while every client receives it mod 360 and models +90 (down). This cheat wrapped
+	// its own pitch into 0-360 before sending (Compress_Angle), so it never sent one. 1: the classic anti-aim sends
+	// -180.0055. If the server wraps it after all, it gets 179.99 (down), as with Angle_X 91. 0: Angle_X.
+
+	Create_Interface(Pointer_Name(Interface_Classic_Fake_Up), (char*)"1", nullptr);
+
+	// r10: in the air under 290 u/s, enemies hit my head on 43.9% of shots (61 of 139 in r5-r8; standing 2.6%, fast in
+	// the air 3.8%), and no anti-aim hides it there (the r4 pipeline: 37.0%). Under 100 u/s it was 29 of 43. 1: no jump
+	// from under 100 u/s while an enemy sees me (a running takeoff and any bhop chain go as before). 2: under 290 u/s
+	// (costs the start of a bhop in sight). 0: off.
+
+	Create_Interface(Pointer_Name(Interface_Takeoff_Guard), (char*)"1", nullptr);
+
 	Create_Interface(Pointer_Name(Interface_Backtrack), (char*)"1", nullptr);
 
 	Create_Interface(Pointer_Name(Interface_Safe_Point), (char*)"1", nullptr);
@@ -638,12 +707,12 @@ void Implement_Extended_Interface()
 	Create_Interface(Pointer_Name(Interface_Hit_Marker_Time), (char*)"1.5", nullptr);
 
 	Statistics_Log("AA MODE -> %s | pitch %.1f | choked yaw %+.0f (even) / %+.0f (odd), sent %+.0f | choke %d-%d, send past 64 units plus 0-%d | side after head hit %d (0 fixed, 1 flip, 2 learned per shooter), start %+.0f | no enemy sent: %s | resolver learns from extrapolated shots %d | aimbot send rules unchanged: alternative %d hide shot %d",
-		Interface_Anti_Aim_Classic.Integer == 1 ? "classic Segregation" : "r4 desync pipeline", Interface_Angle_X.Floating_Point,
+		Interface_Anti_Aim_Classic.Integer == 1 ? "classic Segregation" : "r4 desync pipeline", Interface_Anti_Aim_Classic.Integer == 1 ? Classic_Sent_Pitch() : Interface_Angle_X.Floating_Point,
 		Interface_First_Choked_Angle_Y.Floating_Point, Interface_Second_Choked_Angle_Y.Floating_Point, Interface_Angle_Y.Floating_Point,
 		Interface_Minimum_Choked_Commands.Integer, Interface_Maximum_Choked_Commands.Integer, Interface_Anti_Aim_Classic_Jitter.Integer,
 		Interface_Anti_Aim_Classic_Flip.Integer, Anti_Aim_Classic_Effective_Side(), Interface_Anti_Aim_Always.Integer == 1 ? "last enemy faced 10 s, then view" : "no anti-aim",
 		Interface_Resolver_Extrapolated.Integer, Interface_Alternative.Integer, Interface_Hide_Shot.Integer);
-	Statistics_Log("COMPITATOR v7.6.1-r8 -> classic fakelag jitter past 64 units (0-%d) | TARGET STUCK diagnostic for enemies no aim path can take | classic side learned per shooter, starting mirrored | resolver learns from extrapolated head shots | classic anti-aim on without a sent enemy (last seen, then view) | classic side mirrored after a head hit | classic Segregation anti-aim and fakelag (Anti_Aim_Classic 1) | hidden shots by default | continuous animation controller | five-hypothesis terminal planning | submission-bound movement packet plans | configuration-scoped feedback | body-risk defense | bounded cold-start AA feedback | adaptive yaw profiles default | auto-stop needs a visible enemy and a ready gun | V/P bindings untouched | mandatory forecast head-first geometry | submitted-command defense history | break-lag jitter %d | compiled %s %s", Interface_Anti_Aim_Classic_Jitter.Integer, Interface_Break_Lag_Jitter.Integer, __DATE__, __TIME__);
+	Statistics_Log("COMPITATOR v7.6.1-r10 -> pitch evidence from close extrapolated passes (Pitch_Close_Pass %d) | pitch arms remembered by name (Pitch_Memory %d) | classic fake-up pitch (Classic_Fake_Up %d) | takeoff guard (Takeoff_Guard %d) | learned pitch arms kept through round starts (Pitch_Arm_Keep %d) | classic fakelag jitter past 64 units (0-%d) | TARGET STUCK diagnostic for enemies no aim path can take | classic side learned per shooter, starting mirrored | resolver learns from extrapolated head shots | classic anti-aim on without a sent enemy (last seen, then view) | classic side mirrored after a head hit | classic Segregation anti-aim and fakelag (Anti_Aim_Classic 1) | hidden shots by default | continuous animation controller | five-hypothesis terminal planning | submission-bound movement packet plans | configuration-scoped feedback | body-risk defense | bounded cold-start AA feedback | adaptive yaw profiles default | auto-stop needs a visible enemy and a ready gun | V/P bindings untouched | mandatory forecast head-first geometry | submitted-command defense history | break-lag jitter %d | compiled %s %s", Interface_Pitch_Close_Pass.Integer, Interface_Pitch_Memory.Integer, Interface_Classic_Fake_Up.Integer, Interface_Takeoff_Guard.Integer, Interface_Pitch_Arm_Keep.Integer, Interface_Anti_Aim_Classic_Jitter.Integer, Interface_Break_Lag_Jitter.Integer, __DATE__, __TIME__);
     Statistics_Log("V7 DEFAULTS -> shift mode %d maximum %d (local validation plus idle trials required; server effects unconfirmed) | spread minimum %.2f (private RNG verification required) | grounded stop %d scope %d peek key %d | jitter adaptation %d | session %u",
         Interface_V7_Shift_Mode.Integer, Interface_V7_Shift_Maximum.Integer, Interface_V7_Spread_Minimum.Floating_Point,
         Interface_V7_Auto_Stop.Integer, Interface_V7_Auto_Scope.Integer, Interface_V7_Auto_Peek_Key.Integer,

@@ -28,5 +28,54 @@ int main()
     assert(Pitch_Key_Matches(359.9f, 0.1f));
     assert(!Pitch_Key_Matches(179.91f, 179.40f));
     assert(!Pitch_Key_Matches(std::nanf(""), 179.91f));
+
+    // r9 Pitch_Slot_Replace: wd40's 179.91 learned -90 (arm 1) in slot 0; then freeze time sends real pitches.
+    {
+        int seen[4] = { 1, 0, 0, 0 }, arm[4] = { 1, 0, 0, 0 };
+        float heads[4] = {}, bodies[4] = {};
+        int clock = 1;
+        for (int value = 0; value < 12; ++value)
+        {
+            int slot = Pitch_Slot_Replace(seen, arm, heads, bodies, 4, true);
+            assert(slot != 0); // the learned slot is never the one replaced
+            seen[slot] = ++clock; arm[slot] = 0; heads[slot] = bodies[slot] = 0.f;
+        }
+        assert(arm[0] == 1);
+        // The old rule (keep false) replaces it by the fourth new value.
+        int old_seen[4] = { 1, 0, 0, 0 }, old_arm[4] = { 1, 0, 0, 0 };
+        float old_heads[4] = {}, old_bodies[4] = {};
+        clock = 1;
+        bool replaced = false;
+        for (int value = 0; value < 4; ++value)
+        {
+            int slot = Pitch_Slot_Replace(old_seen, old_arm, old_heads, old_bodies, 4, false);
+            replaced |= slot == 0;
+            old_seen[slot] = ++clock; old_arm[slot] = 0;
+        }
+        assert(replaced);
+        // Hits still on the first arm outrank an empty slot; a learned arm outranks both.
+        int s2[4] = { 5, 6, 7, 8 }, a2[4] = { 0, 2, 0, 1 };
+        float h2[4] = { 0.f, 0.f, 1.f, 0.f }, b2[4] = { 0.f, 0.f, 2.f, 0.f };
+        assert(Pitch_Slot_Replace(s2, a2, h2, b2, 4, true) == 0);
+        h2[0] = 1.f;
+        assert(Pitch_Slot_Replace(s2, a2, h2, b2, 4, true) == 0); // oldest of the two with hits on arm 0
+        s2[0] = 9;
+        assert(Pitch_Slot_Replace(s2, a2, h2, b2, 4, true) == 2);
+        a2[0] = a2[2] = 1;
+        assert(Pitch_Slot_Replace(s2, a2, h2, b2, 4, true) == 1); // all learned: least recently seen
+    }
+    // r10 Compress_Angle_Signed: -180.0055 stays negative (server clamps it to -90), 11-bit network value about 179.91
+    {
+        const float sent = Compress_Angle_Signed(-180.0055f);
+        assert(sent < -180.f && sent > -180.012f);
+        const float wrapped = sent + 360.f;
+        const int network_bucket = (int)(wrapped / 360.f * 2048.f);
+        assert(network_bucket == 1023); // decoded as 179.91, the value wd40 and Kaise send
+        const float step = 360.f / 65536.f;
+        assert(std::fabs(Compress_Angle_Signed(91.f) - 91.f) < step);
+        assert(Compress_Angle_Signed(91.f) == ((int)(91.f / 360.f * 65536) & 65535) * step);
+        assert(Compress_Angle_Signed(-0.001f) == 0.f);
+        assert(Compress_Angle_Signed(-90.f) < 0.f && std::fabs(Compress_Angle_Signed(-90.f) + 90.f) < step);
+    }
     std::puts("Combat angle regressions passed");
 }

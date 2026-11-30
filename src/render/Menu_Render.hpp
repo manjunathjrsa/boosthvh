@@ -26,6 +26,11 @@ const wchar_t* Menu_Description(const Menu_Item_Structure& item)
     if (item.Interface == &Interface_Hide_Shot) return L"Legacy one-command hold; separate from shifted hide-shots.";
     if (item.Interface == &Interface_Anti_Aim_Classic_Flip) return L"2: after a head hit, switch only if his record on the other side is no worse.";
     if (item.Interface == &Interface_Anti_Aim_Classic_Jitter) return L"Random 0-N extra commands per group after the break; 0 = old source.";
+    if (item.Interface == &Interface_Pitch_Close_Pass) return L"Chest hits where the bullet crossed his real spot at head height move his pitch.";
+    if (item.Interface == &Interface_Pitch_Memory) return L"Start each game at the pitch learned for that player name.";
+    if (item.Interface == &Interface_Classic_Fake_Up) return L"Server sees the head up, enemies see 179.91 (down). 0 = Angle_X.";
+    if (item.Interface == &Interface_Takeoff_Guard) return L"Hold a jump from a slow start while an enemy sees you. Bhop chains unaffected.";
+    if (item.Interface == &Interface_Pitch_Arm_Keep) return L"A fake pitch's learned head height survives freeze time; 0 = r8.";
     if (item.Interface == &Interface_Resolver_Extrapolated) return L"Head and body hits on lag-comp breakers update the resolver angle.";
     if (item.Interface == &Interface_Anti_Aim_Always) return L"Off: no anti-aim while no enemy is sent (old source).";
     if (item.Interface == &Interface_Circle_Strafe) return L"Insomnia steering: accumulated movement yaw and fixed sidemove.";

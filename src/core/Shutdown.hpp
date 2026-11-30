@@ -20,6 +20,10 @@ void __thiscall Redirected_Shutdown(void* Unknown_Parameter, char* Reason)
 
 	Bruteforce_Memory_Save_File();
 
+	// r10: fake-pitch arms by player name (Pitch_Memory, Bruteforce.hpp)
+
+	Pitch_Memory_Save_File();
+
 	// The game's own disconnect reason goes to the server. It used to be replaced with "COMPITATOR WARE", which the
 	// server shows to every player when I leave.
 
