@@ -1,18 +1,5 @@
 # Changes compared to the original code
 
-## v7.6.1-r16 - Against celebrity$models
-
-Built on r11. `Resolver_Memory_Keep` (default 1): a player connect no longer zeroes the saved resolver memory of the
-slot's last player; resolver and pitch memory are saved every minute through a temporary file. `Resolver_Pitch_Context`
-(default 1): an enemy whose fake pitch is learned as -90 (pitch arm 1) gets his yaw evidence in the "looking up" pitch
-contexts instead of sharing the table with his shots modeled at 90 (`Boost_Combat_Policy::Resolver_Context` with an
-arm argument, passed at all 11 call sites). Evidence in the README r16 section: he killed me 16 times to my 5, and 21%
-of my shots at him were lost to dying first (3% for everyone else). `Probe_Isolate` (default 1): a resolver probe
-no longer becomes the resolver's angle or drops the memorized one. `Probe_Evidence` (default 1): the rotating probe
-skips angles under 0.6 of the resolver angle's evidence. New `tests/resolver_policy_replay.py` replays every logged
-head-aimed shot; against the 45 players who out-kill me it estimates about +1.9 head hits per 100 resolved shots
-(README r16). 25 test suites pass, Release/Win32 builds without warnings. Not yet played.
-
 ## v7.6.1-r4 - Continuous predictive defense
 
 Replaced the default supported-movement AA control path with command-history animation tracking, bounded five-case planning and final-command correction. A submission-bound packet planner uses movement reachability and short exposure windows. Added modeled-pose, observed-displacement and controller-cost diagnostics, with a menu toggle for rollback. Aim, movement and user utility changes are retained. Validation: 36 compile-time assertions and a zero-warning Release/Win32 build; gameplay gains remain unmeasured.

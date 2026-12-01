@@ -530,7 +530,7 @@ void Aimbot_Scan_And_Fire(Command_Structure* Command, void* Local_Player, void* 
                             {
                                 const int Count = min(Bruteforce_Angles_Count, Lag_Records_Maximum_Candidates);
                                 const int Context = Boost_Combat_Policy::Resolver_Context(Aim_Player_Data->Choked_Ticks,
-                                    Aim_Player_Data->Network_Pitch, Aim_Player_Data->Movement_Context, Resolver_Arm(Aim_Player_Data));
+                                    Aim_Player_Data->Network_Pitch, Aim_Player_Data->Movement_Context);
                                 float Pending[8]{}, Context_Pending[8]{};
                                 Bruteforce_Pending_Counts(Record_Number, Context, Pending, Context_Pending, Count);
                                 int Best = -1;
@@ -546,17 +546,10 @@ void Aimbot_Scan_And_Fire(Command_Structure* Command, void* Local_Player, void* 
                                 int Probes = 0;
                                 if (Best >= 0 && !Scan_Over_Limit())
                                 { ++Probes; Record_Found = Try_Record_Pose(Best, 2); }
-                                // r16 (Probe_Evidence): the rotating probe skips angles with under 0.6 of the
-                                // resolver angle's evidence (Boost_Combat_Policy::Probe_Evidence_Allows)
-                                const float Resolver_Evidence = Bruteforce_Resolver_Mean(Record_Number, Context,
-                                    Aim_Player_Data->Yaw_State, Record_Resolver);
                                 for (int Attempt = 0; !Record_Found && Attempt < Count && Probes < 2 && !Scan_Over_Limit(); ++Attempt)
                                 {
                                     const int Alternative = Lag_Records_Probe_Cursor[Record_Number]++ % Count;
                                     if (Alternative == Record_Resolver || Alternative == Best) continue;
-                                    if (Interface_Probe_Evidence.Integer == 1 && !Boost_Combat_Policy::Probe_Evidence_Allows(
-                                        Bruteforce_Resolver_Mean(Record_Number, Context, Aim_Player_Data->Yaw_State, Alternative),
-                                        Resolver_Evidence)) continue;
                                     ++Probes;
                                     Record_Found = Try_Record_Pose(Alternative, 2);
                                     if (Record_Found) break;
@@ -899,16 +892,9 @@ void Aimbot_Scan_And_Fire(Command_Structure* Command, void* Local_Player, void* 
                             if (Selected_Angle != Previous_Angle)
                                 Statistics_Log("RESOLVER PROBE -> #%d | selected %.1f instead of %.1f | record age %d | verified head ray",
                                     Record_Number, Selected_Angle, Previous_Angle, Record_Aim.Age);
-                            // r16 (Probe_Isolate): a probe is one shot at its angle; the resolver's angle and the
-                            // memorized one stay. All logs: shots after a probe at its angle hit the head 24.2% of 128
-                            // (r11 and later 1 of 11), normal shots 32.0%. A probe's head hit still moves the resolver
-                            // to it (Event_Processor.hpp), and its result is learned like any other shot.
-                            if (Interface_Probe_Isolate.Integer != 1 || Selected_Angle == Previous_Angle)
-                            {
-                                if (Aim_Player_Data->Memory_Tolerance != 0 && Aim_Player_Data->Memorized_Y != Selected_Angle)
-                                    Aim_Player_Data->Memory_Tolerance = 0;
-                                Aim_Player_Data->Shots_Fired = Record_Aim.Candidate;
-                            }
+                            if (Aim_Player_Data->Memory_Tolerance != 0 && Aim_Player_Data->Memorized_Y != Selected_Angle)
+                                Aim_Player_Data->Memory_Tolerance = 0;
+                            Aim_Player_Data->Shots_Fired = Record_Aim.Candidate;
                         }
 						__int32 Shot_Tick = Record_Found == 1 ? Record_Tick(Record_Aim.Simulation_Time) : Target->Tick_Number;
 
@@ -958,9 +944,6 @@ void Aimbot_Scan_And_Fire(Command_Structure* Command, void* Local_Player, void* 
 								Statistics_Angle = Record_Aim.Record->Candidate_Angle[Record_Aim.Candidate];
 
                                 if (Record_Override == 1) Statistics_Memorized = 0;
-
-                                // r16 (Probe_Isolate): a probe keeps the memorized angle but isn't fired at it
-                                if (Statistics_Memorized == 1 && Statistics_Angle != Statistics_Player_Data->Memorized_Y) Statistics_Memorized = 0;
 							}
 
 											Statistics_Shot_Structure* Recorded_Shot = Statistics_Record_Shot(Statistics_Target_Number, Aim_Body, Autowall_Last_Penetrated, Autowall_Last_Damage, Statistics_Has_Angle, Statistics_Angle, Statistics_Memorized, Global_Variables->Time, Latency, Interpolation_Time, Global_Variables->Tick_Number - Shot_Tick, __builtin_sqrtf(Target->Distance), Lethal, Lethal_Damage, Target_Health);
@@ -980,8 +963,7 @@ void Aimbot_Scan_And_Fire(Command_Structure* Command, void* Local_Player, void* 
 								Recorded_Shot->Record_Simulation_Time = Record_Aim.Simulation_Time;
                                 Combat_Selected_Record_Age = Record_Aim.Age;
                                 Combat_Selected_Context = Boost_Combat_Policy::Resolver_Context(
-                                    Record_Aim.Record->Choked_Ticks, Record_Aim.Record->Network_Pitch, Record_Aim.Record->Movement_Context,
-                                    Resolver_Shot_Arm(Record_Aim.Record->Pitch_Arm));
+                                    Record_Aim.Record->Choked_Ticks, Record_Aim.Record->Network_Pitch, Record_Aim.Record->Movement_Context);
                                 Recorded_Shot->Target_Pitch = Record_Aim.Record->Network_Pitch;
                                 Recorded_Shot->Target_Pitch_Arm = Record_Aim.Record->Pitch_Arm;
                                 Recorded_Shot->Target_Pitch_Used = Record_Aim.Record->Aim_Pitch;

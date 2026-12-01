@@ -788,7 +788,7 @@ void __thiscall Redirected_Copy_Command(void* Unknown_Parameter, Command_Structu
 								Bruteforce_Bind_Name(Entity_Number);
                                 auto* Context_Data = &Players_Data[Entity_Number];
                                 int Context = Boost_Combat_Policy::Resolver_Context(Context_Data->Choked_Ticks,
-                                    Context_Data->Network_Pitch, Context_Data->Movement_Context, Resolver_Arm(Context_Data));
+                                    Context_Data->Network_Pitch, Context_Data->Movement_Context);
                                 const bool Supported_State_Change = Context_Data->Memorized_Yaw_State != Context_Data->Yaw_State
                                     && Bruteforce_Yaw_Ready(Entity_Number, Context_Data->Yaw_State);
                                 if (Context_Data->Memory_Tolerance != 0 && (Context_Data->Memorized_Context != Context || Supported_State_Change))

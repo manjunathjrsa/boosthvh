@@ -216,25 +216,9 @@ void Bruteforce_Set_Angles(Interface_Structure* Interface)
 	Bruteforce_Memory_Load_File();
 }
 
-// r16 (Resolver_Pitch_Context): the pitch arm that picks his resolver context (Boost_Combat_Policy::Resolver_Context
-// with four arguments), 0 when the setting is off. Resolver_Arm: his arm now; Resolver_Shot_Arm: a shot's or a
-// record's arm, as recorded when it was taken.
-
-__int32 Pitch_Arm_Current(Player_Data_Structure* Player_Data);
-
-__int32 Resolver_Shot_Arm(__int32 Pitch_Arm)
-{
-	return Interface_Resolver_Pitch_Context.Integer == 1 ? Pitch_Arm : 0;
-}
-
-__int32 Resolver_Arm(Player_Data_Structure* Player_Data)
-{
-	return Interface_Resolver_Pitch_Context.Integer == 1 ? Pitch_Arm_Current(Player_Data) : 0;
-}
-
 // The result of a registered head-aim shot at this enemy with this angle
 
-void Bruteforce_Learn(__int32 Player_Number, float Angle, __int8 Head_Hit, __int32 Choked_Ticks, float Network_Pitch, __int32 Movement_Context, int Yaw_State, __int32 Pitch_Arm)
+void Bruteforce_Learn(__int32 Player_Number, float Angle, __int8 Head_Hit, __int32 Choked_Ticks, float Network_Pitch, __int32 Movement_Context, int Yaw_State)
 {
 	if (Player_Number <= 0 || Player_Number >= 65)
 	{
@@ -259,7 +243,7 @@ void Bruteforce_Learn(__int32 Player_Number, float Angle, __int8 Head_Hit, __int
 
 	__int8 Found = 0;
 
-	__int32 Context = Boost_Combat_Policy::Resolver_Context(Choked_Ticks, Network_Pitch, Movement_Context, Resolver_Shot_Arm(Pitch_Arm));
+	__int32 Context = Boost_Combat_Policy::Resolver_Context(Choked_Ticks, Network_Pitch, Movement_Context);
 	if (Head_Hit == 1) Bruteforce_Context_Failures[Player_Number][Context] = 0;
 	else Bruteforce_Context_Failures[Player_Number][Context] = min(Bruteforce_Context_Failures[Player_Number][Context] + 1, 5);
 	if (Bruteforce_Context_Failures[Player_Number][Context] == 4)
@@ -270,7 +254,7 @@ void Bruteforce_Learn(__int32 Player_Number, float Angle, __int8 Head_Hit, __int
 			Bruteforce_Context_Head_Hits[Player_Number][Context][Index] *= .5f;
 		}
 		auto* Data = &Players_Data[Player_Number];
-		if (Context == Boost_Combat_Policy::Resolver_Context(Data->Choked_Ticks, Data->Network_Pitch, Data->Movement_Context, Resolver_Arm(Data)))
+		if (Context == Boost_Combat_Policy::Resolver_Context(Data->Choked_Ticks, Data->Network_Pitch, Data->Movement_Context))
 		{
 			Data->Memory_Tolerance = 0;
 			Data->Tolerance = Interface_Bruteforce_Tolerance.Integer;
@@ -362,7 +346,7 @@ __int32 Bruteforce_Next_Angle(__int32 Player_Number, __int32 Current, __int8 Inc
 		Bruteforce_Angles_Count, Interface_Resolver_Offline_Mode.Integer);
 	if (Offline >= 0) return Offline;
 
-	__int32 Context = Boost_Combat_Policy::Resolver_Context(Players_Data[Player_Number].Choked_Ticks, Players_Data[Player_Number].Network_Pitch, Players_Data[Player_Number].Movement_Context, Resolver_Arm(&Players_Data[Player_Number]));
+	__int32 Context = Boost_Combat_Policy::Resolver_Context(Players_Data[Player_Number].Choked_Ticks, Players_Data[Player_Number].Network_Pitch, Players_Data[Player_Number].Movement_Context);
 
 	float Pending[Bruteforce_Maximum_Angles] = {};
 	float Context_Pending[Bruteforce_Maximum_Angles] = {};
@@ -573,14 +557,7 @@ void Bruteforce_Reset_Player_History(int Number)
     __builtin_memset(Bruteforce_Yaw_Shots[Number], 0, sizeof(Bruteforce_Yaw_Shots[Number]));
     __builtin_memset(Bruteforce_Yaw_Hits[Number], 0, sizeof(Bruteforce_Yaw_Hits[Number]));
     __builtin_memset(Bruteforce_Yaw_Failures[Number], 0, sizeof(Bruteforce_Yaw_Failures[Number]));
-	// r16 (Resolver_Memory_Keep, from r13): a connect into this slot zeroed the name memory of whoever had it last.
-	// celebrity$models had 10 head-aimed shots remembered on 27 Nov and 4 on 30 Nov; d0om3r 5 at 20:18, 0 at 22:36.
-	// The slot starts fresh; his counters stay under his name. 0: the old wipe.
-	if (Interface_Resolver_Memory_Keep.Integer == 1)
-	{
-		Bruteforce_Memory_Store(Number);
-	}
-	auto* Entry = Interface_Resolver_Memory_Keep.Integer == 1 ? nullptr : Bruteforce_Memory_Find(Bruteforce_Slot_Name[Number], 0);
+	auto* Entry = Bruteforce_Memory_Find(Bruteforce_Slot_Name[Number], 0);
 	if (Entry != nullptr)
 	{
 		__builtin_memset(Entry->Angle_Shots, 0, sizeof(Entry->Angle_Shots));
@@ -735,42 +712,6 @@ __int8 Bruteforce_Memory_Path(wchar_t* Path, DWORD Size)
 	return wcsncat_s(Path, Size, L"Compitator_Ware_Resolver.bin", _TRUNCATE) == 0;
 }
 
-// r16 (from r13): written to a .tmp file and moved over the old one, so a crash while writing never leaves a broken file
-
-__int8 Memory_File_Write_Atomic(const wchar_t* Path, const void* Header, DWORD Header_Size, const void* Body, DWORD Body_Size)
-{
-	wchar_t Temporary[MAX_PATH + 8];
-
-	if (wcscpy_s(Temporary, Path) != 0 || wcscat_s(Temporary, L".tmp") != 0)
-	{
-		return 0;
-	}
-
-	HANDLE File = CreateFileW(Temporary, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-
-	if (File == INVALID_HANDLE_VALUE)
-	{
-		return 0;
-	}
-
-	DWORD Written_Header = 0, Written_Body = 0;
-
-	const BOOL Header_Ok = WriteFile(File, Header, Header_Size, &Written_Header, nullptr);
-
-	const BOOL Body_Ok = WriteFile(File, Body, Body_Size, &Written_Body, nullptr);
-
-	CloseHandle(File);
-
-	if (!Header_Ok || !Body_Ok || Written_Header != Header_Size || Written_Body != Body_Size)
-	{
-		DeleteFileW(Temporary);
-
-		return 0;
-	}
-
-	return MoveFileExW(Temporary, Path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
-}
-
 void Bruteforce_Memory_Save_File()
 {
 	Bruteforce_Memory_Store_All();
@@ -787,11 +728,24 @@ void Bruteforce_Memory_Save_File()
 		return;
 	}
 
+	HANDLE File = CreateFileW(Path, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+
+	if (File == INVALID_HANDLE_VALUE)
+	{
+		return;
+	}
+
 	Bruteforce_Memory_File_Header Header = { Bruteforce_Memory_Magic, 1, Bruteforce_Maximum_Angles, Bruteforce_Contexts, Bruteforce_Memory_Count };
 
 	__builtin_memcpy(Header.Angles_Text, Bruteforce_Angles_Text, sizeof(Header.Angles_Text));
 
-	Memory_File_Write_Atomic(Path, &Header, sizeof(Header), Bruteforce_Memory, sizeof(Bruteforce_Memory_Structure) * Bruteforce_Memory_Count);
+	DWORD Written = 0;
+
+	WriteFile(File, &Header, sizeof(Header), &Written, nullptr);
+
+	WriteFile(File, Bruteforce_Memory, sizeof(Bruteforce_Memory_Structure) * Bruteforce_Memory_Count, &Written, nullptr);
+
+	CloseHandle(File);
 }
 
 void Bruteforce_Memory_Load_File()
@@ -1091,41 +1045,22 @@ void Pitch_Memory_Save_File()
 		return;
 	}
 
+	HANDLE File = CreateFileW(Path, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+
+	if (File == INVALID_HANDLE_VALUE)
+	{
+		return;
+	}
+
 	Pitch_Memory_File_Header Header = { Pitch_Memory_Magic, 1, Pitch_Memory_Count };
 
-	Memory_File_Write_Atomic(Path, &Header, sizeof(Header), Pitch_Memory, sizeof(Pitch_Memory_Structure) * Pitch_Memory_Count);
-}
+	DWORD Written = 0;
 
-// r16 (Resolver_Memory_Keep, from r13): both memories were written only on disconnect and quit, so a crash (30 Nov
-// 22:45) or a map change without a disconnect lost everything learned since. Called every tick in game (Move.hpp):
-// saves once a minute.
+	WriteFile(File, &Header, sizeof(Header), &Written, nullptr);
 
-void Memory_Autosave_Tick(float Real_Time)
-{
-	static float Next_Save;
+	WriteFile(File, Pitch_Memory, sizeof(Pitch_Memory_Structure) * Pitch_Memory_Count, &Written, nullptr);
 
-	if (Interface_Resolver_Memory_Keep.Integer != 1)
-	{
-		return;
-	}
-
-	if (Next_Save == 0.f || Real_Time < Next_Save - 120.f)
-	{
-		Next_Save = Real_Time + 60.f;
-
-		return;
-	}
-
-	if (Real_Time < Next_Save)
-	{
-		return;
-	}
-
-	Next_Save = Real_Time + 60.f;
-
-	Bruteforce_Memory_Save_File();
-
-	Pitch_Memory_Save_File();
+	CloseHandle(File);
 }
 
 void Pitch_Memory_Load_File()

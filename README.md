@@ -1,82 +1,12 @@
 # COMPITATOR WARE
 
-Current source and build: **v7.6.1-r16** (r11 plus resolver memory kept through reconnects, yaw evidence split by learned pitch arm, and resolver probes that no longer take over the resolver or fire at angles the evidence rules out), with the classic anti-aim and fakelag from the old Segregation source enabled by default (`Anti_Aim_Classic 1`). r6 keeps it on while no enemy is sent. r10 learns a fake pitch from close extrapolated passes and remembers it by player name, sends a fake-up pitch, and holds slow takeoffs in sight. r9 keeps the pitch learned for an enemy's fake pitch through round starts. r8 adds 0-2 random extra choked commands past 64 units to the classic fakelag. r7 learns which side each shooter hits less, and lets the resolver learn from shots at lag-comp breakers. The r4 predictive-defense pipeline is still in the build and comes back with `Anti_Aim_Classic 0`. The saved v7.6.1 BEST build remains available for rollback.
+Current source and build: **v7.6.1-r10**, with the classic anti-aim and fakelag from the old Segregation source enabled by default (`Anti_Aim_Classic 1`). r6 keeps it on while no enemy is sent. r10 learns a fake pitch from close extrapolated passes and remembers it by player name, sends a fake-up pitch, and holds slow takeoffs in sight. r9 keeps the pitch learned for an enemy's fake pitch through round starts. r8 adds 0-2 random extra choked commands past 64 units to the classic fakelag. r7 learns which side each shooter hits less, and lets the resolver learn from shots at lag-comp breakers. The r4 predictive-defense pipeline is still in the build and comes back with `Anti_Aim_Classic 0`. The saved v7.6.1 BEST build remains available for rollback.
 
 - [Current CPL](Release/Compitator_Ware.cpl)
 - [Saved BEST CPL](Release/baseline/Compitator_Ware_v7_6_1_BEST.cpl)
 - [Baseline configuration and build instructions](docs/CONFIGURATION.md)
 
-The saved BEST CPL remains unchanged, with SHA256 `EE96D26D031CF0C9A7AE500937B75E55514BD7A578EF3F2936C7567846129C43`. The current CPL identifies itself as `v7.6.1-r16` in its session header; its SHA256 is `29CA6A5D715BCB52E02E908F7CFD84D8E0159BAC74A0CCE3E02512076FA349DA`. r11 was `4F68F431C67B89D5714314420CA8A12ADA39C9F76DB45234794B0E43387BF1C2`. r10.3 was `7C7E30D8656DCA22FA159FFE0B878CF8D55D37218BBB69025E18368C4380C4AA`. r10.2 was `9A63769F717F8FFB1ADFA90E28E181AC42DEA19FCA77A873196A2C78658B1BBB`. r10.1 was `7437CC9051819002417BB97F2338A0DDE621A6B7EA0B413CC1BAE31506B353AE`. The first r10 build (`F38D794F820A3230CA4389649A22A4FCC1A65AA4F3BE3883DD3E4DF39CA47FF8`) crashed while joining a server. The r9 CPL (SHA256 `4035A5181FB06BAC90BAA68A3E4B261FFD88FB6A0A567351536F7E6D6B13F122`) is kept in `logs/rollback/20261130-r9/`. The r8 CPL (SHA256 `6F9FA687FA4A309A7CBE9288C8568A97D4C75C6B8D076571961421C28E778A6C`) is kept in `logs/rollback/20261130-r8/`. The r7.1 CPL had SHA256 `6948F515740C933E3462B6438DBFD40CC5E20AB545FDC80D3C46865CBD78362A`; it was replaced by the r8 build without a copy. The r7 CPL (SHA256 `983EEE96FADE970C6BB65A98FC85A8E463A04E3237D2A21687A63DC2B8AFB5D0`) is kept in `logs/rollback/20261128-classic-r7/`. The r6 CPL (SHA256 `A1A842CBE77A0215F4F214720970A8F0E0C188CA7599A30FBC5DD60F506C5A48`) is kept in `logs/rollback/20261128-classic-r6/`. The r5 CPL (SHA256 `89DDA897D205AA38F217B26A978E8C0891633C1955E9D7A34BAED280311B3E5E`) is kept in `logs/rollback/20261128-classic-r5/`. The r4 CPL (SHA256 `3577C3410F8D54BE106AF54E170C86058D389D8551E596BB04719AE7C8211346`) was overwritten by the r5 build without a copy; r4's anti-aim is reproduced by the settings line in the r5 section. The r1 CPL (SHA256 `D1BA8EDA443D3247F4C5F60DF5C28A68EEDCDB673D8F7940C5ACFCF5EFEB9613`) and its source are kept in `logs/rollback/20261128-aa-r2/`.
-
-## r16 - Against celebrity$models and the players who out-kill me (resolver memory, pitch split, probes)
-
-Built on r11 (r12-r15 stay reverted). Every raw log, counted per opponent:
-
-| | celebrity$models | everyone else |
-|---|---|---|
-| Kills / deaths between us | 5 / 16 | |
-| My shots lost because I died before the server ran them | 21% (14 of 66) | 3% |
-| My head hits per resolved shot | 20% (7 head, 15 body, 13 resolver misses) | ~27% |
-
-He stands still (choke 13, moved 0 units) and holds long angles at 700-1500 units. At 210 ms ping my follow-up shots
-rarely land before he kills me, so my first shot or two decide the duel. His network pitch is always 179.91: at 90 my
-last hits on him were 0 head / 4 chest, after the pitch arm moved to -90 2 head / 1 chest (both at yaw -90). Pitch
-memory already starts him at -90 (`Compitator_Ware_Pitch.bin`: arm 1, 2 heads 1 body). Two things still worked
-against the first shots:
-
-- **`Resolver_Memory_Keep`** (default 1): a connect into a slot zeroed the saved resolver memory of whoever had it
-  last (his: 10 remembered shots on 27 Nov, 4 on 30 Nov). Now his counters stay under his name, and resolver and
-  pitch memory are saved every minute through a temporary file (the r13 fix, which went out with the r12-r15 revert).
-  `0` is r11.
-- **`Resolver_Pitch_Context`** (default 1): yaw evidence was keyed by the network pitch only, so his shots modeled at
-  90 (27-29 Nov head hits at yaw 90, 0, 45, 135) and at -90 (30 Nov, -90 only) shared one table. Memory restarted him
-  at 0, and probes went to 90 and 0, all misses. With a learned -90 arm his shots now count in the "looking up" pitch
-  contexts. Arms 0 and 2 (darkniger, everyone with a real pitch) are unchanged. No new contexts, same
-  `Compitator_Ware_Resolver.bin` format. `0` is r11.
-
-The first shot of the next game against him still starts from his whole history (the -90 contexts are empty for
-him).
-
-### r16 against everyone who out-kills me (offline replay)
-
-45 players have killed me more than I killed them (1166 deaths, 575 kills). Against them my head hits per resolved
-shot are 15.2% (4217 shots), against everyone 18.3%; their head hits per shot on me are 9.8% (everyone 8.0%), so the
-gap is on my side. `tests/resolver_policy_replay.py` replays every head-aimed shot of all ten logs in order: each
-resolver variant picks the angle it would fire, all learn from the same logged results, and a pick is scored by the
-player's leave-one-out head rate at that angle and pitch (model; the angles actually fired score 28.7% against an
-actual 27.5%) and by the real result where the pick equals the fired angle (replay). On r11+ shots its r11 learner
-picks what the live bot fired (46.9% vs 46.1% model, same angle 58% of the time).
-
-| head hits per resolved shot, adverse players (1705 shots) | model | first shot of an encounter |
-|---|---|---|
-| r11 | 32.69% | 37.03% |
-| r16 resolver (memory kept + pitch split) | 33.84% (+1.15) | 39.03% (+2.0) |
-| memory kept only / pitch split only | +1.08 / +0.17 | +1.86 / +0.14 |
-
-Prior weight, exploration, halving, failure halving, a population prior and fewer contexts all stayed within 0.5 of
-r16, so the learner was left as it is. The loss was in the probes (when the resolver's angle shows no head, a probe
-fires at another angle). All logs, real results:
-
-| shots | n | head % | adverse n | adverse head % |
-|---|---|---|---|---|
-| normal | 2842 | 32.0 | 1444 | 27.4 |
-| probe, evidence-ranked | 257 | 37.7 | 107 | 34.6 |
-| probe, rotating, angle at 0.6+ of the resolver's | 59 | 33.9 | 30 | 26.7 |
-| **probe, rotating, angle under 0.6 of the resolver's** | **143** | **25.2** | **79** | **19.0** |
-| **after a probe, at its angle** | **128** | **24.2** | 45 | 26.7 |
-
-- **`Probe_Isolate`** (default 1): a probe used to become the resolver's angle and drop the memorized one, so the next
-  shots followed it. Now the probe is one shot; a head hit with it still moves the resolver there. `0` is r11.
-- **`Probe_Evidence`** (default 1): the rotating probe skips angles the resolver rates under 0.6 of its own angle
-  (`Boost_Combat_Policy::Probe_Evidence_Allows`). The evidence-ranked probe is unchanged. `0` is r11.
-
-Estimated together, adverse players: about +1.9 head hits per 100 resolved shots (27.5% to about 29.4%); everyone
-about +2.0. `python tests/resolver_policy_replay.py --adverse --probes LOGS` reproduces the probe table on new logs. Anti-aim is untouched: his 10-of-14 hit rate came on r13.1/r14 with the reverted forced short choke groups, and
-he hasn't played r11's defense yet. Low-damage wall shots hit the head more often than open ones (17.6% vs 6.6%,
-all opponents), so wall shots are untouched too.
-
-Validation: `tests/run_tests.ps1` 25 suites pass (new r16 context and probe checks in `boost_combat_policy`); Release/Win32
-rebuild without warnings (`logs/build/V7_6_1_R16_BUILD.log`, `V7_6_1_R16_CHECKS.log`). Not yet played.
+The saved BEST CPL remains unchanged, with SHA256 `EE96D26D031CF0C9A7AE500937B75E55514BD7A578EF3F2936C7567846129C43`. The current CPL identifies itself as `v7.6.1-r11` in its session header; its SHA256 is `4F68F431C67B89D5714314420CA8A12ADA39C9F76DB45234794B0E43387BF1C2`. r10.3 was `7C7E30D8656DCA22FA159FFE0B878CF8D55D37218BBB69025E18368C4380C4AA`. r10.2 was `9A63769F717F8FFB1ADFA90E28E181AC42DEA19FCA77A873196A2C78658B1BBB`. r10.1 was `7437CC9051819002417BB97F2338A0DDE621A6B7EA0B413CC1BAE31506B353AE`. The first r10 build (`F38D794F820A3230CA4389649A22A4FCC1A65AA4F3BE3883DD3E4DF39CA47FF8`) crashed while joining a server. The r9 CPL (SHA256 `4035A5181FB06BAC90BAA68A3E4B261FFD88FB6A0A567351536F7E6D6B13F122`) is kept in `logs/rollback/20261130-r9/`. The r8 CPL (SHA256 `6F9FA687FA4A309A7CBE9288C8568A97D4C75C6B8D076571961421C28E778A6C`) is kept in `logs/rollback/20261130-r8/`. The r7.1 CPL had SHA256 `6948F515740C933E3462B6438DBFD40CC5E20AB545FDC80D3C46865CBD78362A`; it was replaced by the r8 build without a copy. The r7 CPL (SHA256 `983EEE96FADE970C6BB65A98FC85A8E463A04E3237D2A21687A63DC2B8AFB5D0`) is kept in `logs/rollback/20261128-classic-r7/`. The r6 CPL (SHA256 `A1A842CBE77A0215F4F214720970A8F0E0C188CA7599A30FBC5DD60F506C5A48`) is kept in `logs/rollback/20261128-classic-r6/`. The r5 CPL (SHA256 `89DDA897D205AA38F217B26A978E8C0891633C1955E9D7A34BAED280311B3E5E`) is kept in `logs/rollback/20261128-classic-r5/`. The r4 CPL (SHA256 `3577C3410F8D54BE106AF54E170C86058D389D8551E596BB04719AE7C8211346`) was overwritten by the r5 build without a copy; r4's anti-aim is reproduced by the settings line in the r5 section. The r1 CPL (SHA256 `D1BA8EDA443D3247F4C5F60DF5C28A68EEDCDB673D8F7940C5ACFCF5EFEB9613`) and its source are kept in `logs/rollback/20261128-aa-r2/`.
 
 ## r11 - Pitch learned per enemy, up or down behind 179.91 (`Classic_Pitch_Learner`, default 1)
 

@@ -1317,7 +1317,7 @@ void Statistics_Finalize_Shot()
 			if (Resolver_Relevant == 1)
 			{
 				Bruteforce_Learn(Statistics_Shot.Target, Statistics_Shot.Angle, Head_Hit, Statistics_Shot.Target_Choked_Ticks,
-					Statistics_Shot.Target_Pitch, Statistics_Shot.Target_Movement_Context, Statistics_Shot.Target_Yaw_State, Statistics_Shot.Target_Pitch_Arm);
+					Statistics_Shot.Target_Pitch, Statistics_Shot.Target_Movement_Context, Statistics_Shot.Target_Yaw_State);
 
 				Bruteforce_On_Result(Statistics_Shot.Target, Head_Hit);
 			}
@@ -1856,7 +1856,7 @@ void Bruteforce_Pending_Counts(__int32 Player_Number, __int32 Context, float* Pe
 
         Pending_Counts[Shot->Angle_Index] += 1.f;
         if (Context == Boost_Combat_Policy::Resolver_Context(
-            Shot->Target_Choked_Ticks, Shot->Target_Pitch, Shot->Target_Movement_Context, Resolver_Shot_Arm(Shot->Target_Pitch_Arm)))
+            Shot->Target_Choked_Ticks, Shot->Target_Pitch, Shot->Target_Movement_Context))
             Context_Counts[Shot->Angle_Index] += 1.f;
 	}
 

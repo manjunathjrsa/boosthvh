@@ -143,8 +143,7 @@ void V7_Print_Resolver()
     if (number <= 0 || number >= 65)
     { strcpy_s(V7_Profile_Status, "Resolver: no current target"); return; }
     const auto& player = Players_Data[number];
-    const int context = Boost_Combat_Policy::Resolver_Context(player.Choked_Ticks, player.Network_Pitch, player.Movement_Context,
-        Resolver_Arm(&Players_Data[number]));
+    const int context = Boost_Combat_Policy::Resolver_Context(player.Choked_Ticks, player.Network_Pitch, player.Movement_Context);
     float pending[Bruteforce_Maximum_Angles]{}, contextual[Bruteforce_Maximum_Angles]{};
     const int count = (std::min)(Bruteforce_Angles_Count, Bruteforce_Maximum_Angles);
     Bruteforce_Pending_Counts(number, context, pending, contextual, count);

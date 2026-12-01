@@ -89,20 +89,6 @@ namespace Boost_Combat_Policy
 		return Resolver_Context(Choked, Network_Pitch) + (std::clamp)(Movement, 0, 2) * 9;
 	}
 
-	// r16 (Resolver_Pitch_Context): Pitch_Arm is the learned pitch arm of his network value (Update_Animation.hpp), or 0
-	// when the setting is off. Arm 1 models him at -90, so his yaw evidence goes where a real pitch under -45 goes
-	// (kind 2) instead of sharing the fake-pitch table with his shots modeled at 90. celebrity$models, 179.91: the head
-	// hits at 90 (27-29 Nov: yaw 90, 0, 45, 135) steered the -90 shots of 30 Nov, which only hit at yaw -90.
-	inline __int32 Resolver_Context(__int32 Choked, float Network_Pitch, __int32 Movement, __int32 Pitch_Arm)
-	{
-		if (Pitch_Arm != 1)
-		{
-			return Resolver_Context(Choked, Network_Pitch, Movement);
-		}
-
-		return Resolver_Context(Choked) + 2 * 3 + (std::clamp)(Movement, 0, 2) * 9;
-	}
-
 	// Keep multipoints near the box centre when the record is old, the packet carried a large move, or velocity is
 	// changing. Stable records retain the configured scale and can use the outer points.
 	inline float Adaptive_Point_Scale(float Configured, float Update_Distance, __int32 Choked, float Velocity_Similarity, __int32 Record_Age)
@@ -166,17 +152,6 @@ namespace Boost_Combat_Policy
 	inline bool Resolver_Extrapolated_Relevant(bool Body_Aim, bool Damaged)
 	{
 		return !Body_Aim && Damaged;
-	}
-
-	// r16 (Probe_Evidence): the rotating probe (Aimbot.hpp) tries an angle without looking at its evidence. All logs,
-	// 459 probe shots by what the resolver believed when they were fired: rotating probes at an angle it rated under
-	// 0.6 of its own angle hit the head 25.2% of 143 (19.0% of 79 against the players who killed me more than I killed
-	// them); every other probe 34-38%, normal shots 32.0%. Such a probe is only tried at 0.6 of the resolver's angle.
-	constexpr float Probe_Evidence_Ratio = 0.6f;
-
-	inline bool Probe_Evidence_Allows(float Probe_Mean, float Resolver_Mean)
-	{
-		return !(Probe_Mean < Probe_Evidence_Ratio * Resolver_Mean);
 	}
 
 	inline float Resolver_Score(float Global_Shots, float Global_Hits, float Context_Shots, float Context_Hits, float Context_Total)
