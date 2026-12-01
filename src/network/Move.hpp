@@ -178,6 +178,10 @@ void Redirected_Move(float Unknown_Parameter, __int8 Final)
 
 		Precache_Apply_Pending();
 
+		// r16 (Resolver_Memory_Keep): resolver and pitch memory saved once a minute (Bruteforce.hpp)
+
+		Memory_Autosave_Tick((*(Global_Variables_Structure**)607726732)->Real_Time);
+
 		Part_Start = Perf_Parts_Add(Perf_Parts_Chams, Part_Start);
 
 		// Packet reading split (Statistics.hpp): the hooks inside count and time themselves while Active is set

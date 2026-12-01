@@ -676,7 +676,8 @@ void Event_Processor_Handle(void* Event)
 											Player_Data->Memory_Tolerance = Interface_Bruteforce_Memory_Tolerance.Integer;
                                             Player_Data->Memorized_Yaw_State = Credited_Shot->Target_Yaw_State;
                                             Player_Data->Memorized_Context = Boost_Combat_Policy::Resolver_Context(
-                                                Credited_Shot->Target_Choked_Ticks, Credited_Shot->Target_Pitch, Credited_Shot->Target_Movement_Context);
+                                                Credited_Shot->Target_Choked_Ticks, Credited_Shot->Target_Pitch, Credited_Shot->Target_Movement_Context,
+                                                Resolver_Shot_Arm(Credited_Shot->Target_Pitch_Arm));
 										}
 									}
 								}

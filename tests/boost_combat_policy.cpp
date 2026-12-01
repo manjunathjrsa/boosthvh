@@ -34,6 +34,21 @@ int main()
 	using namespace Boost_Combat_Policy;
     Check(Resolver_Context(14, 271.01f) != Resolver_Context(14, 88.99f), "pitch states learn independently");
     Check(Resolver_Context(14, -88.99f) == Resolver_Context(14, 271.01f), "pitch wrap preserves context");
+	// r16 Resolver_Pitch_Context: a fake pitch learned as -90 (arm 1) learns with real looking-up pitches, apart from 90
+	for (int Movement = 0; Movement != 3; ++Movement)
+	{
+		Check(Resolver_Context(13, 179.91f, Movement, 1) == Resolver_Context(13, -88.99f, Movement), "r16: arm -90 shares the looking-up context");
+		Check(Resolver_Context(13, 179.91f, Movement, 0) == Resolver_Context(13, 179.91f, Movement), "r16: arm 0 is r11");
+		Check(Resolver_Context(13, 179.91f, Movement, 2) == Resolver_Context(13, 179.91f, Movement), "r16: arm 2 is r11");
+		Check(Resolver_Context(13, 179.91f, Movement, 1) != Resolver_Context(13, 179.91f, Movement, 0), "r16: arm -90 and arm 90 learn apart");
+		Check(Resolver_Context(2, 179.91f, Movement, 1) != Resolver_Context(13, 179.91f, Movement, 1), "r16: choke still splits the arm -90 context");
+	}
+	Check(Resolver_Context(21, 179.91f, 2, 1) < Resolver_Contexts, "r16: arm context fits the saved 27-context table");
+	// r16 Probe_Evidence: the rotating probe needs 0.6 of the resolver angle's posterior
+	Check(Probe_Evidence_Allows(0.30f, 0.50f), "r16: probe at 0.6 of the resolver angle is tried");
+	Check(!Probe_Evidence_Allows(0.29f, 0.50f), "r16: probe under 0.6 of the resolver angle is skipped");
+	Check(Probe_Evidence_Allows(0.20f, 0.20f), "r16: equal evidence is tried");
+	Check(Probe_Evidence_Allows(0.10f, 0.f), "r16: no resolver evidence never blocks a probe");
 	Check(!Resolver_Feedback_Relevant(false, false, Miss_Unknown, true, 5, 5), "full yaw coverage miss cannot penalize one angle");
 	Check(Resolver_Feedback_Relevant(false, true, Miss_Unknown, true, 5, 5), "confirmed head hit remains evidence");
 	Check(Resolver_Feedback_Relevant(false, false, Miss_Resolver, true, 2, 5), "partial yaw coverage retains resolver feedback");

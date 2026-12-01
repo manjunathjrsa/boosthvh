@@ -712,7 +712,7 @@ template <typename Valid_Type, typename Budget_Type> __int8 Lag_Records_Scan_Hea
 			float Weights[Lag_Records_Maximum_Candidates];
 
 			{
-				__int32 Context = Boost_Combat_Policy::Resolver_Context(Record->Choked_Ticks, Record->Network_Pitch, Record->Movement_Context);
+				__int32 Context = Boost_Combat_Policy::Resolver_Context(Record->Choked_Ticks, Record->Network_Pitch, Record->Movement_Context, Resolver_Shot_Arm(Record->Pitch_Arm));
 
 				for (__int32 Candidate = 0; Candidate != Lag_Records_Maximum_Candidates; Candidate += 1)
 				{

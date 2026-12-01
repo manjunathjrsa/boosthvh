@@ -64,6 +64,20 @@ Interface_Structure Interface_Pitch_Close_Pass;
 // Pitch_Memory (r10): an enemy's learned fake-pitch arm is kept by name, also on disk (Bruteforce.hpp)
 Interface_Structure Interface_Pitch_Memory;
 
+// Resolver_Memory_Keep (r16): a connect no longer zeroes the resolver memory of the slot's last player, and resolver
+// and pitch memory are saved once a minute through a temporary file (Bruteforce.hpp, Move.hpp)
+Interface_Structure Interface_Resolver_Memory_Keep;
+
+// Resolver_Pitch_Context (r16): yaw evidence of an enemy whose fake pitch is learned as -90 goes to the "looking up"
+// pitch contexts instead of the ones it shared with his shots at 90 (Boost_Combat_Policy.hpp Resolver_Context)
+Interface_Structure Interface_Resolver_Pitch_Context;
+
+// Probe_Isolate (r16): a resolver probe shot no longer becomes the resolver's angle or drops the memorized one (Aimbot.hpp)
+Interface_Structure Interface_Probe_Isolate;
+
+// Probe_Evidence (r16): the rotating probe skips angles with under 0.6 of the resolver angle's evidence (Aimbot.hpp)
+Interface_Structure Interface_Probe_Evidence;
+
 // Pitch_Wall_Feedback (r10.3): record shots through a wall count for the pitch arm (Boost_Combat_Policy.hpp)
 Interface_Structure Interface_Pitch_Wall_Feedback;
 
@@ -542,6 +556,36 @@ void Implement_Extended_Interface()
 
 	Create_Interface(Pointer_Name(Interface_Pitch_Memory), (char*)"1", nullptr);
 
+	// r16: celebrity$models (all logs) killed me 16 times to my 5. 21% of my shots at him never reached the server
+	// before he killed me (3% against everyone else), so my first shot decides the duel. His resolver memory was
+	// zeroed whenever someone connected into his last slot: 10 head-aimed shots remembered on 27 Nov, 4 on 30 Nov.
+	// 1: the slot starts fresh but his counters stay under his name; both memory files are saved every minute.
+	// 0: the r11 wipe, saved only on disconnect and quit.
+
+	Create_Interface(Pointer_Name(Interface_Resolver_Memory_Keep), (char*)"1", nullptr);
+
+	// r16: his network pitch is 179.91 every time. At pitch 90 my last hits were 0 head / 4 chest; after the pitch arm
+	// moved to -90, 2 head / 1 chest, both head hits at yaw -90. His yaw counters still mixed the shots at 90 (27-29
+	// Nov head hits at 90, 0, 45, 135) with those at -90: memory restarted him at 0 and probes went to 90 and 0, which
+	// all missed. 1: with a learned -90 arm his shots count in the "looking up" pitch contexts (as a real pitch under
+	// -45 does); arms 0 and 2 are unchanged. 0: one table per network pitch, as r11.
+
+	Create_Interface(Pointer_Name(Interface_Resolver_Pitch_Context), (char*)"1", nullptr);
+
+	// r16, offline replay of every log (tests/resolver_policy_replay.py): when the resolver's angle shows no head, a
+	// probe fires at another angle and then became the resolver's angle, dropping the memorized one. Shots after a
+	// probe at its angle hit the head 24.2% of 128 times (r11 and later: 1 of 11); normal shots 32.0% of 2842; the
+	// resolver's own pick for those shots rates 8 points higher. 1: the probe is one shot, the resolver's angle and the
+	// memorized one stay (a probe's head hit still moves it there). 0: r11.
+
+	Create_Interface(Pointer_Name(Interface_Probe_Isolate), (char*)"1", nullptr);
+
+	// r16: the rotating probe ignores the evidence. Rotating probes at an angle the resolver rated under 0.6 of its own
+	// hit the head 25.2% of 143 times, 19.0% of 79 against the players who killed me more than I killed them; every
+	// other probe 34-38%. 1: the rotating probe skips such angles (the evidence-ranked probe is unchanged). 0: r11.
+
+	Create_Interface(Pointer_Name(Interface_Probe_Evidence), (char*)"1", nullptr);
+
 	// r10.3: Kaise (28 Nov 22:41, r6) took 12 head-aimed hits through a wall on records at his 179.91 pitch, standing
 	// (moved 9 units), every one in the chest. The pitch learner skipped all of them (wall shots were never evidence,
 	// with no reason recorded), so it never moved him to -90. The bullet does not bend through a wall. 1: a head-aimed
@@ -754,7 +798,7 @@ void Implement_Extended_Interface()
 		Interface_Minimum_Choked_Commands.Integer, Interface_Maximum_Choked_Commands.Integer, Interface_Anti_Aim_Classic_Jitter.Integer,
 		Interface_Anti_Aim_Classic_Flip.Integer, Anti_Aim_Classic_Effective_Side(), Interface_Anti_Aim_Always.Integer == 1 ? "last enemy faced 10 s, then view" : "no anti-aim",
 		Interface_Resolver_Extrapolated.Integer, Interface_Alternative.Integer, Interface_Hide_Shot.Integer);
-	Statistics_Log("COMPITATOR v7.6.1-r11 -> classic pitch learned per shooter, up or down behind 179.91 (Classic_Pitch_Learner %d) | pitch evidence from close extrapolated passes (Pitch_Close_Pass %d) | pitch arms remembered by name (Pitch_Memory %d) | wall hits on records count for pitch (Pitch_Wall_Feedback %d) | classic fake-up pitch (Classic_Fake_Up %d) | takeoff guard (Takeoff_Guard %d) | learned pitch arms kept through round starts (Pitch_Arm_Keep %d) | classic fakelag jitter past 64 units (0-%d) | TARGET STUCK diagnostic for enemies no aim path can take | classic side learned per shooter, starting mirrored | resolver learns from extrapolated head shots | classic anti-aim on without a sent enemy (last seen, then view) | classic side mirrored after a head hit | classic Segregation anti-aim and fakelag (Anti_Aim_Classic 1) | hidden shots by default | continuous animation controller | five-hypothesis terminal planning | submission-bound movement packet plans | configuration-scoped feedback | body-risk defense | bounded cold-start AA feedback | adaptive yaw profiles default | auto-stop needs a visible enemy and a ready gun | V/P bindings untouched | mandatory forecast head-first geometry | submitted-command defense history | break-lag jitter %d | compiled %s %s", Interface_Classic_Pitch_Learner.Integer, Interface_Pitch_Close_Pass.Integer, Interface_Pitch_Memory.Integer, Interface_Pitch_Wall_Feedback.Integer, Interface_Classic_Fake_Up.Integer, Interface_Takeoff_Guard.Integer, Interface_Pitch_Arm_Keep.Integer, Interface_Anti_Aim_Classic_Jitter.Integer, Interface_Break_Lag_Jitter.Integer, __DATE__, __TIME__);
+	Statistics_Log("COMPITATOR v7.6.1-r16 -> resolver memory kept through reconnects, saved every minute (Resolver_Memory_Keep %d) | yaw evidence split by learned pitch arm (Resolver_Pitch_Context %d) | probes don't take the resolver angle (Probe_Isolate %d) | rotating probe needs 0.6 of the resolver angle's evidence (Probe_Evidence %d) | classic pitch learned per shooter, up or down behind 179.91 (Classic_Pitch_Learner %d) | pitch evidence from close extrapolated passes (Pitch_Close_Pass %d) | pitch arms remembered by name (Pitch_Memory %d) | wall hits on records count for pitch (Pitch_Wall_Feedback %d) | classic fake-up pitch (Classic_Fake_Up %d) | takeoff guard (Takeoff_Guard %d) | learned pitch arms kept through round starts (Pitch_Arm_Keep %d) | classic fakelag jitter past 64 units (0-%d) | TARGET STUCK diagnostic for enemies no aim path can take | classic side learned per shooter, starting mirrored | resolver learns from extrapolated head shots | classic anti-aim on without a sent enemy (last seen, then view) | classic side mirrored after a head hit | classic Segregation anti-aim and fakelag (Anti_Aim_Classic 1) | hidden shots by default | continuous animation controller | five-hypothesis terminal planning | submission-bound movement packet plans | configuration-scoped feedback | body-risk defense | bounded cold-start AA feedback | adaptive yaw profiles default | auto-stop needs a visible enemy and a ready gun | V/P bindings untouched | mandatory forecast head-first geometry | submitted-command defense history | break-lag jitter %d | compiled %s %s", Interface_Resolver_Memory_Keep.Integer, Interface_Resolver_Pitch_Context.Integer, Interface_Probe_Isolate.Integer, Interface_Probe_Evidence.Integer, Interface_Classic_Pitch_Learner.Integer, Interface_Pitch_Close_Pass.Integer, Interface_Pitch_Memory.Integer, Interface_Pitch_Wall_Feedback.Integer, Interface_Classic_Fake_Up.Integer, Interface_Takeoff_Guard.Integer, Interface_Pitch_Arm_Keep.Integer, Interface_Anti_Aim_Classic_Jitter.Integer, Interface_Break_Lag_Jitter.Integer, __DATE__, __TIME__);
     Statistics_Log("V7 DEFAULTS -> shift mode %d maximum %d (local validation plus idle trials required; server effects unconfirmed) | spread minimum %.2f (private RNG verification required) | grounded stop %d scope %d peek key %d | jitter adaptation %d | session %u",
         Interface_V7_Shift_Mode.Integer, Interface_V7_Shift_Maximum.Integer, Interface_V7_Spread_Minimum.Floating_Point,
         Interface_V7_Auto_Stop.Integer, Interface_V7_Auto_Scope.Integer, Interface_V7_Auto_Peek_Key.Integer,

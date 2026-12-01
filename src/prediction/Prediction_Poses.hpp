@@ -45,7 +45,8 @@ struct Prediction_Poses
             Head_Minimum[axis] = record->Minimum[Head][axis] + margin;
             Head_Maximum[axis] = record->Maximum[Head][axis] - margin;
         }
-        int context = Boost_Combat_Policy::Resolver_Context(record->Choked_Ticks, record->Network_Pitch, record->Movement_Context);
+        int context = Boost_Combat_Policy::Resolver_Context(record->Choked_Ticks, record->Network_Pitch, record->Movement_Context,
+            Resolver_Shot_Arm(record->Pitch_Arm));
         float total = 0.f;
         for (int yaw = 0; yaw < record->Candidate_Count; ++yaw)
         {
