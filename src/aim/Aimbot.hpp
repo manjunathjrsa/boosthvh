@@ -128,9 +128,10 @@ void Aimbot_Scan_And_Fire(Command_Structure* Command, void* Local_Player, void* 
 
 	Current_Weapon_Aim_Key = (std::uintptr_t)Get_Weapon_Data_Type(604037872)(Weapon);
 	float Weapon_Range = *(float*)(Current_Weapon_Aim_Key + 2020);
+	// r12.1: head only (Headshot_Only_Active). Body_Aim and the body key are ignored.
 	auto Prefer_Body = [&](int Number) -> bool
 	{
-        return Headshot_Only_Active() == 0 && (Interface_Body_Aim.Integer == 1 || V7_Body_Active);
+        return false;
 	};
 
 	Recent_Player_Data_Number = 0;
@@ -249,24 +250,12 @@ void Aimbot_Scan_And_Fire(Command_Structure* Command, void* Local_Player, void* 
 								}
 							}
 
-							if (Interface_Aim_Intersection.Integer == 0)
-							{
-								if (Aim_Body == 1)
-								{
-									// Body / hitscan: chest, stomach, arms, legs
+							// Head only: the bullet's first hitbox on him must be the head (Aim_Intersection is ignored).
+							// r12.5 (Lethal_Chest): a lethal chest shot must meet the chest first, nothing else.
 
-									if (Autowall_Group < 2 || Autowall_Group > 7)
-									{
-										return 0;
-									}
-								}
-								else
-								{
-									if (Autowall_Group != 1)
-									{
-										return 0;
-									}
-								}
+							if (Autowall_Group != (Aim_Body == 1 ? 2 : 1))
+							{
+								return 0;
 							}
 
 							Autowall_Last_Damage = Autowall_Damage_Value;
@@ -309,19 +298,7 @@ void Aimbot_Scan_And_Fire(Command_Structure* Command, void* Local_Player, void* 
 
 						if (Trace.Entity == Target->Self)
 						{
-							if (Interface_Aim_Intersection.Integer == 0)
-							{
-								if (Aim_Body == 1)
-								{
-									// Same groups as the autowall path: chest, stomach, arms, legs
-
-									return Trace.Group >= 2 && Trace.Group <= 7;
-								}
-
-								return Trace.Group == 1;
-							}
-
-							return 1;
+							return Trace.Group == (Aim_Body == 1 ? 2 : 1);
 						}
 
 						return 0;
@@ -334,7 +311,6 @@ void Aimbot_Scan_And_Fire(Command_Structure* Command, void* Local_Player, void* 
                         ++Target_Number;
                         goto Traverse_Sorted_Target_List_Label;
                     }
-                    void* Hitbox_Set = reinterpret_cast<void*>(Model.Set);
                     const int Head_Bone = Model.Head_Bone;
                     float* Hitbox_Minimum = Model.Minimum(Model.Head);
                     float* Hitbox_Maximum = Model.Maximum(Model.Head);
@@ -380,81 +356,89 @@ void Aimbot_Scan_And_Fire(Command_Structure* Command, void* Local_Player, void* 
 						*Hitbox_Z_Extremes[0] + (*Hitbox_Z_Extremes[1] - *Hitbox_Z_Extremes[0]) * Interface_Aim_Height.Floating_Point + Bones[Head_Bone][2][3]
 					};
 
-					// World-space center of the hitbox of this group closest to the root bone; 0 if the model has none.
-					// Hitbox set: +4 count, +8 offset of the hitboxes; each hitbox is 68 bytes: bone, group, min[3], max[3], ...
-
-					auto Find_Group_Point = [&](__int32 Group, float* World_Point) -> __int8
-					{
-						__int32 Hitbox_Count = *(__int32*)((unsigned __int32)Hitbox_Set + 4);
-
-						unsigned __int32 Hitboxes = (unsigned __int32)Hitbox_Set + *(__int32*)((unsigned __int32)Hitbox_Set + 8);
-
-						unsigned __int32 Group_Hitbox = 0;
-
-						__int32 Group_Bone = sizeof(Bones) / sizeof(Bones[0]);
-
-						__int32 Hitbox_Number = 0;
-
-						Traverse_Hitboxes_Label:
-						{
-							if (Hitbox_Number < Hitbox_Count)
-							{
-								if (Hitbox_Number < 64)
-								{
-									unsigned __int32 Hitbox = Hitboxes + Hitbox_Number * 68;
-
-									__int32 Bone = *(__int32*)Hitbox;
-
-									if (*(__int32*)(Hitbox + 4) == Group)
-									{
-										if (Bone >= 0)
-										{
-											if (Bone < Group_Bone)
-											{
-												Group_Bone = Bone;
-
-												Group_Hitbox = Hitbox;
-											}
-										}
-									}
-
-									Hitbox_Number += 1;
-
-									goto Traverse_Hitboxes_Label;
-								}
-							}
-						}
-
-						if (Group_Hitbox == 0)
-						{
-							return 0;
-						}
-
-						float* Group_Minimum = (float*)(Group_Hitbox + 8);
-
-						float* Group_Maximum = (float*)(Group_Hitbox + 20);
-
-						float Group_Center[3] =
-						{
-							(Group_Minimum[0] + Group_Maximum[0]) / 2.f,
-
-							(Group_Minimum[1] + Group_Maximum[1]) / 2.f,
-
-							(Group_Minimum[2] + Group_Maximum[2]) / 2.f
-						};
-
-						World_Point[0] = Bones[Group_Bone][0][0] * Group_Center[0] + Bones[Group_Bone][0][1] * Group_Center[1] + Bones[Group_Bone][0][2] * Group_Center[2] + Bones[Group_Bone][0][3];
-
-						World_Point[1] = Bones[Group_Bone][1][0] * Group_Center[0] + Bones[Group_Bone][1][1] * Group_Center[1] + Bones[Group_Bone][1][2] * Group_Center[2] + Bones[Group_Bone][1][3];
-
-						World_Point[2] = Bones[Group_Bone][2][0] * Group_Center[0] + Bones[Group_Bone][2][1] * Group_Center[1] + Bones[Group_Bone][2][2] * Group_Center[2] + Bones[Group_Bone][2][3];
-
-						return 1;
-					};
-
                     __int8 Lethal = 0;
                     float Lethal_Damage = 0.f;
                     __int32 Target_Health = Aim_Player_Data->Health <= 0 ? 100 : Aim_Player_Data->Health;
+
+					// r12.5 (Lethal_Chest): the centre of his chest box (group 2, the one nearest the root bone) on this pose,
+					// and whether a bullet there meets the chest first with damage that kills him. Only with his health
+					// known (a player_hurt since he spawned); unknown counts as 100, which no chest hit here reaches.
+
+					__int8 Lethal_Chest_Found = 0;
+
+					float Lethal_Chest_Point[3] = {};
+
+					float Lethal_Chest_Damage = 0.f;
+
+					if (Interface_Lethal_Chest.Integer >= 1 && Interface_Autowall.Integer == 1 && Aim_Player_Data->Health > 0 && Scan_Over_Limit() == 0)
+					{
+						int Chest_Bone = 128;
+
+						unsigned int Chest_Box = 0;
+
+						for (int Box = 0; Box < Model.Count; ++Box)
+						{
+							const unsigned int At = Model.Hitboxes + Box * 68;
+
+							const int Bone = *reinterpret_cast<int*>(At);
+
+							if (*reinterpret_cast<int*>(At + 4) == 2 && Bone >= 0 && Bone < Chest_Bone)
+							{
+								Chest_Bone = Bone;
+
+								Chest_Box = At;
+							}
+						}
+
+						if (Chest_Box != 0)
+						{
+							const float* Chest_Minimum = reinterpret_cast<float*>(Chest_Box + 8);
+
+							const float* Chest_Maximum = reinterpret_cast<float*>(Chest_Box + 20);
+
+							const float Chest_Center[3] = { (Chest_Minimum[0] + Chest_Maximum[0]) / 2.f, (Chest_Minimum[1] + Chest_Maximum[1]) / 2.f, (Chest_Minimum[2] + Chest_Maximum[2]) / 2.f };
+
+							for (int Axis = 0; Axis < 3; ++Axis)
+							{
+								Lethal_Chest_Point[Axis] = Bones[Chest_Bone][Axis][0] * Chest_Center[0] + Bones[Chest_Bone][Axis][1] * Chest_Center[1] + Bones[Chest_Bone][Axis][2] * Chest_Center[2] + Bones[Chest_Bone][Axis][3];
+							}
+
+							float Chest_Direction[3] = { Lethal_Chest_Point[0] - Eye_Position[0], Lethal_Chest_Point[1] - Eye_Position[1], Lethal_Chest_Point[2] - Eye_Position[2] };
+
+							Vector_Normalize(Chest_Direction);
+
+							__int32 Chest_Group = 0;
+
+							__int8 Chest_Penetrated = 0;
+
+							float Chest_Damage = Autowall_Damage(Eye_Position, Chest_Direction, Local_Player, Weapon, Target->Self, &Chest_Group, &Chest_Penetrated);
+
+							if (Chest_Damage > 0.f && Chest_Group == 2)
+							{
+								Chest_Damage = Autowall_Apply_Armor(Chest_Damage, Chest_Group, Weapon, Target->Self);
+
+								if ((Chest_Penetrated == 0 || Chest_Damage >= Autowall_Required_Damage(Target->Self)) && Chest_Damage >= (float)Aim_Player_Data->Health)
+								{
+									Lethal_Chest_Found = 1;
+
+									Lethal_Chest_Damage = Chest_Damage;
+								}
+							}
+						}
+					}
+
+					// Lethal_Chest 2: the chest first when it kills (no head record search, no head point)
+
+					if (Lethal_Chest_Found == 1 && Interface_Lethal_Chest.Integer == 2)
+					{
+						Aim_Body = 1;
+
+						Lethal = 1;
+
+						Lethal_Damage = Lethal_Chest_Damage;
+
+						Byte_Manager::Copy_Bytes(1, Target_Origin, sizeof(Target_Origin), Lethal_Chest_Point);
+					}
 
 					// Lag records (Backtrack, Safe_Point): head points on his usable records, tested against
 					// the boxes of every resolver angle. Found: that point and that record's tick. Not found:
@@ -533,14 +517,58 @@ void Aimbot_Scan_And_Fire(Command_Structure* Command, void* Local_Player, void* 
                                     Aim_Player_Data->Network_Pitch, Aim_Player_Data->Movement_Context);
                                 float Pending[8]{}, Context_Pending[8]{};
                                 Bruteforce_Pending_Counts(Record_Number, Context, Pending, Context_Pending, Count);
+                                float Angle_Totals = 0.f;
+                                for (int I = 0; I < Count; ++I) Angle_Totals += Bruteforce_Angle_Shots[Record_Number][I];
+                                auto* Newest_Rec = Lag_Records_Count[Record_Number] > 0
+                                    ? &Lag_Records[Record_Number][Lag_Records_Newest[Record_Number]] : nullptr;
+                                int Head_Box = -1;
+                                if (Newest_Rec && Angle_Totals < 3.f && Aim_Player_Data->Memory_Tolerance == 0)
+                                {
+                                    for (int B = 0; B < Newest_Rec->Hitbox_Count; ++B)
+                                        if (Newest_Rec->Group[B] == 1) { Head_Box = B; break; }
+                                    const float Now_Wall = Global_Variables->Real_Time;
+                                    if (Head_Box >= 0 && (Now_Wall - Aim_Player_Data->Cold_Wall_Time >= 0.15f || Now_Wall < Aim_Player_Data->Cold_Wall_Time))
+                                    {
+                                        const float* E_Org = Newest_Rec->Origin;
+                                        const float Dx = E_Org[0] - Eye_Position[0], Dy = E_Org[1] - Eye_Position[1];
+                                        const float Len = __builtin_hypotf(Dx, Dy);
+                                        if (Len > 16.f)
+                                        {
+                                            Aim_Player_Data->Cold_Wall_Left[0] = -Dy / Len;
+                                            Aim_Player_Data->Cold_Wall_Left[1] = Dx / Len;
+                                            const float Z_Head = E_Org[2] + (Aim_Player_Data->Prediction_Ducked ? 46.f : 64.f);
+                                            float Left_Pt[3] = { E_Org[0] + Aim_Player_Data->Cold_Wall_Left[0] * 18.f, E_Org[1] + Aim_Player_Data->Cold_Wall_Left[1] * 18.f, Z_Head };
+                                            float Right_Pt[3] = { E_Org[0] - Aim_Player_Data->Cold_Wall_Left[0] * 18.f, E_Org[1] - Aim_Player_Data->Cold_Wall_Left[1] * 18.f, Z_Head };
+                                            Autowall_Trace_Structure Trace_L, Trace_R;
+                                            Autowall_Trace_Line_World(Eye_Position, Left_Pt, &Trace_L);
+                                            Autowall_Trace_Line_World(Eye_Position, Right_Pt, &Trace_R);
+                                            Aim_Player_Data->Cold_Wall_Side = (__int8)Resolver_Wall_Edge_Side(Trace_L.Fraction, Trace_R.Fraction);
+                                            Aim_Player_Data->Cold_Wall_Time = Now_Wall;
+                                        }
+                                    }
+                                }
                                 int Best = -1;
                                 float Best_Score = -1e30f;
                                 for (int Offset = 0; Offset < Count; ++Offset)
                                 {
                                     const int Candidate = (Lag_Records_Probe_Cursor[Record_Number] + Offset) % Count;
                                     if (Candidate == Record_Resolver) continue;
-                                    const float Score = Bruteforce_Resolver_Mean(Record_Number, Context, Aim_Player_Data->Yaw_State, Candidate)
+                                    float Score = Bruteforce_Resolver_Mean(Record_Number, Context, Aim_Player_Data->Yaw_State, Candidate)
                                         / (1.f + .5f * Pending[Candidate] + .5f * Context_Pending[Candidate]);
+                                    Score += Resolver_Jitter_Prior(Bruteforce_Angles[Candidate], Aim_Player_Data->Yaw_State,
+                                        Aim_Player_Data->Yaw_Flip_Streak, Aim_Player_Data->Yaw_Flip_Average,
+                                        Bruteforce_Angle_Shots[Record_Number][Candidate] + Pending[Candidate]);
+                                    if (Head_Box >= 0 && Newest_Rec && Candidate < Newest_Rec->Candidate_Count)
+                                    {
+                                        const float Cand_Head[3] = {
+                                            Newest_Rec->Matrix[Candidate][Head_Box][0][3],
+                                            Newest_Rec->Matrix[Candidate][Head_Box][1][3],
+                                            Newest_Rec->Matrix[Candidate][Head_Box][2][3]
+                                        };
+                                        Score += Resolver_Freestand_Cold_Prior(Cand_Head, Newest_Rec->Origin,
+                                            Aim_Player_Data->Cold_Wall_Left, Aim_Player_Data->Cold_Wall_Side,
+                                            Bruteforce_Angle_Shots[Record_Number][Candidate] + Pending[Candidate]);
+                                    }
                                     if (Score > Best_Score) { Best_Score = Score; Best = Candidate; }
                                 }
                                 int Probes = 0;
@@ -562,22 +590,6 @@ void Aimbot_Scan_And_Fire(Command_Structure* Command, void* Local_Player, void* 
                         }
                     }
 
-					if (Aim_Body == 1)
-					{
-						if (Lethal == 0)
-						{
-							// Stomach (closest to the root bone, so desync barely moves it), chest if there is none
-
-							if (Find_Group_Point(3, Target_Origin) == 0)
-							{
-								if (Find_Group_Point(2, Target_Origin) == 0)
-								{
-									Aim_Body = 0;
-								}
-							}
-						}
-					}
-
 					// Hitscan (needs Autowall): if the chosen point can't be hit, even through walls, scan stomach, chest
 					// and legs and take the one that does the most damage. Without it a blocked head means no shot at all.
 
@@ -585,7 +597,7 @@ void Aimbot_Scan_And_Fire(Command_Structure* Command, void* Local_Player, void* 
 
 					if (Interface_Autowall.Integer == 1 && Record_Found == 0)
 					{
-						auto Trace_Point = [&](float* Point, __int32* Group) -> float
+						auto Trace_Point = [&](float* Point, __int32* Group, __int8* Penetrated) -> float
 						{
 							float Scan_Direction[3] =
 							{
@@ -602,6 +614,8 @@ void Aimbot_Scan_And_Fire(Command_Structure* Command, void* Local_Player, void* 
 
 							float Scan_Damage = Autowall_Damage(Eye_Position, Scan_Direction, Local_Player, Weapon, Target->Self, Group, &Scan_Penetrated);
 
+							*Penetrated = Scan_Penetrated;
+
 							Scan_Damage = Autowall_Apply_Armor(Scan_Damage, *Group, Weapon, Target->Self);
 
 							if (Scan_Penetrated == 1)
@@ -615,10 +629,10 @@ void Aimbot_Scan_And_Fire(Command_Structure* Command, void* Local_Player, void* 
 							return Scan_Damage;
 						};
 
-                        struct Scan_Cache_Entry { float Point[3]; int Group; float Damage; };
+                        struct Scan_Cache_Entry { float Point[3]; int Group; float Damage; __int8 Penetrated; };
                         Scan_Cache_Entry Scan_Cache[24];
                         int Scan_Cache_Count = 0;
-                        auto Scan_Point = [&](float* Point, int* Group) -> float
+                        auto Scan_Point = [&](float* Point, int* Group, __int8* Penetrated = nullptr) -> float
                         {
                             for (int Index = 0; Index < Scan_Cache_Count; ++Index)
                             {
@@ -626,17 +640,21 @@ void Aimbot_Scan_And_Fire(Command_Structure* Command, void* Local_Player, void* 
                                 if (Cached.Point[0] == Point[0] && Cached.Point[1] == Point[1] && Cached.Point[2] == Point[2])
                                 {
                                     *Group = Cached.Group;
+                                    if (Penetrated) *Penetrated = Cached.Penetrated;
                                     return Cached.Damage;
                                 }
                             }
                             *Group = 0;
-                            float Damage = Trace_Point(Point, Group);
+                            __int8 Through_Wall = 0;
+                            float Damage = Trace_Point(Point, Group, &Through_Wall);
+                            if (Penetrated) *Penetrated = Through_Wall;
                             if (Scan_Cache_Count < 24)
                             {
                                 auto& Cached = Scan_Cache[Scan_Cache_Count++];
                                 for (int Axis = 0; Axis < 3; ++Axis) Cached.Point[Axis] = Point[Axis];
                                 Cached.Group = *Group;
                                 Cached.Damage = Damage;
+                                Cached.Penetrated = Through_Wall;
                             }
                             return Damage;
                         };
@@ -648,14 +666,7 @@ void Aimbot_Scan_And_Fire(Command_Structure* Command, void* Local_Player, void* 
 
 						if (Chosen_Damage > 0.f)
 						{
-							if (Aim_Body == 0)
-							{
-								Chosen_Ok = Chosen_Group == 1;
-							}
-							else
-							{
-								Chosen_Ok = Chosen_Group >= 2 && Chosen_Group <= 7;
-							}
+							Chosen_Ok = Aim_Body == 1 ? Chosen_Group == 2 && Chosen_Damage >= (float)Target_Health : Chosen_Group == 1;
 						}
 
 						if (Chosen_Ok == 0)
@@ -718,7 +729,9 @@ void Aimbot_Scan_And_Fire(Command_Structure* Command, void* Local_Player, void* 
 
 											__int32 Point_Group;
 
-											float Point_Damage = Scan_Point(World_Point, &Point_Group);
+											__int8 Point_Penetrated = 0;
+
+											float Point_Damage = Scan_Point(World_Point, &Point_Group, &Point_Penetrated);
 
 											if (Point_Group == 1)
 											{
@@ -727,6 +740,16 @@ void Aimbot_Scan_And_Fire(Command_Structure* Command, void* Local_Player, void* 
 													Best_Head_Damage = Point_Damage;
 
 													Byte_Manager::Copy_Bytes(1, Best_Head_Point, sizeof(Best_Head_Point), World_Point);
+												}
+
+												// r12.1: an open head point can't be beaten (faces come before corners, so it is also the
+												// most central one found); stop tracing the rest
+
+												if (Point_Damage > 0.f && Point_Penetrated == 0)
+												{
+													Point_Number = 14;
+
+													goto Head_Points_Label;
 												}
 											}
 
@@ -746,61 +769,18 @@ void Aimbot_Scan_And_Fire(Command_Structure* Command, void* Local_Player, void* 
 									}
 								}
 
-								// Headshot_Only: no body fallback, the target is skipped (Skip_Target is still 1)
+								// Head only: no body fallback. A head that can't be hit means no shot (Skip_Target is still 1),
+								// except r12.5 Lethal_Chest 1: a chest point that kills him.
 
-								if (Headshot_Only_Active() == 1)
+								if (Lethal_Chest_Found == 1 && Aim_Body == 0)
 								{
-									goto Hitscan_Done_Label;
-								}
-
-								static __int32 Scan_Groups[4] = { 3, 2, 6, 7 };
-
-								float Best_Damage = 0.f;
-
-								float Best_Point[3];
-
-								__int32 Group_Number = 0;
-
-								Scan_Groups_Label:
-								{
-									if (Group_Number != sizeof(Scan_Groups) / sizeof(Scan_Groups[0]) && Scan_Over_Limit() == 0)
-									{
-										float Scan_World[3];
-
-										if (Find_Group_Point(Scan_Groups[Group_Number], Scan_World) == 1)
-										{
-											__int32 Scan_Group;
-
-											float Scan_Damage = Scan_Point(Scan_World, &Scan_Group);
-
-											if (Scan_Group >= 2)
-											{
-												if (Scan_Group <= 7)
-												{
-													if (Scan_Damage > Best_Damage)
-													{
-														Best_Damage = Scan_Damage;
-
-														Byte_Manager::Copy_Bytes(1, Best_Point, sizeof(Best_Point), Scan_World);
-													}
-												}
-											}
-										}
-
-										Group_Number += 1;
-
-										goto Scan_Groups_Label;
-									}
-								}
-
-								if (Best_Damage > 0.f && (Aim_Body == 1 ||
-                                    (Interface_Body_Aim_Lethal.Integer == 1 && Aim_Player_Data->Health > 0 && Best_Damage >= Aim_Player_Data->Health)))
-								{
-									Byte_Manager::Copy_Bytes(1, Target_Origin, sizeof(Target_Origin), Best_Point);
-
 									Aim_Body = 1;
-                                    Lethal = Best_Damage >= Target_Health;
-                                    Lethal_Damage = Best_Damage;
+
+									Lethal = 1;
+
+									Lethal_Damage = Lethal_Chest_Damage;
+
+									Byte_Manager::Copy_Bytes(1, Target_Origin, sizeof(Target_Origin), Lethal_Chest_Point);
 
 									Skip_Target = 0;
 								}
@@ -876,7 +856,7 @@ void Aimbot_Scan_And_Fire(Command_Structure* Command, void* Local_Player, void* 
                             if (Record_Found)
                             { float Distance; Group = Lag_Records_First_Group(Record_Aim.Record, Record_Aim.Candidate, Eye_Position, Ray, &Distance); }
                             else Group = V7_Model_First_Group(Model, Bones, Eye_Position, Ray);
-                            return Aim_Body ? Group >= 2 && Group <= 7 : Group == 1;
+                            return Aim_Body ? Group == 2 : Group == 1;
                         };
                         Can_Shoot = V7_Spread.Allow(V7_Effective.Spread, V7_Spread_Amount,
                             V7_Forward, V7_Right, V7_Up, Intersects, Scan_Over_Limit);
@@ -888,13 +868,10 @@ void Aimbot_Scan_And_Fire(Command_Structure* Command, void* Local_Player, void* 
                         {
                             const float Selected_Angle = Record_Aim.Record->Candidate_Angle[Record_Aim.Candidate];
                             const float Previous_Angle = Aim_Player_Data->Memory_Tolerance != 0
-                                ? Aim_Player_Data->Memorized_Y : Bruteforce_Angles[Aim_Player_Data->Shots_Fired];
+                                ? Aim_Player_Data->Memorized_Y : Bruteforce_Angles[Aim_Player_Data->Shots_Fired % Bruteforce_Angles_Count];
                             if (Selected_Angle != Previous_Angle)
                                 Statistics_Log("RESOLVER PROBE -> #%d | selected %.1f instead of %.1f | record age %d | verified head ray",
                                     Record_Number, Selected_Angle, Previous_Angle, Record_Aim.Age);
-                            if (Aim_Player_Data->Memory_Tolerance != 0 && Aim_Player_Data->Memorized_Y != Selected_Angle)
-                                Aim_Player_Data->Memory_Tolerance = 0;
-                            Aim_Player_Data->Shots_Fired = Record_Aim.Candidate;
                         }
 						__int32 Shot_Tick = Record_Found == 1 ? Record_Tick(Record_Aim.Simulation_Time) : Target->Tick_Number;
 
@@ -1140,7 +1117,11 @@ void Aimbot_Scan_And_Fire(Command_Structure* Command, void* Local_Player, void* 
 
 			// He can't have been processed later than I saw him: under Age (or over a second) the clocks disagree
 
-			auto Timing = Prediction_Timing(Age, Elapsed_Server, Elapsed_Latency, Combat_Current_Timing.Server_Clock,
+			// r12.3: a stalled enemy's update time is only a server time when the snapshot clock checked out
+
+			const bool Update_Server_Timed = Candidate_Data->Sim_Stalled == 0 || Interface_Sim_Stall.Integer == 0 || Snapshot_Clock_Valid == 1;
+
+			auto Timing = Prediction_Timing(Age, Elapsed_Server, Elapsed_Latency, Combat_Current_Timing.Server_Clock && Update_Server_Timed,
                 std::hypot(Boost_Combat_Policy::Packet_Sigma_Net(Interval), Combat_Current_Timing.Jitter));
 			if (!Timing.Valid) { Rejected |= 128; continue; }
 			__int8 Server_Clock = Timing.Server_Clock;
@@ -1221,12 +1202,21 @@ void Aimbot_Scan_And_Fire(Command_Structure* Command, void* Local_Player, void* 
 
 			Player_Data_Structure* Extrapolated_Resolver_Data = Candidate_Data;
 
-			const bool Extrapolated_Resolver = Interface_Resolver_Extrapolated.Integer == 1 && Lead_Head == 1
+			const bool Extrapolated_Resolver = Interface_Resolver_Extrapolated.Integer >= 1 && Lead_Head == 1
 				&& Interface_Bruteforce.Integer == 1 && Extrapolated_Resolver_Data->Priority != -2 && Bruteforce_Angles_Count > 0;
+
+			const __int8 Extrapolated_Memorized = Extrapolated_Resolver && Interface_Resolver_Extrapolated.Integer == 1
+				&& Extrapolated_Resolver_Data->Memory_Tolerance != 0;
+
+			const __int32 Extrapolated_Index = !Extrapolated_Resolver ? 0
+				: (Interface_Resolver_Extrapolated.Integer >= 2 ? Bruteforce_Active_Extrapolated_Index(Candidate_Number)
+				: Extrapolated_Resolver_Data->Shots_Fired % Bruteforce_Angles_Count);
 
 			if (Extrapolated_Resolver)
 			{
+				Compute_Torso_Angle_Index_Override = Interface_Resolver_Extrapolated.Integer >= 2 ? Extrapolated_Index : -1;
 				Redirected_Compute_Torso_Rotation((void*)(*(unsigned __int32*)((unsigned __int32)Candidate.Self + 3968) - 148));
+				Compute_Torso_Angle_Index_Override = -1;
 			}
 
 			// Rebuilt at his current origin: a cached setup from before his last packet would put the head
@@ -1247,7 +1237,7 @@ void Aimbot_Scan_And_Fire(Command_Structure* Command, void* Local_Player, void* 
 
 			if (Lead_Head == 1)
 			{
-				if (Lag_Records_Head_Center(Candidate.Self, Bones, Aim_Point) == 0)
+				if (Lag_Records_Head_Point(Candidate.Self, Bones, Aim_Point, Interface_Aim_Height.Floating_Point) == 0)
 				{
 					Rejected |= 512;
 					continue;
@@ -1672,17 +1662,17 @@ void Aimbot_Scan_And_Fire(Command_Structure* Command, void* Local_Player, void* 
 
 			In_Attack = Command->Buttons |= 1;
 
-			// r7: the resolver angle these bones were built with (above). The angle isn't advanced at shot time as on the
+			// r7/r12: the resolver angle these bones were built with (above). The angle isn't advanced at shot time as on the
 			// record path; Statistics_Finalize_Shot moves it on a body hit and keeps it on a head hit.
 
-			const __int8 Extrapolated_Memorized = Extrapolated_Resolver && Extrapolated_Resolver_Data->Memory_Tolerance != 0;
-
 			const float Extrapolated_Angle = !Extrapolated_Resolver ? 0.f : Extrapolated_Memorized
-				? Extrapolated_Resolver_Data->Memorized_Y : Bruteforce_Angles[Extrapolated_Resolver_Data->Shots_Fired % Bruteforce_Angles_Count];
+				? Extrapolated_Resolver_Data->Memorized_Y : Bruteforce_Angles[Extrapolated_Index];
 
 	Statistics_Shot_Structure* Recorded_Shot = Statistics_Record_Shot(Candidate_Number, Lead_Head ^ 1, 0, 0.f, Extrapolated_Resolver ? 1 : 0, Extrapolated_Angle, Extrapolated_Memorized, Global_Variables->Time, Latency, Interpolation_Time, Global_Variables->Tick_Number - Candidate.Tick_Number, __builtin_sqrtf(Candidate.Distance), 0, 0.f, Candidate_Data->Health <= 0 ? 100 : Candidate_Data->Health);
 
 			Recorded_Shot->Extrapolated = 1;
+			if (Extrapolated_Resolver && !Extrapolated_Memorized)
+				Recorded_Shot->Angle_Index = Extrapolated_Index;
             if (Pose_Model_Active) Statistics_Log("POSE PREDICT -> #%d serial %d | %d timing hypotheses | %d yaw candidates | selected tick %d | yaw state %d | modeled head score %.1f%%",
                 Candidate_Number, Recorded_Shot->Serial, Pose_Model.Count, Pose_Model.Record->Candidate_Count,
                 Pose_Model.Ticks[Pose_Model.Selected], Pose_Model.Record->Yaw_State, Compensated_Pose_Score * 100.f);
@@ -1699,7 +1689,7 @@ void Aimbot_Scan_And_Fire(Command_Structure* Command, void* Local_Player, void* 
 
 			// Where he really was when this shot ran (PREDICT CHECK in the log, Post_Data_Update.hpp)
 
-			Prediction_Check_Add(Candidate_Number, Candidate_Data->Update_Simulation_Time, Candidate_Data->Update_Origin, Feet, Start_Velocity, Phase.Cycles, Cycle, Statistics_Server_Time, Global_Variables->Real_Time, Eye_Position, Direction, Aim_Point[2] - Render_Origin[2], (Distribution == 1 || Phase.Cycles != 0) ? Lead_Calibration_Ticks : 0.f, Recorded_Shot->Serial);
+			Prediction_Check_Add(Candidate_Number, Candidate_Data->Update_Simulation_Time, Candidate_Data->Update_Origin, Feet, Start_Velocity, Phase.Cycles, Cycle, Combat_Current_Timing.Execution_Time, Global_Variables->Real_Time, Eye_Position, Direction, Aim_Point[2] - Render_Origin[2], (Distribution == 1 || Phase.Cycles != 0) ? Lead_Calibration_Ticks : 0.f, Recorded_Shot->Serial);
 
 			// What the prediction assumed, next to the MY SHOT line, so the next log can tell timing
 			// errors from path errors

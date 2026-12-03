@@ -132,6 +132,12 @@ void Pitch_Arm_Learn(__int32 Target, float Network_Pitch, float Used_Pitch, __in
 		return;
 	}
 
+	if (Interface_Pitch_Arm_Decay.Integer == 1)
+	{
+		Player_Data->Pitch_Slot_Heads[Slot] *= 0.85f;
+		Player_Data->Pitch_Slot_Bodies[Slot] *= 0.85f;
+	}
+
 	if (Hitgroup == 1)
 	{
 		Player_Data->Pitch_Slot_Heads[Slot] += 1.f;
@@ -141,7 +147,10 @@ void Pitch_Arm_Learn(__int32 Target, float Network_Pitch, float Used_Pitch, __in
 		Player_Data->Pitch_Slot_Bodies[Slot] += 1.f;
 	}
 
-	if (Player_Data->Pitch_Slot_Bodies[Slot] < 3.f || Player_Data->Pitch_Slot_Heads[Slot] * 3.f >= Player_Data->Pitch_Slot_Bodies[Slot])
+	const float Switch_Body_Min = Interface_Pitch_Arm_Decay.Integer == 1 ? 2.5f : 3.f;
+	const float Switch_Ratio = Interface_Pitch_Arm_Decay.Integer == 1 ? 2.5f : 3.f;
+
+	if (Player_Data->Pitch_Slot_Bodies[Slot] < Switch_Body_Min || Player_Data->Pitch_Slot_Heads[Slot] * Switch_Ratio >= Player_Data->Pitch_Slot_Bodies[Slot])
 	{
 		// r10 (Pitch_Memory): what this slot has, under his name
 

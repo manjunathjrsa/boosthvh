@@ -81,6 +81,30 @@ int main()
         assert(down > 179.99f && down < 180.f);
         assert(std::fabs(down - wrapped) < step);
         assert((int)(down / 360.f * 2048.f) == 1023);
+        // r12: 88.99 pitch key matching (for Extra / RNB style -271/+89 senders)
+        assert(Pitch_Key_Matches(88.99f, 89.0f));
+        assert(Pitch_Key_Matches(88.99f, 88.81f));
+    }
+    // Phase 2 Resolver helpers: anti-jitter & wall-edge freestanding prior
+    {
+        int Streak = 0;
+        float Avg = 0.f;
+        Resolver_Update_Jitter(1, 90.f, Streak, Avg);
+        Resolver_Update_Jitter(1, -90.f, Streak, Avg);
+        assert(Streak == 2 && Avg > 80.f);
+        assert(Resolver_Jitter_Prior(0.f, 1, Streak, Avg, 0.f) > Resolver_Jitter_Prior(40.f, 1, Streak, Avg, 0.f));
+        assert(Resolver_Jitter_Prior(40.f, 1, Streak, Avg, 0.f) > Resolver_Jitter_Prior(135.f, 1, Streak, Avg, 0.f));
+        assert(Resolver_Jitter_Prior(0.f, 1, Streak, Avg, 3.f) == 0.f);
+
+        assert(Resolver_Wall_Edge_Side(0.45f, 1.0f) == 1);
+        assert(Resolver_Wall_Edge_Side(1.0f, 0.50f) == -1);
+        assert(Resolver_Wall_Edge_Side(0.99f, 1.0f) == 0);
+        const float Enemy_Center[3] = { 0.f, 0.f, 0.f };
+        const float Left_Dir[2] = { 1.f, 0.f };
+        const float Cand_Left[3] = { 10.f, 0.f, 64.f };
+        const float Cand_Right[3] = { -10.f, 0.f, 64.f };
+        assert(Resolver_Freestand_Cold_Prior(Cand_Left, Enemy_Center, Left_Dir, 1, 0.f) > 0.f);
+        assert(Resolver_Freestand_Cold_Prior(Cand_Right, Enemy_Center, Left_Dir, 1, 0.f) == 0.f);
     }
     std::puts("Combat angle regressions passed");
 }

@@ -1,12 +1,15 @@
 void* Original_Shutdown_Caller;
 
 void Menu_Release_Mouse();
+void Visuals_Reset_All();
 
 void __thiscall Redirected_Shutdown(void* Unknown_Parameter, char* Reason)
 {
 	// Disconnect (also on quit, before the config is written): never leave cl_mouseenable 0 behind
 
 	Menu_Release_Mouse();
+
+	Visuals_Reset_All();
 
 	// Disconnect: the next map loads its own world materials (see Precache.hpp)
 

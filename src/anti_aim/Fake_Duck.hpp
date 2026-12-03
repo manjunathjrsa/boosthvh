@@ -1,8 +1,8 @@
 #pragma once
 
 // Fake_Duck: changes my duck state so the hitboxes the server traces his bullets against are not the ones his
-// resolver aimed at. 0 off, 1 while Fake_Duck_Key is held (default 17, Ctrl: it replaces the game's own duck while
-// held), 2 always in the air and on the ground while the key is held.
+// resolver aimed at. 0 off, 1 while Fake_Duck_Key is held (default Left Ctrl).
+// The old value 2 also uses hold behavior for saved configurations.
 //
 // Why not CS:GO's fake duck: there the duck amount is a networked blend, so choked commands can stand while the sent
 // one looks ducked. Here other players see me crouched only by FL_DUCKING (m_fFlags +0x2B4, bit 2), which on the
@@ -45,6 +45,9 @@ __int8 Fake_Duck_Key_Down()
 
 	__int32 Key = Interface_Fake_Duck_Key.Integer;
 
+    // Earlier profiles used generic Ctrl. Keep that binding on Left Ctrl.
+    if (Key == VK_CONTROL) Key = VK_LCONTROL;
+
 	if (Key <= 0 || Key > 254)
 	{
 		return 0;
@@ -59,19 +62,7 @@ __int8 Fake_Duck_Key_Down()
 
 __int8 Fake_Duck_Decide_State(__int8 Key_Down, __int8 On_Ground, __int32 Flags, __int32 Choked_Commands, float Real_Time, float Interval)
 {
-	if (Interface_Fake_Duck.Integer == 0)
-	{
-		return -1;
-	}
-
-	__int8 Active = Key_Down;
-
-	if (Active == 0)
-	{
-		Active = Interface_Fake_Duck.Integer == 2 && On_Ground == 0;
-	}
-
-	if (Active == 0)
+	if (Interface_Fake_Duck.Integer == 0 || Key_Down == 0)
 	{
 		return -1;
 	}

@@ -349,5 +349,100 @@ int main()
         Check(!Pitch.Use_Down(7) && Pitch.Recent_Heads(7, false) == 0, "reset on connect");
     }
 
-    std::puts("Classic anti-aim regressions passed: old-source parity on 90,000+ commands, standing/moving/slow/minimum groups, mirrored side, direction fallback");
+    // r12 Classic_Mid_Choke_Cap, Classic_Ground_Jitter_Offset, Choose_Group, Classic_Pitch_Mix
+    {
+        for (unsigned int draw = 0; draw < 16; ++draw)
+        {
+            const int Ground_Cap = Classic_Mid_Choke_Cap(250.f, 0.01f, 2, 21, draw);
+            Check(Ground_Cap >= 4 && Ground_Cap <= 7, "ground speed uses short 4-7 tick fakelag");
+            const int Stand_Cap = Classic_Mid_Choke_Cap(0.f, 0.01f, 2, 21, draw);
+            Check(Stand_Cap >= 4 && Stand_Cap <= 7, "standing uses short 4-7 tick fakelag");
+            const int Fast_Cap = Classic_Mid_Choke_Cap(400.f, 0.01f, 2, 21, draw);
+            Check(Fast_Cap == 21, "fast speed keeps 21-tick cap to break lagcomp");
+        }
+        Check(Classic_Ground_Jitter_Offset(0u, false, 28.f) == 0.f, "no ground jitter when lagcomp broken");
+        int Pos_Jit = 0, Neg_Jit = 0;
+        for (unsigned int draw = 0; draw < 64; ++draw)
+        {
+            const float j = Classic_Ground_Jitter_Offset(draw, true, 28.f);
+            Check(std::fabs(j) >= 12.f && std::fabs(j) <= 28.5f, "ground jitter stays within configured band");
+            if (j > 0.f) ++Pos_Jit; else ++Neg_Jit;
+        }
+        Check(Pos_Jit > 0 && Neg_Jit > 0, "ground jitter explores both signs");
+
+        Classic_Side_Learner Side;
+        for (int i = 0; i < 30; ++i) Side.Observe(4, 1.f, true);
+        int Plus = 0, Minus = 0;
+        std::mt19937 Rng(99);
+        for (int i = 0; i < 400; ++i)
+        {
+            const float s = Side.Choose_Group(4, -1.f, true, Rng());
+            if (s > 0.f) ++Plus; else ++Minus;
+        }
+        Check(Minus > Plus && Plus >= 80, "intact-lagcomp side mixing favors safer side while keeping >=25% mix");
+
+        Classic_Pitch_Learner Mix;
+        for (int i = 0; i < 50; ++i) Check(!Mix.Pick_For_Group(9, true, Rng()), "never-hit shooter stays up");
+        Check(Mix.Observe(9, false, true, true), "Fast_Adapt switches immediately on first head hit");
+        Check(Mix.Use_Down(9), "switched to down after first head hit");
+        int Up_Count = 0, Down_Count = 0;
+        for (int i = 0; i < 400; ++i)
+        {
+            if (Mix.Pick_For_Group(9, true, Rng())) ++Down_Count; else ++Up_Count;
+        }
+        Check(Up_Count >= 80 && Down_Count >= 80, "once shooter lands a head hit, per-group mixing uses both up and down");
+
+        int Zero_Center = 0, Non_Zero = 0;
+        for (unsigned int G = 0; G < 200; ++G)
+        {
+            const float J3 = Classic_Three_Way_Jitter_Offset(G, Rng(), true, 30.f);
+            Check(std::fabs(J3) <= 30.5f, "3-way jitter stays bounded");
+            if (J3 == 0.f) ++Zero_Center; else ++Non_Zero;
+        }
+        Check(Zero_Center >= 25 && Non_Zero >= 100, "3-way jitter mixes center 0 and outer offsets");
+        Check(Classic_Three_Way_Jitter_Offset(0u, 0u, false, 30.f) == 0.f, "3-way jitter off when lagcomp broken");
+
+        // Hardened zero-shot pitch mix activates for priority threats or once any opponent landed a head hit
+        Classic_Pitch_Learner Hardened;
+        Check(!Hardened.Any_Head_Seen(), "initially no head seen");
+        Check(!Hardened.Pick_For_Group_Hardened(3, true, false, Rng()), "non-priority cold target starts up");
+        int Pri_Up = 0, Pri_Down = 0;
+        for (int i = 0; i < 200; ++i)
+        {
+            if (Hardened.Pick_For_Group_Hardened(3, true, true, Rng())) ++Pri_Down; else ++Pri_Up;
+        }
+        Check(Pri_Up >= 50 && Pri_Down >= 50, "priority threat gets immediate up/down mixing from shot 0");
+        Hardened.Observe(4, false, true, true);
+        Check(Hardened.Any_Head_Seen(), "any head hit activates session-wide pitch entropy");
+        int Sess_Up = 0, Sess_Down = 0;
+        for (int i = 0; i < 200; ++i)
+        {
+            if (Hardened.Pick_For_Group_Hardened(5, true, false, Rng())) ++Sess_Down; else ++Sess_Up;
+        }
+        Check(Sess_Up >= 50 && Sess_Down >= 50, "once any shooter hits head, other targets mix immediately too");
+    }
+
+    // r12.1: with ground jitter the side learner counts the choked desync side drawn for the group (the side
+    // Choose_Group draws), not the fixed sent side; without it, the classic side as before
+    {
+        Check(Classic_Feedback_Side(false, 1.f, -1.f) == -1.f, "no ground jitter: the classic side is counted");
+        Check(Classic_Feedback_Side(true, 1.f, -1.f) == 1.f && Classic_Feedback_Side(true, -1.f, 1.f) == -1.f,
+            "ground jitter: the drawn desync side is counted, not the sent side");
+        Check(Classic_Feedback_Side(true, 0.f, -1.f) == -1.f, "ground jitter without a drawn side falls back to the classic side");
+
+        // Feeding the drawn side back makes Choose_Group prefer the side he misses: he hits the head only on +1
+        Classic_Side_Learner Learner;
+        unsigned int State = 12345u;
+        auto Rng = [&]() { State = State * 1664525u + 1013904223u; return State; };
+        for (int Shot = 0; Shot < 200; ++Shot)
+        {
+            const float Drawn = Learner.Choose_Group(3, -1.f, true, Rng());
+            Learner.Observe(3, Classic_Feedback_Side(true, Drawn, -1.f), Drawn > 0.f && Shot % 3 == 0);
+        }
+        int Plus = 0;
+        for (int Group = 0; Group < 1000; ++Group) Plus += Learner.Choose_Group(3, -1.f, true, Rng()) > 0.f;
+        Check(Plus < 400, "learned from the drawn side, groups lean to the side he misses");
+    }
+
+    std::puts("Classic anti-aim regressions passed: old-source parity on 90,000+ commands, standing/moving/slow/minimum groups, mirrored side, direction fallback, r12 mid-choke & mixing, r12.1 feedback side");
 }

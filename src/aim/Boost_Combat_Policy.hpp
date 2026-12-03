@@ -154,12 +154,26 @@ namespace Boost_Combat_Policy
 		return !Body_Aim && Damaged;
 	}
 
-	inline float Resolver_Score(float Global_Shots, float Global_Hits, float Context_Shots, float Context_Hits, float Context_Total)
+	// r12.5 (Resolver_Angle_Prior): the head-hit chance an angle starts with before he was shot at it. Record shots,
+	// r7-r12.4 logs, by resolver angle: 0: 21.4% (514), 45: 20.7% (416), -45: 26.1% (23), 90: 14.7% (525), -90: 14.4%
+	// (514), 135: 11.6% (584), -135: 7.1% (14). A flat 50% made every untried angle look better than a tried one, so after
+	// one miss all of them were tried in list order (0, 90, 45, ...) before the evidence counted. 0.5 is the old prior.
+	inline float Resolver_Angle_Prior(float Angle)
+	{
+		const float Size = std::fabs(std::remainder(Angle, 360.f));
+
+		if (Size <= 22.5f) return 0.214f;
+		if (Size <= 67.5f) return 0.207f;
+		if (Size <= 112.5f) return 0.145f;
+		return 0.116f;
+	}
+
+	inline float Resolver_Score(float Global_Shots, float Global_Hits, float Context_Shots, float Context_Hits, float Context_Total, float Prior = 0.5f)
 	{
 		// The global result is a four-shot empirical Bayes prior for this choke
 		// context.  The smaller exploration term still samples unknown angles but
 		// stops repeatedly spending shots on a clearly losing one.
-		float Global_Mean = (Global_Hits + 1.f) / (Global_Shots + 2.f);
+		float Global_Mean = (Global_Hits + 2.f * Prior) / (Global_Shots + 2.f);
 		float Mean = (Context_Hits + Global_Mean * 4.f) / (Context_Shots + 4.f);
 		float Explore = 0.16f * std::sqrt(std::log(Context_Total + 2.f) / (Context_Shots + 1.f));
 		return Mean + Explore;
@@ -246,9 +260,9 @@ namespace Boost_Combat_Policy
 	// The posterior head-hit rate of one resolver angle (Resolver_Score without the exploration term): what the safe
 	// point weighting uses as the belief that this angle is his real one.
 
-	inline float Resolver_Mean(float Global_Shots, float Global_Hits, float Context_Shots, float Context_Hits)
+	inline float Resolver_Mean(float Global_Shots, float Global_Hits, float Context_Shots, float Context_Hits, float Prior = 0.5f)
 	{
-		float Global_Mean = (Global_Hits + 1.f) / (Global_Shots + 2.f);
+		float Global_Mean = (Global_Hits + 2.f * Prior) / (Global_Shots + 2.f);
 
 		return (Context_Hits + Global_Mean * 4.f) / (Context_Shots + 4.f);
 	}

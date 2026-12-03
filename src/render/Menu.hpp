@@ -38,13 +38,11 @@ Menu_Item_Structure Menu_Items[] =
 {
     {0,L"Minimum wall damage",&Interface_Autowall_Minimum_Damage,1,0,200,1,nullptr},
     {0,L"Point scale",&Interface_Hitscan_Point_Scale,1,0,1,.05f,nullptr},
-    {0,L"Lethal body fallback",&Interface_Body_Aim_Lethal,0,0,1,1,nullptr},
     {0,L"Grounded auto-stop",&Interface_V7_Auto_Stop,0,0,1,1,nullptr},
     {0,L"Auto-scope",&Interface_V7_Auto_Scope,0,0,1,1,nullptr},
     {0,L"Auto-peek key",&Interface_V7_Auto_Peek_Key,5,0,255,1,nullptr},
     {0,L"Damage override key",&Interface_V7_Damage_Key,5,0,255,1,nullptr},
     {0,L"Override damage",&Interface_V7_Override_Damage,1,0,200,1,nullptr},
-    {0,L"Body override key",&Interface_V7_Body_Key,5,0,255,1,nullptr},
     {0,L"Spread sampling minimum",&Interface_V7_Spread_Minimum,1,0,1,.05f,nullptr},
     {0,L"Weapon editor",&Interface_V7_Weapon_Edit,4,0,31,1,nullptr},
     {0,L"Enable weapon overrides",&V7_Weapons[0].Enabled,0,0,1,1,nullptr,0,1},
@@ -55,18 +53,22 @@ Menu_Item_Structure Menu_Items[] =
     {0,L"Weapon auto-stop",&V7_Weapons[0].Stop,1,-1,1,1,nullptr,0,6},
     {0,L"Weapon auto-scope",&V7_Weapons[0].Scope,1,-1,1,1,nullptr,0,7},
     {1,L"Adaptive resolver",&Interface_Bruteforce_Adaptive,0,0,1,1,nullptr},
-    {1,L"Server damage policy",&Interface_Headshot_Only,4,0,2,1,nullptr},
     {1,L"Backtracking",&Interface_Backtrack,0,0,1,1,nullptr},
     {1,L"Safe point coverage",&Interface_Safe_Point,4,0,2,1,nullptr},
     {1,L"Resolve pitch",&Interface_Resolve_Pitch,0,0,1,1,nullptr},
     {1,L"Keep learned pitch through round starts",&Interface_Pitch_Arm_Keep,0,0,1,1,nullptr},
     {1,L"Pitch evidence from close extrapolated passes",&Interface_Pitch_Close_Pass,0,0,1,1,nullptr},
     {1,L"Remember fake pitch per player",&Interface_Pitch_Memory,0,0,1,1,nullptr},
+    {1,L"Pitch-arm decay & 88.99 memory",&Interface_Pitch_Arm_Decay,0,0,1,1,nullptr},
     {1,L"Pitch evidence through walls",&Interface_Pitch_Wall_Feedback,0,0,1,1,nullptr},
     {1,L"No-choke hint",&Interface_Resolver_No_Choke,0,0,1,1,nullptr},
     {1,L"On-shot hint",&Interface_Resolver_On_Shot,0,0,1,1,nullptr},
     {1,L"Pose-aware prediction",&Interface_Prediction_Poses,0,0,1,1,nullptr},
-    {1,L"Resolver learns from extrapolated shots",&Interface_Resolver_Extrapolated,0,0,1,1,nullptr},
+    {1,L"Resolver learns from extrapolated shots",&Interface_Resolver_Extrapolated,4,0,2,1,nullptr},
+    {1,L"Shoot enemies with a frozen sim time",&Interface_Sim_Stall,0,0,1,1,nullptr},
+    {1,L"Hold shot until lag comp breaks (ticks)",&Interface_Shot_Break_Hold,1,0,8,1,nullptr},
+    {1,L"Lethal chest (0 off, 1 fallback, 2 first)",&Interface_Lethal_Chest,1,0,2,1,nullptr},
+    {1,L"Resolver angle prior from logs",&Interface_Resolver_Angle_Prior,0,0,1,1,nullptr},
     {1,L"Packet-phase confidence",&Interface_Extrapolate_Minimum_Confidence,1,0,1,.01f,nullptr},
     {1,L"Predicted head score",&Interface_Extrapolate_Minimum_Hit,1,0,1,.01f,nullptr},
     {1,L"View resolver statistics",nullptr,2,0,0,0,Get_Statistics},
@@ -74,6 +76,10 @@ Menu_Item_Structure Menu_Items[] =
     {2,L"Classic AA (old Segregation)",&Interface_Anti_Aim_Classic,0,0,1,1,nullptr},
     {2,L"Classic: fake-up pitch (-180)",&Interface_Classic_Fake_Up,0,0,1,1,nullptr},
     {2,L"Classic: learn pitch per enemy (up/down)",&Interface_Classic_Pitch_Learner,0,0,1,1,nullptr},
+    {2,L"Classic: per-group pitch mix (179.91)",&Interface_Classic_Pitch_Mix,0,0,1,1,nullptr},
+    {2,L"Classic: ground yaw jitter & desync",&Interface_Classic_Ground_Jitter,0,0,1,1,nullptr},
+    {2,L"Classic: short ground fakelag (4-7)",&Interface_Classic_Mid_Choke,0,0,1,1,nullptr},
+    {2,L"Classic: send early before a peek",&Interface_Classic_Peek_Send,0,0,1,1,nullptr},
     {2,L"Classic side (0 fixed, 1 flip, 2 learn)",&Interface_Anti_Aim_Classic_Flip,1,0,2,1,nullptr},
     {2,L"AA with no enemy sent (last seen, then view)",&Interface_Anti_Aim_Always,0,0,1,1,nullptr},
     {2,L"Pitch",&Interface_Angle_X,1,-180,180,1,nullptr},
@@ -89,7 +95,8 @@ Menu_Item_Structure Menu_Items[] =
     {2,L"Global desync maximum",&Interface_Desync_Maximum,1,0,90,1,nullptr},
     {2,L"Freestanding",&Interface_Freestanding,0,0,1,1,nullptr},
     {2,L"Pose break",&Interface_Pose_Break,4,0,3,1,nullptr},
-    {2,L"Fake duck",&Interface_Fake_Duck,4,0,2,1,nullptr},
+    {2,L"Fake duck",&Interface_Fake_Duck,4,0,1,1,nullptr},
+    {2,L"Fake duck key",&Interface_Fake_Duck_Key,5,0,254,1,nullptr},
     {2,L"Manual left key",&Interface_V7_Left_Key,5,0,255,1,nullptr},
     {2,L"Manual right key",&Interface_V7_Right_Key,5,0,255,1,nullptr},
     {2,L"Manual back key",&Interface_V7_Back_Key,5,0,255,1,nullptr},
@@ -110,7 +117,7 @@ Menu_Item_Structure Menu_Items[] =
     {4,L"Lag exploit",&Interface_Lag_Exploit,0,0,1,1,nullptr},
     {4,L"Log capability status",nullptr,2,0,0,0,V7_Print_Shift},
     {5,L"ESP",&Interface_ESP,0,0,1,1,nullptr},
-    {5,L"Watermark and telemetry",&Interface_Hud,0,0,1,1,nullptr},
+    {5,L"Watermark",&Interface_Hud,0,0,1,1,nullptr},
     {5,L"Player chams",&Interface_Player_Chams,0,0,1,1,Precache_Apply_All},
     {5,L"Wall opacity",&Interface_Wall_Alpha,1,0,1,.05f,Precache_Apply_All},
     {5,L"World tint",&Interface_Wall_Tint,3,0,0,0,Precache_Apply_All},
@@ -884,8 +891,75 @@ void Menu_Draw()
 	Menu_Render(Page, Page_Items, Page_Item_Count, Rows[Page], Menu_X, Menu_Y, Cursor);
 }
 
-// Hud: a watermark in the top right corner (name, frames per second, latency, tick rate) and a telemetry panel on the
-// left with what the aimbot is doing. Drawn with the menu, so while alive with a weapon.
+void Menu_Draw_Active_Binds(const Midnight::Canvas& Ui, int Left, int Top, int Right, int Screen_Height,
+	const Global_Variables_Structure& Globals)
+{
+	if (!V7_Utility_Input_Allowed()) return;
+
+	const bool Toggle = Interface_V7_Bind_Toggle.Integer != 0;
+	auto Matches = [Toggle](const V7_Bind& Bind, const Interface_Structure& Setting) {
+		return Bind.Key == Setting.Integer && Bind.Toggle == Toggle;
+	};
+	bool Third_Person = false;
+	V7_Utility_Camera_State(Third_Person);
+	const bool Duck_Active = Interface_Fake_Duck.Integer != 0 && Fake_Duck_Last >= 0.f
+		&& Globals.Real_Time >= Fake_Duck_Last && Globals.Real_Time - Fake_Duck_Last <= 0.1f && Fake_Duck_Key_Down();
+
+	struct Bind_Row { const wchar_t* Name; int Key; bool Active; };
+	const Bind_Row Rows[] = {
+		{V7_Peek.Returning ? L"Auto-peek return" : L"Auto-peek", Interface_V7_Auto_Peek_Key.Integer,
+			V7_Peek.Anchored && V7_Peek_Bind.Key == Interface_V7_Auto_Peek_Key.Integer},
+		{L"Damage override", Interface_V7_Damage_Key.Integer, V7_Damage_Active && Matches(V7_Damage_Bind, Interface_V7_Damage_Key)},
+		{L"Manual left", Interface_V7_Left_Key.Integer, V7_Manual_Direction == 1 && Matches(V7_Left_Bind, Interface_V7_Left_Key)},
+		{L"Manual right", Interface_V7_Right_Key.Integer, V7_Manual_Direction == 2 && Matches(V7_Right_Bind, Interface_V7_Right_Key)},
+		{L"Manual back", Interface_V7_Back_Key.Integer, V7_Manual_Direction == 3 && Matches(V7_Back_Bind, Interface_V7_Back_Key)},
+		{L"Invert side", Interface_V7_Invert_Key.Integer, V7_Invert && Matches(V7_Invert_Bind, Interface_V7_Invert_Key)},
+		{L"Circle strafe", Interface_Circle_Strafe_Key.Integer, Circle_Strafe_Was_Down && Interface_Circle_Strafe.Integer != 0},
+		{L"Bhop strafe", -1, Bhop_Strafe.Active},
+		{L"Fake duck", Interface_Fake_Duck_Key.Integer, Duck_Active},
+		{L"Third person", 'V', Third_Person},
+		{L"Cmdrate request", 'P', V7_Utility.Rate_Pending}
+	};
+
+	constexpr int Row_Height = 21;
+	constexpr int Header_Height = 28;
+	const int Available = Screen_Height - Top - Header_Height - 12;
+	if (Available < Row_Height || Right - Left < 130) return;
+
+	const auto Displayed = [](const Bind_Row& Row) {
+		return Row.Active && (Row.Key == -1 || (Row.Key > 0 && Row.Key <= 255));
+	};
+	int Count = 0;
+	for (const auto& Row : Rows) Count += Displayed(Row);
+	Count = (std::min)(Count, Available / Row_Height);
+	if (Count == 0) return;
+
+	const int Bottom = Top + Header_Height + Count * Row_Height + 5;
+	Ui.Round(Left, Top, Right, Bottom, 6, Midnight::Border);
+	Ui.Round(Left + 1, Top + 1, Right - 1, Bottom - 1, 5, Midnight::Surface);
+	Ui.Label(L"Active binds", Left + 11, Top + 6, Midnight::Text);
+	Ui.Rect(Left + 10, Top + 24, Right - 10, Top + 25, Midnight::Border);
+
+	int Y = Top + Header_Height;
+	for (const auto& Row : Rows)
+	{
+		if (!Displayed(Row)) continue;
+		wchar_t Key[64];
+		if (Row.Key == -1) wcscpy_s(Key, L"Jump");
+		else Menu_Key_Name(Row.Key, Key);
+		const int Key_Width = (std::min)({Ui.Width(Key, 1), 82, Right - Left - 95});
+		const int Key_Right = Right - 10;
+		const int Key_Left = Key_Right - Key_Width - 14;
+		Ui.Rect(Left + 11, Y + 8, Left + 14, Y + 11, Midnight::Accent);
+		Ui.Label(Row.Name, Left + 21, Y + 2, Midnight::Text, 0, Key_Left - Left - 27);
+		Ui.Round(Key_Left, Y, Key_Right, Y + 18, 4, Midnight::Card);
+		Ui.Label(Key, Key_Left + 7, Y + 2, Midnight::Accent, 1, Key_Width);
+		Y += Row_Height;
+		if (--Count == 0) break;
+	}
+}
+
+// Drawn from Paint_Traverse, with the crosshair as the fallback.
 
 void Menu_Draw_Hud()
 {
@@ -901,57 +975,19 @@ void Menu_Draw_Hud()
 		return;
 	}
 
-	void* Surface = *(void**)608279384;
-
-	auto Method = [&](unsigned __int32 Offset) -> unsigned __int32
-	{
-		return *(unsigned __int32*)Surface + Offset;
-	};
-
-	using Set_Text_Font_Type = void(__thiscall**)(void* Surface, unsigned __int32 Font);
-
-	using Set_Text_Color_Type = void(__thiscall**)(void* Surface, __int32 Red, __int32 Green, __int32 Blue, __int32 Alpha);
-
-	using Set_Text_Position_Type = void(__thiscall**)(void* Surface, __int32 X, __int32 Y);
-
-	using Print_Text_Type = void(__thiscall**)(void* Surface, const wchar_t* Text, __int32 Length, __int32 Draw_Type);
-
-	Midnight::Canvas Hud_Theme;
-	unsigned __int32 Font = Hud_Theme.Font();
-
-	auto Panel = [&](__int32 X0, __int32 Y0, __int32 X1, __int32 Y1) -> void
-	{
-        // HUD panels redraw every frame; keep glass/shadows on the open menu.
-        Hud_Theme.Rect(X0, Y0, X1, Y1, Midnight::Border);
-        Hud_Theme.Rect(X0 + 1, Y0 + 1, X1 - 1, Y1 - 1, Midnight::Surface);
-        Hud_Theme.Rect(X0 + 1, Y0 + 1, X1 - 1, Y0 + 2, {147, 163, 219, 60});
-	};
-
-    auto Text_Width = [&](const wchar_t* Text) -> int
-    {
-        return Hud_Theme.Width(Text);
-    };
-
-	auto Text = [&](const wchar_t* Text, __int32 X, __int32 Y, __int32 Red, __int32 Green, __int32 Blue) -> void
-	{
-		(*Set_Text_Font_Type(Method(0x44)))(Surface, Font);
-
-		(*Set_Text_Color_Type(Method(0x4C)))(Surface, Red, Green, Blue, 255);
-
-		(*Set_Text_Position_Type(Method(0x50)))(Surface, X, Y);
-
-		(*Print_Text_Type(Method(0x58)))(Surface, Text, (__int32)wcslen(Text), 0);
-	};
+	const Midnight::Canvas Ui;
+	if (!Ui.Surface) return;
 
 	using Get_Screen_Size_Type = __int32(__cdecl*)(__int32* Width, __int32* Height);
 
-	__int32 Screen_Width;
-
-	__int32 Screen_Height;
+	__int32 Screen_Width = 0;
+	__int32 Screen_Height = 0;
 
 	Get_Screen_Size_Type(605442480)(&Screen_Width, &Screen_Height);
+	if (Screen_Width < 96 || Screen_Height < 46) return;
 
 	Global_Variables_Structure* Global_Variables = *(Global_Variables_Structure**)607726732;
+	if (!Global_Variables) return;
 
 	// Frames per second, smoothed so the number can be read
 
@@ -975,112 +1011,19 @@ void Menu_Draw_Hud()
     static float Next_Watermark = -100.f;
     if (Global_Variables->Real_Time >= Next_Watermark || Global_Variables->Real_Time < Next_Watermark - .1f)
     {
-        swprintf_s(Line, L"COMPITATOR V7.6.1 |   %.0f fps   |   %.0f ms   |   %.0f tick", Frame_Time > 0.f ? 1.f / Frame_Time : 0.f, Latency * 1000.f, 1.f / Global_Variables->Interval_Per_Tick);
-        Wide = Text_Width(Line);
+        const float Tick_Rate = Global_Variables->Interval_Per_Tick > 0.f ? 1.f / Global_Variables->Interval_Per_Tick : 0.f;
+        swprintf_s(Line, L"COMPITATOR WARE V7.6.1  |  %.0f fps  |  %.0f ms  |  %.0f tick", Frame_Time > 0.f ? 1.f / Frame_Time : 0.f, Latency * 1000.f, Tick_Rate);
+        Wide = Ui.Width(Line);
         Next_Watermark = Global_Variables->Real_Time + .05f;
     }
 
-	Panel(Screen_Width - Wide - 34, 12, Screen_Width - 12, 36);
+	const int Right = Screen_Width - 12;
+	const int Left = (std::max)(12, Right - (std::max)(Wide + 30, 220));
+	Ui.Round(Left, 12, Right, 40, 6, Midnight::Border);
+	Ui.Round(Left + 1, 13, Right - 1, 39, 5, Midnight::Surface);
+	Ui.Rect(Left + 7, 20, Left + 9, 32, Midnight::Accent);
+	Ui.Label(Line, Left + 15, 17, Midnight::Text, 0, Right - Left - 24);
 
-	Text(Line, Screen_Width - Wide - 23, 17, 234, 237, 245);
-
-	// Telemetry
-
-    constexpr int Hud_Lines = 9;
-    static wchar_t Lines[Hud_Lines][160]{};
-    static char Cached_Result[96]{};
-    static int Panel_Width = 0, Last_Serial = -1;
-    static unsigned int Last_Session = 0;
-    static float Next_Telemetry = -100.f;
-    const float Now = Global_Variables->Real_Time;
-    if (Now >= Next_Telemetry || Now < Next_Telemetry - .2f || Last_Serial != Statistics_Next_Serial
-        || Last_Session != V7_Session || strcmp(Cached_Result, Statistics_Last_Result))
-    {
-        Next_Telemetry = Now + .1f; Last_Serial = Statistics_Next_Serial; Last_Session = V7_Session;
-        strcpy_s(Cached_Result, Statistics_Last_Result);
-	__int32 Enemies = 0;
-
-	for (__int32 Number = 1; Number <= Global_Variables->Maximum_Clients; Number += 1)
-	{
-		void* Entity = *(void**)((unsigned __int32)607973860 + ((Number - 4097) << 4));
-
-		if (Entity != nullptr && Entity != Local_Player)
-		{
-			if (*(__int8*)((unsigned __int32)Entity + 135) == 0 && *(__int8*)((unsigned __int32)Entity + 320) == 0)
-			{
-				Enemies += *(__int32*)((unsigned __int32)Entity + 144) != *(__int32*)((unsigned __int32)Local_Player + 144);
-			}
-		}
-	}
-
-	__int32 Shots = 0;
-
-	__int32 Hits = 0;
-
-	__int32 Unregistered = 0;
-
-	for (__int32 Index = 0; Index != Statistics_Resolver_Count; Index += 1)
-	{
-		Shots += Statistics_Resolver[Index].Shots;
-
-		Hits += Statistics_Resolver[Index].Head_Hits + Statistics_Resolver[Index].Body_Hits;
-
-		Unregistered += Statistics_Resolver[Index].Unregistered;
-	}
-
-
-    swprintf(Lines[0], 160, L"Resolver & Telemetry  |  V7.6.1");
-
-	swprintf(Lines[1], 160, L"Enemies: %d   |   my choke: %d ticks   |   %ls", Enemies, Statistics_Last_Send_Choked, Headshot_Only_Active() == 1 ? L"headshot only" : L"body counts");
-
-	swprintf(Lines[2], 160, L"Shots: %d   |   hit %d (%.0f%%)   |   unconfirmed %d", Shots, Hits, Shots == 0 ? 0.f : Hits * 100.f / Shots, Unregistered);
-
-	swprintf(Lines[3], 160, L"Last shot: %hs", Statistics_Last_Result);
-
-	__int32 Target = Statistics_Shot.Target;
-
-	if (Target > 0 && Target < 65 && Bruteforce_Angles_Count != 0)
-	{
-		Player_Data_Structure* Player_Data = &Players_Data[Target];
-
-		if (Player_Data->Memory_Tolerance != 0)
-		{
-			swprintf(Lines[4], 160, L"Target #%d: angle %.0f memorized (%d shots left)", Target, Player_Data->Memorized_Y, Player_Data->Memory_Tolerance);
-		}
-		else
-		{
-			swprintf(Lines[4], 160, L"Target #%d: next angle %.0f   |   his choke %d", Target, Bruteforce_Angles[Player_Data->Shots_Fired % Bruteforce_Angles_Count], Player_Data->Choked_Ticks);
-		}
-	}
-	else
-	{
-		swprintf(Lines[4], 160, L"Target: none yet");
-	}
-
-    swprintf(Lines[5], 160, L"Record: %d back | context %d | clock %ls", Combat_Selected_Record_Age,
-        Combat_Selected_Context, Combat_Current_Timing.Server_Clock ? L"tickbase" : L"fallback");
-    swprintf(Lines[6], 160, L"Shot state: %hs | out %.0f / in %.0f ms", Combat_Block_Reason,
-        Combat_Current_Timing.Outgoing * 1000.f, Combat_Current_Timing.Incoming * 1000.f);
-    swprintf(Lines[7], 160, L"Timing: jitter %.0f ms | event delay %.0f ms | samples %u", V7_Network.Jitter * 1000.f,
-        Statistics_Event_Delay * 1000.f, V7_Network.Count);
-    swprintf(Lines[8], 160, L"Shift: %hs | charge %d | observed cap %d", V7_Shift.Status(), V7_Shift.Charge, V7_Shift.Verified);
-    Panel_Width = 0;
-
-	for (__int32 Index = 0; Index != Hud_Lines; Index += 1)
-	{
-		Panel_Width = max(Panel_Width, Text_Width(Lines[Index]));
-	}
-
-    }
-
-	__int32 X = 16;
-
-	__int32 Y = Screen_Height / 3;
-
-	Panel(X, Y, X + Panel_Width + 24, Y + 12 + Hud_Lines * 17);
-
-	for (__int32 Index = 0; Index != Hud_Lines; Index += 1)
-	{
-		Text(Lines[Index], X + 12, Y + 7 + Index * 17, Index == 0 ? 151 : 147, Index == 0 ? 163 : 154, Index == 0 ? 255 : 173);
-	}
+	if (Network_Channel && !*reinterpret_cast<const unsigned char*>(reinterpret_cast<unsigned int>(Local_Player) + 135))
+		Menu_Draw_Active_Binds(Ui, Left, 46, Right, Screen_Height, *Global_Variables);
 }

@@ -207,6 +207,13 @@ void Lag_Records_Store(void* Entity, __int32 Number)
 		return;
 	}
 
+	// r12.3 (Sim_Stall): the server keeps only a stalled enemy's current position, so no record of his can be shot
+
+	if (Player_Data->Sim_Stalled == 1 && Interface_Sim_Stall.Integer == 1)
+	{
+		return;
+	}
+
 	// A simulation clock rewind starts a new record history even when the slot stays active.
 	if (Lag_Records_Count[Number] != 0 && Player_Data->Update_Simulation_Time < Lag_Records_Last_Simulation_Time[Number])
 	{
@@ -427,6 +434,31 @@ __int8 Lag_Records_Group_Center(void* Entity, float (*Bones)[3][4], float* Cente
 __int8 Lag_Records_Head_Center(void* Entity, float (*Bones)[3][4], float* Center)
 {
 	return Lag_Records_Group_Center(Entity, Bones, Center, 1);
+}
+
+__int8 Lag_Records_Head_Point(void* Entity, float (*Bones)[3][4], float* Point, float Aim_Height)
+{
+	Studio_Model_View Model;
+	if (!Model.Read(Entity) || Model.Head < 0) return 0;
+	const int Bone = Model.Head_Bone;
+	if (Bone < 0 || Bone >= 128) return 0;
+	const float* Minimum = Model.Minimum(Model.Head);
+	const float* Maximum = Model.Maximum(Model.Head);
+	const float Local[3] = { (Minimum[0] + Maximum[0]) * 0.5f, (Minimum[1] + Maximum[1]) * 0.5f, (Minimum[2] + Maximum[2]) * 0.5f };
+	float Z_Min = 1e30f, Z_Max = -1e30f;
+	for (int Corner = 0; Corner != 8; ++Corner)
+	{
+		const float Cx = (Corner & 1) == 0 ? Minimum[0] : Maximum[0];
+		const float Cy = (Corner & 2) == 0 ? Minimum[1] : Maximum[1];
+		const float Cz = (Corner & 4) == 0 ? Minimum[2] : Maximum[2];
+		const float Z = Bones[Bone][2][0] * Cx + Bones[Bone][2][1] * Cy + Bones[Bone][2][2] * Cz + Bones[Bone][2][3];
+		Z_Min = min(Z_Min, Z);
+		Z_Max = max(Z_Max, Z);
+	}
+	Point[0] = Bones[Bone][0][0] * Local[0] + Bones[Bone][0][1] * Local[1] + Bones[Bone][0][2] * Local[2] + Bones[Bone][0][3];
+	Point[1] = Bones[Bone][1][0] * Local[0] + Bones[Bone][1][1] * Local[1] + Bones[Bone][1][2] * Local[2] + Bones[Bone][1][3];
+	Point[2] = Z_Min + (Z_Max - Z_Min) * std::clamp(Aim_Height, 0.f, 1.f);
+	return 1;
 }
 
 // Distance along the ray to where it enters the box (0 if it starts inside), or -1 if it misses.

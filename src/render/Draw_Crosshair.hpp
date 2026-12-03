@@ -69,14 +69,14 @@ void Redirected_Draw_Crosshair()
 		Box(X - Half, Y - Half, X - Half + Thickness, Y - Half + Thickness);
 	}
 
-	Visuals_Draw_ESP();
-
 	Hit_Marker_Draw(Screen_Width, Screen_Height);
 
 	// Only when the global paint hook could not be installed (Paint_Traverse.hpp draws them otherwise)
 
 	if (Menu_Paint_Hooked == 0)
 	{
+		Visuals_Draw_ESP();
+
 		Menu_Draw_Hud();
 
 		Menu_Draw();

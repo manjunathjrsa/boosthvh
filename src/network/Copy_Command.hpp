@@ -1,6 +1,7 @@
 #include "../prediction/Prediction_Timing.hpp"
 
 #include "../anti_aim/Fakelag.hpp"
+#include "../anti_aim/Shot_Break_Hold.hpp"
 
 struct Command_Structure
 {
@@ -296,8 +297,8 @@ void __thiscall Redirected_Copy_Command(void* Unknown_Parameter, Command_Structu
 		// where the feet follow every command's eye yaw, without moving the player: each step cancels the previous one
 		// (with sv_accelerate 5 and Micro_Move 40 the speed is 2 u/s, below what friction removes in one tick).
 
-		// Not with the classic anti-aim (Anti_Aim_Classic.hpp): the old source has no micro-move
-		if (Interface_Micro_Move.Floating_Point != 0.f && Interface_Anti_Aim_Classic.Integer == 0)
+		// Not with legacy classic (no micro-move), unless Classic_Ground_Jitter is active so standing desync holds
+		if (Interface_Micro_Move.Floating_Point != 0.f && (Interface_Anti_Aim_Classic.Integer == 0 || Interface_Classic_Ground_Jitter.Integer == 1))
 		{
 			if (Move_Type == 2)
 			{
@@ -534,8 +535,10 @@ void __thiscall Redirected_Copy_Command(void* Unknown_Parameter, Command_Structu
 		{
 			Global_Variables_Structure* Fake_Duck_Globals = *(Global_Variables_Structure**)607726732;
 
-			// Not with the classic anti-aim: the old source has no fake duck, the duck key crouches normally
-			__int8 Fake_Duck_State = Interface_Anti_Aim_Classic.Integer == 1 ? -1 : Fake_Duck_Decide(Local_Player, Move_Type, *(__int32*)540627872, Fake_Duck_Globals->Real_Time, Fake_Duck_Globals->Interval_Per_Tick);
+			// Not with the classic anti-aim: the old source has no fake duck, so the duck key crouches normally (r12
+			// ran fake duck here too, which took over the Ctrl crouch).
+			__int8 Fake_Duck_State = Interface_Anti_Aim_Classic.Integer == 1 ? -1 : Fake_Duck_Decide(Local_Player, Move_Type,
+				*(__int32*)540627872, Fake_Duck_Globals->Real_Time, Fake_Duck_Globals->Interval_Per_Tick);
 
 			if (Fake_Duck_State != -1)
 			{
@@ -582,6 +585,10 @@ void __thiscall Redirected_Copy_Command(void* Unknown_Parameter, Command_Structu
 		Fakelag_Structure Fakelag;
 
 		Fakelag_Decide(Local_Player, Local_Origin, Local_Previous_Origin, Velocity, Choked_Commands, Send_Packet, Force_Send_Packet, &Fakelag);
+
+		// r12.5: my state each command while alive, for hits whose player_hurt arrives after I died (Statistics.hpp)
+
+		Statistics_Remember_My_State(Defense_Clock->Real_Time);
 
 		__int8 Predicted_Send_Packet = Fakelag.Predicted_Send_Packet;
 
@@ -752,6 +759,13 @@ void __thiscall Redirected_Copy_Command(void* Unknown_Parameter, Command_Structu
 									Target.Valid *= Usable;
 								}
 
+								// r12.3 (Sim_Stall): no record shots at a stalled enemy (the server only has his current position)
+
+								if (Player_Data->Sim_Stalled == 1 && Interface_Sim_Stall.Integer == 1)
+								{
+									Target.Valid = 0;
+								}
+
 								// r7.1 TARGET STUCK: no usable record and nothing for Extrapolate (its first check is Updated and
 								// Will_Break) for over a second. Logs his simulation times, update acceptance and the server clock,
 								// so a player whose updates never register (r7 log: MR.P.U.T.I.N, 0 shots in 1.5 min) shows why.
@@ -773,12 +787,12 @@ void __thiscall Redirected_Copy_Command(void* Unknown_Parameter, Command_Structu
 										{
 											Player_Data->Stuck_Log_Time = Stuck_Now + 5.f;
 
-											Statistics_Log("TARGET STUCK -> #%d | no record and no extrapolation for %.1f s | accepted update %d, last %.2f s ago, moved %.0f units, choke %d, will break %d | his sim %.3f (previous %.3f), last accepted %.3f, server %.3f | record time valid %d, simulated %d | updates with unchanged sim time %d, of which moved him %d",
+											Statistics_Log("TARGET STUCK -> #%d | no record and no extrapolation for %.1f s | accepted update %d, last %.2f s ago, moved %.0f units, choke %d, will break %d | his sim %.3f (previous %.3f), last accepted %.3f, server %.3f | record time valid %d, simulated %d | updates with unchanged sim time %d, of which moved him %d | stalled %d",
 												Entity_Number, Stuck_Now - Player_Data->Stuck_Since, Player_Data->Updated, Stuck_Now - Player_Data->Update_Real_Time,
 												Player_Data->Update_Distance, Player_Data->Choked_Ticks, Player_Data->Will_Break,
 												*(float*)((unsigned __int32)Entity + 104), *(float*)((unsigned __int32)Entity + 108), Player_Data->Update_Simulation_Time,
 												Statistics_Server_Time, Combat_Current_Timing.Record_Valid(Entity_Time) ? 1 : 0, Player_Data->Simulated,
-												Player_Data->Same_Time_Updates, Player_Data->Same_Time_Moves);
+												Player_Data->Same_Time_Updates, Player_Data->Same_Time_Moves, Player_Data->Sim_Stalled);
 										}
 									}
 								}
@@ -789,6 +803,8 @@ void __thiscall Redirected_Copy_Command(void* Unknown_Parameter, Command_Structu
                                 auto* Context_Data = &Players_Data[Entity_Number];
                                 int Context = Boost_Combat_Policy::Resolver_Context(Context_Data->Choked_Ticks,
                                     Context_Data->Network_Pitch, Context_Data->Movement_Context);
+                                static int Last_Observed_Context[65];
+                                static int Last_Observed_Yaw_State[65];
                                 const bool Supported_State_Change = Context_Data->Memorized_Yaw_State != Context_Data->Yaw_State
                                     && Bruteforce_Yaw_Ready(Entity_Number, Context_Data->Yaw_State);
                                 if (Context_Data->Memory_Tolerance != 0 && (Context_Data->Memorized_Context != Context || Supported_State_Change))
@@ -798,6 +814,15 @@ void __thiscall Redirected_Copy_Command(void* Unknown_Parameter, Command_Structu
                                     Context_Data->Shots_Fired = Bruteforce_Next_Angle(Entity_Number,
                                         Context_Data->Shots_Fired % Bruteforce_Angles_Count, 1);
                                 }
+                                else if (Context_Data->Memory_Tolerance == 0 && Bruteforce_Angles_Count > 0
+                                    && (Last_Observed_Context[Entity_Number] != Context
+                                        || (Last_Observed_Yaw_State[Entity_Number] != Context_Data->Yaw_State && Bruteforce_Yaw_Ready(Entity_Number, Context_Data->Yaw_State))))
+                                {
+                                    Context_Data->Shots_Fired = Bruteforce_Next_Angle(Entity_Number,
+                                        Context_Data->Shots_Fired % Bruteforce_Angles_Count, 1);
+                                }
+                                Last_Observed_Context[Entity_Number] = Context;
+                                Last_Observed_Yaw_State[Entity_Number] = Context_Data->Yaw_State;
 
 
 								Sorted_Target_List.push_back(Target);
@@ -939,7 +964,51 @@ void __thiscall Redirected_Copy_Command(void* Unknown_Parameter, Command_Structu
                                                     }
                                                     else if (!V7_Shift.In_Burst || (!V7_Shift.Trial && V7_Shift.Burst_Shots < V7_Shift.Shot_Limit
                                                         && V7_Now_Ms() - V7_Shift.Scan_Start <= 4.))
-                                                        Aimbot_Scan_And_Fire(Command, Local_Player, Weapon, Global_Variables, Local_Origin, Latency, Interpolation_Time, Lead_Air_Accelerate, Records_Enabled, Hide_Shot_Active, Previous_Networked_Origin, Send_Packet, Force_Send_Packet, In_Attack, Angle_Vectors, Vector_Normalize, Compress_Angle, Record_Valid, Record_Tick);
+                                                    {
+                                                        // r12.4 (Shot_Break_Hold): with the classic fakelag and Hide_Shot, the command after a
+                                                        // shot is sent. If that packet would leave me under 64 units from my last one, and a
+                                                        // few more commands get me past it, don't fire yet: the shot then goes out in a packet
+                                                        // that breaks lag compensation.
+
+                                                        static __int32 Shot_Hold_Commands;
+
+                                                        static __int32 Shot_Hold_Logged;
+
+                                                        __int32 Shot_Hold = 0;
+
+                                                        if (Interface_Shot_Break_Hold.Integer > 0 && Interface_Anti_Aim_Classic.Integer == 1 && Hide_Shot_Active == 1
+                                                            && Sorted_Target_List.empty() == 0)
+                                                        {
+                                                            Shot_Hold = Shot_Break_Hold_Ticks(Previous_Networked_Origin, Local_Origin, Velocity,
+                                                                Global_Variables->Interval_Per_Tick, Choked_Commands, Fakelag.Planned_Choke,
+                                                                (std::min)(Interface_Shot_Break_Hold.Integer, 8));
+                                                        }
+
+                                                        if (Shot_Hold > 0 && Shot_Hold_Commands < 8)
+                                                        {
+                                                            Shot_Hold_Commands += 1;
+                                                        }
+                                                        else
+                                                        {
+                                                            Aimbot_Scan_And_Fire(Command, Local_Player, Weapon, Global_Variables, Local_Origin, Latency, Interpolation_Time, Lead_Air_Accelerate, Records_Enabled, Hide_Shot_Active, Previous_Networked_Origin, Send_Packet, Force_Send_Packet, In_Attack, Angle_Vectors, Vector_Normalize, Compress_Angle, Record_Valid, Record_Tick);
+
+                                                            if (In_Attack != 0 && Shot_Hold_Commands != 0)
+                                                            {
+                                                                Shot_Hold_Logged += 1;
+
+                                                                if (Shot_Hold_Logged <= 40 || Shot_Hold_Logged % 20 == 0)
+                                                                {
+                                                                    Statistics_Log("SHOT HOLD -> held %d commands so the shot's packet breaks lag compensation | %.0f units from my last sent origin now, speed %.0f | choked %d of %d | held shots so far %d",
+                                                                        Shot_Hold_Commands, __builtin_sqrtf((Local_Origin[0] - Previous_Networked_Origin[0]) * (Local_Origin[0] - Previous_Networked_Origin[0])
+                                                                            + (Local_Origin[1] - Previous_Networked_Origin[1]) * (Local_Origin[1] - Previous_Networked_Origin[1])
+                                                                            + (Local_Origin[2] - Previous_Networked_Origin[2]) * (Local_Origin[2] - Previous_Networked_Origin[2])),
+                                                                        __builtin_hypotf(Velocity[0], Velocity[1]), Choked_Commands, Fakelag.Planned_Choke, Shot_Hold_Logged);
+                                                                }
+                                                            }
+
+                                                            Shot_Hold_Commands = 0;
+                                                        }
+                                                    }
 												}
 											}
 										}
@@ -1022,6 +1091,10 @@ void __thiscall Redirected_Copy_Command(void* Unknown_Parameter, Command_Structu
 
 		static __int32 Classic_Last_Source;
 
+		if (In_Attack != 0)
+		{
+			Classic_Post_Shot_Flip = true;
+		}
 		if (In_Attack == 0)
 		{
 			if (No_Clip_Weapon == 0)
@@ -1052,9 +1125,22 @@ void __thiscall Redirected_Copy_Command(void* Unknown_Parameter, Command_Structu
 					Anti_Aim_Applied = 1;
 
 					// r10 (Classic_Fake_Up): -180.0055 instead of Angle_X, kept negative below. r11 (Classic_Pitch_Learner):
-					// +179.9945 instead while facing an enemy who learned the up pitch
+					// +179.9945 instead while facing an enemy who learned the up pitch. r12: latch group side/jitter/pitch
+					// at group start so choked & sent commands agree and intact-lagcomp groups converge to +-90 desync.
+
+					static bool Classic_Group_Open = false;
+					static unsigned int Classic_Group_Last_Cmd = 0;
+					const bool Classic_New_Group = !Classic_Group_Open || Choked_Commands == 0
+						|| static_cast<unsigned int>(Command->Command_Number) != Classic_Group_Last_Cmd + 1u;
+					const float Classic_Speed = __builtin_hypotf(Velocity[0], Velocity[1]);
 
 					Classic_Pitch_Target = Classic_Last_Target;
+
+					Classic_Group_Begin(Classic_Last_Target, Classic_Speed, Global_Variables->Interval_Per_Tick,
+						Interface_Maximum_Choked_Commands.Integer, Classic_New_Group);
+
+					Classic_Group_Last_Cmd = static_cast<unsigned int>(Command->Command_Number);
+					Classic_Group_Open = Send_Packet == 0;
 
 					Command->Angles[0] = Classic_Sent_Pitch();
 
@@ -1062,9 +1148,34 @@ void __thiscall Redirected_Copy_Command(void* Unknown_Parameter, Command_Structu
 
 					Classic_Pitch_Down_Sent = Classic_Fake_Up_Sent && Command->Angles[0] > 0.f;
 
-					Command->Angles[1] = Classic_Yaw(Classic_Base_Yaw, Command->Command_Number, Send_Packet != 0,
-						Interface_First_Choked_Angle_Y.Floating_Point, Interface_Second_Choked_Angle_Y.Floating_Point,
-						Interface_Angle_Y.Floating_Point, Anti_Aim_Classic_Effective_Side());
+					if (V7_Manual_Direction)
+					{
+						Classic_Base_Yaw = Move_Angles[1];
+					}
+					const float Effective_Side = Anti_Aim_Classic_Effective_Side();
+					if (Interface_Classic_Ground_Jitter.Integer == 1)
+					{
+						const float Sent_Offset = V7_Manual_Direction == 1 ? 90.f : (V7_Manual_Direction == 2 ? -90.f : (V7_Manual_Direction == 3 ? 180.f : Effective_Side * Interface_Angle_Y.Floating_Point));
+						const float Sent_Yaw = Classic_Base_Yaw + Sent_Offset + Classic_Group_Yaw_Jitter;
+						if (Send_Packet != 0)
+						{
+							Command->Angles[1] = Sent_Yaw;
+						}
+						else
+						{
+							const float Desync_Sign = Classic_Choked_Desync_Side != 0.f ? Classic_Choked_Desync_Side : Effective_Side;
+							Command->Angles[1] = Sent_Yaw + Desync_Choked_Offset(Desync_Sign * Classic_Choked_Desync_Mag,
+								Global_Variables->Interval_Per_Tick, Classic_Group_Choked_Commands);
+							++Classic_Group_Choked_Commands;
+						}
+					}
+					else
+					{
+						Command->Angles[1] = Classic_Yaw(Classic_Base_Yaw, Command->Command_Number, Send_Packet != 0,
+							Interface_First_Choked_Angle_Y.Floating_Point, Interface_Second_Choked_Angle_Y.Floating_Point,
+							Interface_Angle_Y.Floating_Point, Effective_Side);
+						if (Send_Packet == 0) ++Classic_Group_Choked_Commands;
+					}
 				}
 			}
 			else if (Combat_Apply_Anti_Aim(false, Keep_View != 0, Keep_View == 0 && Anti_Aim_Compute_Base(Local_Player, Local_Origin, Command->Angles[1], &Anti_Aim_Base) == 1))
@@ -1140,8 +1251,18 @@ void __thiscall Redirected_Copy_Command(void* Unknown_Parameter, Command_Structu
                     if (Interface_Anti_Aim_Side_Learn.Integer == 1 && Interface_Pose_Break.Integer == 1
                         && Interface_Anti_Bruteforce.Integer != 0 && Move_Type == 2 && Anti_Aim_Freestand_Side == 0
                         && !V7_Manual_Direction && !V7_Invert)
+                    {
                         Target_Desync = Defense_Side_Results.Choose(Anti_Aim_Primary,
                             Anti_Aim_Pattern_State.Condition, Target_Desync, Anti_Aim_Random_U32());
+                        bool Side_Known = false;
+                        const float Pos_Prob = Defense_Side_Results.Positive_Probability(Anti_Aim_Primary,
+                            Anti_Aim_Pattern_State.Condition, &Side_Known);
+                        if (!Side_Known || (Pos_Prob >= 0.38f && Pos_Prob <= 0.62f))
+                        {
+                            const int Cover_Sign = Anti_Aim_Hidden_Cover_Side(Local_Player, Local_Origin);
+                            if (Cover_Sign != 0) Target_Desync = __builtin_fabsf(Target_Desync) * static_cast<float>(Cover_Sign);
+                        }
+                    }
                     Anti_Aim_Pattern_State.Held_Desync = Target_Desync;
                     if (V7_Invert) Anti_Aim_Pattern_State.Held_Desync = -Anti_Aim_Pattern_State.Held_Desync;
                 }
@@ -1323,7 +1444,12 @@ void __thiscall Redirected_Copy_Command(void* Unknown_Parameter, Command_Structu
         if (Interface_Anti_Aim_Classic.Integer == 1)
         {
             // Classic groups are not the r4 pipeline's states or arms: keep them out of its learners, so switching
-            // back to Anti_Aim_Classic 0 finds them as they were. Speed, choke and timing stay for the log.
+            // back to Anti_Aim_Classic 0 finds them as they were. Record classic side/pitch for delayed feedback.
+            if (Anti_Aim_Applied && !In_Attack)
+            {
+                Context.Classic_Side = Anti_Aim_Classic_Learned_Side();
+                Context.Classic_Pitch_Down = Interface_Classic_Fake_Up.Integer == 1 ? (Classic_Pitch_Down_Now() ? 1 : 0) : -1;
+            }
             Context.Anti_Aim = false;
             Context.Condition = Context.Pattern_Arm = Context.Desync_Side = Context.Pose_Arm = -1;
             Context.Desired_Desync = 0.f;

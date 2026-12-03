@@ -141,7 +141,7 @@ struct Anti_Aim_Cover_Sample
         for (int axis = 0; axis < 3; ++axis) { Local[axis] = local[axis]; Enemy[axis] = enemy[axis]; }
     }
 };
-Anti_Aim_Cover_Sample Anti_Aim_Visibility[65], Anti_Aim_Cover;
+Anti_Aim_Cover_Sample Anti_Aim_Visibility[65], Anti_Aim_Cover, Anti_Aim_Hidden_Cover;
 
 void Anti_Aim_Reset_Patterns()
 {
@@ -149,6 +149,7 @@ void Anti_Aim_Reset_Patterns()
 	Anti_Aim_Packet_Base.Active = false;
     for (auto& sample : Anti_Aim_Visibility) sample.Valid = false;
     Anti_Aim_Cover.Valid = false;
+    Anti_Aim_Hidden_Cover.Valid = false;
 }
 
 Heading_Filter Anti_Aim_Bearing = {};
@@ -168,6 +169,7 @@ void Anti_Aim_Reset_Player(int Number)
         Anti_Aim_Bearing.Reset();
         Anti_Aim_Packet_Base.Active = false;
         Anti_Aim_Cover.Valid = false;
+        Anti_Aim_Hidden_Cover.Valid = false;
         Anti_Aim_Last_Enemy_Time = 0.f;
         Anti_Aim_Freestand_Side = 0;
     }
@@ -485,4 +487,44 @@ __int8 Anti_Aim_Compute_Base(void* Local_Player, float* Local_Origin, float View
 	}
 
 	return 1;
+}
+
+// Choked-side-only edge cover selection: finds which side hides the real head behind wall geometry relative to
+// Anti_Aim_Primary without rotating Sent Eye Yaw (keeps eye yaw steady while tucking desync into cover).
+inline int Anti_Aim_Hidden_Cover_Side(void* Local_Player, const float* Local_Origin)
+{
+	if (!Local_Player || !Local_Origin || Anti_Aim_Primary <= 0 || Anti_Aim_Primary >= 65) return 0;
+	void* Threat = *(void**)((unsigned __int32)607973860 + ((Anti_Aim_Primary - 4097) << 4));
+	if (!Threat || Threat == Local_Player || *(__int8*)((unsigned __int32)Threat + 135) != 0
+		|| *(__int8*)((unsigned __int32)Threat + 320) != 0)
+		return 0;
+
+	Global_Variables_Structure* Global_Variables = *(Global_Variables_Structure**)607726732;
+	if (!Global_Variables) return 0;
+
+	const float* Threat_Origin = (const float*)((unsigned __int32)Threat + 668);
+	const float Dx = Threat_Origin[0] - Local_Origin[0];
+	const float Dy = Threat_Origin[1] - Local_Origin[1];
+	const float Len = __builtin_hypotf(Dx, Dy);
+	if (Len < 16.f) return 0;
+
+	const float Bearing = __builtin_atan2f(Dy, Dx) * 57.29578f;
+	if (!Anti_Aim_Hidden_Cover.Matches(Global_Variables->Real_Time, Local_Origin, Threat_Origin, Threat, nullptr, Bearing))
+	{
+		const float Head_Z = Local_Origin[2] + ((*(__int32*)((unsigned __int32)Local_Player + 692) & 2) ? 46.f : 64.f);
+		const float Left_X = (-Dy / Len) * 20.f;
+		const float Left_Y = (Dx / Len) * 20.f;
+		float Enemy_Eye[3] = { Threat_Origin[0], Threat_Origin[1], Threat_Origin[2] + 64.f };
+		float Left_Pt[3] = { Local_Origin[0] + Left_X, Local_Origin[1] + Left_Y, Head_Z };
+		float Right_Pt[3] = { Local_Origin[0] - Left_X, Local_Origin[1] - Left_Y, Head_Z };
+		Autowall_Trace_Structure Trace_L, Trace_R;
+		Autowall_Trace_Line_World(Enemy_Eye, Left_Pt, &Trace_L);
+		Autowall_Trace_Line_World(Enemy_Eye, Right_Pt, &Trace_R);
+		int Side = 0;
+		if (Trace_L.Fraction < 0.98f && Trace_L.Fraction + 0.10f < Trace_R.Fraction) Side = 1;
+		else if (Trace_R.Fraction < 0.98f && Trace_R.Fraction + 0.10f < Trace_L.Fraction) Side = -1;
+		Anti_Aim_Hidden_Cover.Store(Global_Variables->Real_Time, Local_Origin, Threat_Origin, Threat, nullptr, Bearing);
+		Anti_Aim_Hidden_Cover.Side = Side;
+	}
+	return Anti_Aim_Hidden_Cover.Side;
 }

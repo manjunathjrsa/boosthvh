@@ -3,9 +3,8 @@ import argparse
 from collections import Counter, defaultdict
 import json
 from pathlib import Path
-import re
 
-from recent_combat_baseline import audit
+from recent_combat_baseline import audit, audit_range, read_sessions
 
 
 def threshold_status(required, observed, missing):
@@ -17,17 +16,17 @@ def threshold_status(required, observed, missing):
 
 
 def train(path, holdout):
-    headers = re.findall(r'^=+ Session ([\d-]+ [\d:]+) =+\s*$',
-                         path.read_text(encoding='utf-8', errors='replace'), re.MULTILINE)
-    if headers.count(holdout) != 1:
+    lines, sessions = read_sessions(path)
+    holdout_indices = [index for index, (session, _, _) in enumerate(sessions) if session == holdout]
+    if len(holdout_indices) != 1:
         raise ValueError('Expected one matching evaluation session')
     global_counts = defaultdict(Counter)
     opponents = defaultdict(lambda: defaultdict(Counter))
     recent = defaultdict(lambda: defaultdict(Counter))
-    for session in headers[:headers.index(holdout)]:
+    for session, start, end in sessions[:holdout_indices[0]]:
         if session >= holdout:
             continue
-        training_rows = audit(path, session)['head_aim_by_opponent_and_angle']
+        training_rows = audit_range(path, lines, start, end)['head_aim_by_opponent_and_angle']
         # One session of half-life per opponent. Unrelated sessions do not age their history.
         for opponent in {row['opponent'] for row in training_rows if row['confirmed']}:
             for counts in recent[opponent].values():

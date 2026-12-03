@@ -1,5 +1,7 @@
 void* Original_Compute_Torso_Rotation_Caller;
 
+int Compute_Torso_Angle_Index_Override = -1;
+
 void __thiscall Redirected_Compute_Torso_Rotation(void* Animation_State)
 {
 	if (__builtin_return_address(0) == (void*)604026641)
@@ -7,7 +9,7 @@ void __thiscall Redirected_Compute_Torso_Rotation(void* Animation_State)
 		(decltype(&Redirected_Compute_Torso_Rotation)(Original_Compute_Torso_Rotation_Caller))(Animation_State);
 	}
 
-	if (Interface_Bruteforce.Integer == 1)
+	if (Interface_Bruteforce.Integer == 1 && Bruteforce_Angles_Count > 0 && Bruteforce_Angles != nullptr)
 	{
 		void* Entity = *(void**)((unsigned __int32)Animation_State + 20);
 
@@ -21,9 +23,10 @@ void __thiscall Redirected_Compute_Torso_Rotation(void* Animation_State)
 				{
 					using Set_Torso_Rotation_Type = float(__thiscall*)(void* Animation_State, float Rotation);
 
-					if (Player_Data->Memory_Tolerance == 0)
+					if (Player_Data->Memory_Tolerance == 0 || Compute_Torso_Angle_Index_Override >= 0)
 					{
-						*(float*)((unsigned __int32)Animation_State + 64) = *(float*)((unsigned __int32)Animation_State + 24) - Bruteforce_Angles[Player_Data->Shots_Fired];
+						const int Index = (Compute_Torso_Angle_Index_Override >= 0 ? Compute_Torso_Angle_Index_Override : Player_Data->Shots_Fired) % Bruteforce_Angles_Count;
+						*(float*)((unsigned __int32)Animation_State + 64) = *(float*)((unsigned __int32)Animation_State + 24) - Bruteforce_Angles[Index];
 					}
 					else
 					{

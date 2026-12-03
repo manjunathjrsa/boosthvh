@@ -2,6 +2,24 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <climits>
+
+struct Prediction_Frame_Choice
+{
+    int Commands = 0;
+    int Index = 90;
+    bool Valid = false;
+    bool Comparable = false;
+};
+
+// v34 CPrediction accumulates packet acknowledgements until prediction runs.
+// Entity history has 90 command slots followed by its original-network data.
+constexpr Prediction_Frame_Choice Prediction_Select_Frame(int pending, int packet)
+{
+    if (pending < 0 || packet < 0 || packet > INT_MAX - pending) return {};
+    const int total = pending + packet;
+    return {total, total > 0 ? (total - 1) % 90 : 90, true, total > 0};
+}
 
 inline bool Prediction_Time_Finite(float value)
 {

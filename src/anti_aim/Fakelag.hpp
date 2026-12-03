@@ -21,6 +21,51 @@ struct Fakelag_Structure
 	float Previous_Networked_Origin[3];
 };
 
+// Peek-aware budget reset: when moving fast behind wall cover and choked >= 4 ticks, check whether 3 ticks ahead
+// enters the nearest threat's line of sight so we send once in cover and enter the peek with a fresh choke budget.
+inline bool Fakelag_Peek_Trigger(void* Local_Player, const float* Local_Origin, const float* Velocity, float Interval)
+{
+	if (!Local_Player || !Local_Origin || !Velocity || Interval <= 0.f || Interface_Cover_Lag.Integer == 0) return false;
+	if (__builtin_hypotf(Velocity[0], Velocity[1]) < 130.f) return false;
+	auto* Globals = *(Global_Variables_Structure**)607726732;
+	if (!Globals) return false;
+
+	void* Nearest = nullptr;
+	float Best_Dist_Sq = 1e30f;
+	const __int32 Local_Team = *(__int32*)((unsigned __int32)Local_Player + 144);
+	for (__int32 Num = 1; Num <= Globals->Maximum_Clients && Num < 65; ++Num)
+	{
+		if (Players_Data[Num].Priority == -1) continue;
+		void* Enemy = *(void**)((unsigned __int32)607973860 + ((Num - 4097) << 4));
+		if (!Enemy || Enemy == Local_Player || *(__int8*)((unsigned __int32)Enemy + 135) != 0
+			|| *(__int8*)((unsigned __int32)Enemy + 320) != 0
+			|| *(__int32*)((unsigned __int32)Enemy + 144) == Local_Team) continue;
+		const float* E_Org = (const float*)((unsigned __int32)Enemy + 668);
+		const float Dx = E_Org[0] - Local_Origin[0], Dy = E_Org[1] - Local_Origin[1], Dz = E_Org[2] - Local_Origin[2];
+		const float D2 = Dx * Dx + Dy * Dy + Dz * Dz;
+		if (D2 < Best_Dist_Sq) { Best_Dist_Sq = D2; Nearest = Enemy; }
+	}
+	if (!Nearest) return false;
+
+	const float* Enemy_Org = (const float*)((unsigned __int32)Nearest + 668);
+	float Enemy_Eye[3] = { Enemy_Org[0], Enemy_Org[1], Enemy_Org[2] + 64.f };
+	const float Head_Z = (*(__int32*)((unsigned __int32)Local_Player + 692) & 2) ? 46.f : 64.f;
+	float Now_Head[3] = { Local_Origin[0], Local_Origin[1], Local_Origin[2] + Head_Z };
+	Autowall_Trace_Structure Trace_Now;
+	Autowall_Trace_Line_World(Enemy_Eye, Now_Head, &Trace_Now);
+	if (Trace_Now.Fraction >= 0.98f) return false;
+
+	const float Ahead_Time = Interval * 3.f;
+	float Ahead_Head[3] = {
+		Local_Origin[0] + Velocity[0] * Ahead_Time,
+		Local_Origin[1] + Velocity[1] * Ahead_Time,
+		Local_Origin[2] + Velocity[2] * Ahead_Time + Head_Z
+	};
+	Autowall_Trace_Structure Trace_Ahead;
+	Autowall_Trace_Line_World(Enemy_Eye, Ahead_Head, &Trace_Ahead);
+	return Trace_Ahead.Fraction >= 0.98f;
+}
+
 void Fakelag_Decide(void* Local_Player, float* Local_Origin, float* Local_Previous_Origin, float* Velocity, __int32 Choked_Commands, __int8& Send_Packet, __int8& Force_Send_Packet, Fakelag_Structure* Fakelag)
 {
 	__int8 Predicted_Send_Packet = 0;
@@ -33,9 +78,27 @@ void Fakelag_Decide(void* Local_Player, float* Local_Origin, float* Local_Previo
 	{
 		Defense_Packets.Reset();
 
-		const __int32 Classic_Maximum = std::clamp(Interface_Maximum_Choked_Commands.Integer, 0, 21);
+		const __int32 Classic_Config_Max = std::clamp(Interface_Maximum_Choked_Commands.Integer, 0, 21);
 
-		const __int32 Classic_Minimum = std::clamp(Interface_Minimum_Choked_Commands.Integer, 0, Classic_Maximum);
+		const __int32 Classic_Minimum = std::clamp(Interface_Minimum_Choked_Commands.Integer, 0, Classic_Config_Max);
+
+		static __int32 Classic_Group_Cap = 21;
+
+		if (Choked_Commands == 0 || Classic_Group_Cap > Classic_Config_Max || Classic_Group_Cap < Classic_Minimum)
+		{
+			if (Interface_Classic_Mid_Choke.Integer == 1)
+			{
+				const float Interval = (*(Global_Variables_Structure**)607726732)->Interval_Per_Tick;
+				const float Speed = __builtin_hypotf(Velocity[0], Velocity[1]);
+				Classic_Group_Cap = Classic_Mid_Choke_Cap(Speed, Interval, Classic_Minimum, Classic_Config_Max, Choke_Random_U32());
+			}
+			else
+			{
+				Classic_Group_Cap = Classic_Config_Max;
+			}
+		}
+
+		const __int32 Classic_Maximum = Classic_Group_Cap;
 
 		Byte_Manager::Copy_Bytes(1, Fakelag->Previous_Networked_Origin, sizeof(Fakelag->Previous_Networked_Origin), Local_Networked_Origin);
 
@@ -74,9 +137,20 @@ void Fakelag_Decide(void* Local_Player, float* Local_Origin, float* Local_Previo
 
 		const Classic_Choke_Result Classic = Classic_Choke_Decide(Choked_Commands, Classic_Minimum, Classic_Maximum, Local_Previous_Origin, Local_Origin, Local_Networked_Origin, &Classic_Extra_Left);
 
-		Send_Packet = Classic.Send ? 1 : 0;
+		bool Peek_Reset = false;
+		if (Interface_Classic_Peek_Send.Integer == 1 && !Classic.Send && Choked_Commands >= max(Classic_Minimum, 4) && Choked_Commands + 2 < Classic_Maximum)
+		{
+			const float Classic_Interval = (*(Global_Variables_Structure**)607726732)->Interval_Per_Tick;
+			Peek_Reset = Fakelag_Peek_Trigger(Local_Player, Local_Origin, Velocity, Classic_Interval);
+			if (Peek_Reset)
+			{
+				Byte_Manager::Copy_Bytes(1, Local_Networked_Origin, sizeof(Local_Networked_Origin), Local_Origin);
+			}
+		}
 
-		Fakelag->Predicted_Send_Packet = Classic.Predicted_Send ? 1 : 0;
+		Send_Packet = (Classic.Send || Peek_Reset) ? 1 : 0;
+
+		Fakelag->Predicted_Send_Packet = (Classic.Predicted_Send || Peek_Reset) ? 1 : 0;
 
 		return;
 	}

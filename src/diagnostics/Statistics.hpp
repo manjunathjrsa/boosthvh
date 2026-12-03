@@ -3,6 +3,7 @@
 #include "../anti_aim/Anti_Aim_Adaptive.hpp"
 #include "../anti_aim/Defense_Side.hpp"
 #include "../anti_aim/Defense_Controller.hpp"
+#include <atomic>
 
 Anti_Aim_Adaptive Adaptive_Pattern_Learner;
 Defense_History Defense_Packet_History;
@@ -406,7 +407,7 @@ float Statistics_Last_Hurt_Angle;
 
 FILE* Statistics_File;
 
-__int8 Statistics_File_Failed;
+std::atomic_bool Statistics_File_Failed{false};
 
 const char* Statistics_Hitgroup_Name(__int32 Hitgroup)
 {
@@ -493,7 +494,7 @@ FILE* Statistics_Get_File()
 {
 	if (Statistics_File == nullptr)
 	{
-		if (Statistics_File_Failed == 0)
+		if (!Statistics_File_Failed.load(std::memory_order_relaxed))
 		{
 			HMODULE Module;
 
@@ -545,7 +546,7 @@ FILE* Statistics_Get_File()
 
 			if (Statistics_File == nullptr)
 			{
-				Statistics_File_Failed = 1;
+				Statistics_File_Failed.store(true, std::memory_order_relaxed);
 
 				wprintf(L"[ - ] Statistics -> cannot open %ls\n", Path);
 			}
@@ -631,7 +632,7 @@ DWORD __stdcall Statistics_Log_Writer_Thread(void* Unknown_Parameter)
 	{
 		Statistics_Log_Write_Pending();
 
-		if (Statistics_File_Failed == 1)
+		if (Statistics_File_Failed.load(std::memory_order_relaxed))
 		{
 			return 0;
 		}
@@ -655,12 +656,20 @@ void Statistics_Log_Start()
 		InitializeCriticalSection(&Statistics_Log_Write_Lock);
 
 		Statistics_Log_Wake = CreateEventW(nullptr, 0, 0, nullptr);
+		if (Statistics_Log_Wake == nullptr)
+		{
+			Statistics_File_Failed.store(true, std::memory_order_relaxed);
+			wprintf(L"[ - ] Statistics -> cannot create the log writer wake event\n");
+			return;
+		}
 
 		HANDLE Thread = CreateThread(nullptr, 0, Statistics_Log_Writer_Thread, nullptr, 0, nullptr);
 
 		if (Thread == nullptr)
 		{
-			Statistics_File_Failed = 1;
+			CloseHandle(Statistics_Log_Wake);
+			Statistics_Log_Wake = nullptr;
+			Statistics_File_Failed.store(true, std::memory_order_relaxed);
 
 			wprintf(L"[ - ] Statistics -> cannot start the log writer thread\n");
 		}
@@ -677,7 +686,7 @@ void Statistics_Log_Append(const char* Text, __int32 Size)
 {
 	Statistics_Log_Start();
 
-	if (Statistics_File_Failed == 1 || Size <= 0)
+	if (Statistics_File_Failed.load(std::memory_order_relaxed) || Size <= 0)
 	{
 		return;
 	}
@@ -702,7 +711,7 @@ void Statistics_Log_Append(const char* Text, __int32 Size)
 
 void Statistics_Log(const char* Format, ...)
 {
-	if (Interface_Statistics_Log.Integer == 0 || Statistics_File_Failed == 1)
+	if (Interface_Statistics_Log.Integer == 0 || Statistics_File_Failed.load(std::memory_order_relaxed))
 	{
 		return;
 	}
@@ -1000,7 +1009,7 @@ __int32 Pitch_Arm_Current(Player_Data_Structure* Player_Data);
 
 float Pitch_Arm_Candidate(float Network_Pitch, __int32 Arm);
 
-void Statistics_Format_My_State(char* Text, __int32 Size)
+void Statistics_Format_My_State_Now(char* Text, __int32 Size)
 {
 	void* Local_Player = *(void**)607867332;
 
@@ -1016,6 +1025,16 @@ void Statistics_Format_My_State(char* Text, __int32 Size)
 
 	const __int32 Water_Level = *(unsigned char*)((unsigned __int32)Local_Player + 0x13E);
 
+	// r12.1: with Classic_Ground_Jitter the choked yaws are not the classic offsets: say what was sent (the same
+	// "aa classic pitch" and "(side ...)" fields, so the log scripts read both)
+
+	if (Interface_Anti_Aim_Classic.Integer == 1 && Interface_Classic_Ground_Jitter.Integer == 1)
+	{
+		snprintf(Text, Size, "me: %s, speed %.0f, %s, last packet choked %d and moved %.0f units (lagcomp %s), aa classic pitch %.0f ground jitter sent %+.0f jitter %+.0f choked desync %+.0f (side %+.0f), move type %d, water %d", Statistics_Move_State_Name(Statistics_My_Move_State()), __builtin_hypotf(Velocity[0], Velocity[1]), On_Ground == 1 ? "on ground" : "in air", Statistics_Last_Send_Choked, Statistics_Last_Send_Distance, Statistics_Last_Send_Distance > 64.f ? "BROKEN" : "intact", Classic_Sent_Pitch(), Anti_Aim_Classic_Effective_Side() * Interface_Angle_Y.Floating_Point, Classic_Group_Yaw_Jitter, Classic_Choked_Desync_Side * Classic_Choked_Desync_Mag, Anti_Aim_Classic_Learned_Side(), Move_Type, Water_Level);
+
+		return;
+	}
+
 	if (Interface_Anti_Aim_Classic.Integer == 1)
 	{
 		snprintf(Text, Size, "me: %s, speed %.0f, %s, last packet choked %d and moved %.0f units (lagcomp %s), aa classic pitch %.0f choked %+.0f/%+.0f sent %+.0f (side %+.0f), move type %d, water %d", Statistics_Move_State_Name(Statistics_My_Move_State()), __builtin_hypotf(Velocity[0], Velocity[1]), On_Ground == 1 ? "on ground" : "in air", Statistics_Last_Send_Choked, Statistics_Last_Send_Distance, Statistics_Last_Send_Distance > 64.f ? "BROKEN" : "intact", Classic_Sent_Pitch(), Anti_Aim_Classic_Effective_Side() * Interface_First_Choked_Angle_Y.Floating_Point, Anti_Aim_Classic_Effective_Side() * Interface_Second_Choked_Angle_Y.Floating_Point, Anti_Aim_Classic_Effective_Side() * Interface_Angle_Y.Floating_Point, Anti_Aim_Classic_Effective_Side(), Move_Type, Water_Level);
@@ -1029,6 +1048,48 @@ void Statistics_Format_My_State(char* Text, __int32 Size)
 	}
 
 	snprintf(Text, Size, "me: %s, speed %.0f, %s, last packet choked %d and moved %.0f units (lagcomp %s), aa pitch %.0f yaw %.0f%s%s%s, move type %d, water %d", Statistics_Move_State_Name(Statistics_My_Move_State()), __builtin_hypotf(Velocity[0], Velocity[1]), On_Ground == 1 ? "on ground" : "in air", Statistics_Last_Send_Choked, Statistics_Last_Send_Distance, Statistics_Last_Send_Distance > 64.f ? "BROKEN" : "intact", Interface_Angle_X.Floating_Point, Interface_Angle_Y.Floating_Point, Anti_Aim_Freestand_Side == 0 ? "" : Anti_Aim_Freestand_Side == 1 ? ", freestanding left" : ", freestanding right", Pose_Text, Fake_Duck_Tag_At(Statistics_Anti_Aim_Lag()), Move_Type, Water_Level);
+}
+
+// r12.5: a fatal hit's player_hurt arrives after my player died (move type 0, "air, speed 0" or the speed of the death
+// fall): the state read then is the corpse's, not the one he shot. Every log through r12.4 put those shots in the slow
+// air regime (r5-r11: 38 head hits in 79 such shots against 1 in 33 while alive; r12+: 35 in 60 against 2 in 10).
+// Copy_Command remembers my state each command while I am alive; a hit read while dead uses that, marked.
+
+char Statistics_Alive_State_Text[512];
+
+float Statistics_Alive_State_Real_Time = -100.f;
+
+void Statistics_Remember_My_State(float Real_Time)
+{
+	void* Local_Player = *(void**)607867332;
+
+	if (Local_Player == nullptr || *(__int8*)((unsigned __int32)Local_Player + 308) == 0)
+	{
+		return;
+	}
+
+	Statistics_Format_My_State_Now(Statistics_Alive_State_Text, sizeof(Statistics_Alive_State_Text));
+
+	Statistics_Alive_State_Real_Time = Real_Time;
+}
+
+void Statistics_Format_My_State(char* Text, __int32 Size)
+{
+	void* Local_Player = *(void**)607867332;
+
+	if (Local_Player != nullptr && *(__int8*)((unsigned __int32)Local_Player + 308) == 0)
+	{
+		const float Age = (*(Global_Variables_Structure**)607726732)->Real_Time - Statistics_Alive_State_Real_Time;
+
+		if (Age >= 0.f && Age <= 1.5f)
+		{
+			snprintf(Text, Size, "%s, state %.0f ms before death", Statistics_Alive_State_Text, Age * 1000.f);
+
+			return;
+		}
+	}
+
+	Statistics_Format_My_State_Now(Text, Size);
 }
 
 float Statistics_Anti_Aim_Angle()
@@ -1316,10 +1377,17 @@ void Statistics_Finalize_Shot()
 
 			if (Resolver_Relevant == 1)
 			{
-				Bruteforce_Learn(Statistics_Shot.Target, Statistics_Shot.Angle, Head_Hit, Statistics_Shot.Target_Choked_Ticks,
-					Statistics_Shot.Target_Pitch, Statistics_Shot.Target_Movement_Context, Statistics_Shot.Target_Yaw_State);
+				if (Statistics_Shot.Extrapolated == 1 && Interface_Resolver_Extrapolated.Integer >= 2)
+				{
+					Bruteforce_Learn_Extrapolated(Statistics_Shot.Target, Statistics_Shot.Angle, Head_Hit);
+				}
+				else
+				{
+					Bruteforce_Learn(Statistics_Shot.Target, Statistics_Shot.Angle, Head_Hit, Statistics_Shot.Target_Choked_Ticks,
+						Statistics_Shot.Target_Pitch, Statistics_Shot.Target_Movement_Context, Statistics_Shot.Target_Yaw_State);
 
-				Bruteforce_On_Result(Statistics_Shot.Target, Head_Hit);
+					Bruteforce_On_Result(Statistics_Shot.Target, Head_Hit);
+				}
 			}
 		}
 	}
@@ -1367,7 +1435,7 @@ void Statistics_Finalize_Shot()
 			// later shot at him has moved on from it, nothing is memorized, and it wasn't a no-choke hint shot
 			// (those never advanced the bruteforce).
 
-			if (Interface_Wait_For_Impact.Integer == 0 && Statistics_Shot.Angle_Index >= 0 && Statistics_Shot.Override == 0
+			if (Interface_Wait_For_Impact.Integer == 0 && Statistics_Shot.Extrapolated == 0 && Statistics_Shot.Angle_Index >= 0 && Statistics_Shot.Override == 0
 				&& Current_Model && Statistics_Shot.Resolver_Revision == Bruteforce_Angles_Revision)
 			{
 				if (Statistics_Shot.Target > 0 && Statistics_Shot.Target < 65 && Bruteforce_Angles_Count > 0)

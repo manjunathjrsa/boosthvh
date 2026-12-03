@@ -46,9 +46,21 @@ struct Prediction_Poses
             Head_Maximum[axis] = record->Maximum[Head][axis] - margin;
         }
         int context = Boost_Combat_Policy::Resolver_Context(record->Choked_Ticks, record->Network_Pitch, record->Movement_Context);
+        const float aim_height = std::clamp(Interface_Aim_Height.Floating_Point, 0.f, 1.f);
         float total = 0.f;
         for (int yaw = 0; yaw < record->Candidate_Count; ++yaw)
         {
+            float z_min = 1e30f, z_max = -1e30f;
+            for (int corner = 0; corner != 8; ++corner)
+            {
+                const float cx = (corner & 1) == 0 ? record->Minimum[Head][0] : record->Maximum[Head][0];
+                const float cy = (corner & 2) == 0 ? record->Minimum[Head][1] : record->Maximum[Head][1];
+                const float cz = (corner & 4) == 0 ? record->Minimum[Head][2] : record->Maximum[Head][2];
+                const float wz = record->Matrix[yaw][Head][2][0] * cx + record->Matrix[yaw][Head][2][1] * cy
+                    + record->Matrix[yaw][Head][2][2] * cz + record->Matrix[yaw][Head][2][3];
+                z_min = min(z_min, wz);
+                z_max = max(z_max, wz);
+            }
             for (int axis = 0; axis < 3; ++axis)
             {
                 Head_Center[yaw][axis] = record->Matrix[yaw][Head][axis][3];
@@ -56,8 +68,13 @@ struct Prediction_Poses
                     Head_Center[yaw][axis] += record->Matrix[yaw][Head][axis][local]
                         * (record->Minimum[Head][local] + record->Maximum[Head][local]) * .5f;
             }
-            Yaw_Weight[yaw] = record->Candidate_Count == 1 ? 1.f
-                : Bruteforce_Resolver_Mean(number, context, record->Yaw_State, yaw);
+            Head_Center[yaw][2] = z_min + (z_max - z_min) * aim_height;
+            if (record->Candidate_Count == 1)
+                Yaw_Weight[yaw] = 1.f;
+            else if (Interface_Resolver_Extrapolated.Integer >= 2)
+                Yaw_Weight[yaw] = Bruteforce_Extrapolated_Mean(number, yaw);
+            else
+                Yaw_Weight[yaw] = Bruteforce_Resolver_Mean(number, context, record->Yaw_State, yaw);
             total += Yaw_Weight[yaw];
         }
         if (total <= 0.f) return false;

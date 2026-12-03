@@ -75,6 +75,38 @@ Interface_Structure Interface_Classic_Fake_Up;
 // network (Anti_Aim_Classic.hpp Classic_Pitch_Learner, Anti_Bruteforce.hpp, Event_Processor.hpp)
 Interface_Structure Interface_Classic_Pitch_Learner;
 
+// r12 (Classic_Mid_Choke): short 4-7 tick jittered fakelag when 64 units is unreachable (ground / slow air)
+Interface_Structure Interface_Classic_Mid_Choke;
+
+// r12 (Classic_Ground_Jitter): sent yaw jitter + Desync_Choked_Offset convergence + Micro_Move in classic mode
+Interface_Structure Interface_Classic_Ground_Jitter;
+
+// r12 (Classic_Pitch_Mix): fast decayed pitch switch and per-group up/down mixing behind 179.91 after a head hit
+Interface_Structure Interface_Classic_Pitch_Mix;
+
+// r12 (Pitch_Arm_Decay): exponential decay on pitch-arm hit counters + save 88.99/all switched slots in Pitch_Memory
+Interface_Structure Interface_Pitch_Arm_Decay;
+
+// r12.1 (Classic_Peek_Send): send early in cover when 3 ticks ahead puts my head in the nearest enemy's view
+// (Fakelag.hpp Fakelag_Peek_Trigger). Was always on in r12 with Cover_Lag 1.
+Interface_Structure Interface_Classic_Peek_Send;
+
+// r12.3 (Sim_Stall): an enemy whose simulation time is frozen while he moves (Post_Data_Update.hpp) is shot by leading
+// his latest snapshot instead of not at all. 0: r12.2 (his updates are skipped, TARGET STUCK).
+Interface_Structure Interface_Sim_Stall;
+
+// r12.4 (Shot_Break_Hold): hold the trigger up to this many commands so the packet carrying my shot also breaks lag
+// compensation (Copy_Command.hpp, src/anti_aim/Shot_Break_Hold.hpp). 0: r12.3 (fire at once).
+Interface_Structure Interface_Shot_Break_Hold;
+
+// r12.5 (Resolver_Angle_Prior): resolver angles start from their logged head-hit rates instead of a flat 50%
+// (Boost_Combat_Policy::Resolver_Angle_Prior). 0: r12.4.
+Interface_Structure Interface_Resolver_Angle_Prior;
+
+// r12.5 (Lethal_Chest): aim the chest when a chest hit kills (his health known and the autowall damage covers it).
+// 0 off (head only), 1 only when no head point can be hit, 2 the chest first whenever it kills. Arms, legs, stomach never.
+Interface_Structure Interface_Lethal_Chest;
+
 // Takeoff_Guard (r10): 0 off, 1 no jump from under 100 u/s while an enemy sees me, 2 the same under 290 u/s
 // (Copy_Command.hpp, Boost_Combat_Policy.hpp)
 Interface_Structure Interface_Takeoff_Guard;
@@ -183,18 +215,13 @@ __int32 Headshot_Only_Body_Kills;
 
 constexpr __int32 Headshot_Only_Body_Kills_Needed = 2;
 
+// r12.1: head only, always. The aimbot never aims at the body: Headshot_Only, Body_Aim, V7_Body_Key and
+// Body_Aim_Lethal no longer change that (the detection above still logs what the server does). Over all logs every
+// chest hit of mine came from a head-aimed shot; none was a body aim.
+
 __int8 Headshot_Only_Active()
 {
-	if (Interface_Headshot_Only.Integer == 1)
-	{
-		return 1;
-	}
-	if (Headshot_Only_Body_Kills >= Headshot_Only_Body_Kills_Needed)
-	{
-		return 0;
-	}
-
-	return Interface_Headshot_Only.Integer == 2 && Headshot_Only_Detected == 1;
+	return 1;
 }
 
 Interface_Structure Interface_Wait_For_Impact;
@@ -443,12 +470,12 @@ void Implement_Extended_Interface()
 
 	Create_Interface(Pointer_Name(Interface_Pose_Break), (char*)"1", nullptr);
 
-	// Duck state changed between his record and his shot (Fake_Duck.hpp): 1 while the key is held (17, Ctrl), 2 also
-	// always in the air
+	// Fake duck is enabled while the configured key is held. Old mode 2 also
+	// requires the key. VK_LCONTROL is 162, independent of Right Ctrl.
 
 	Create_Interface(Pointer_Name(Interface_Fake_Duck), (char*)"1", nullptr);
 
-	Create_Interface(Pointer_Name(Interface_Fake_Duck_Key), (char*)"17", nullptr);
+	Create_Interface(Pointer_Name(Interface_Fake_Duck_Key), (char*)"162", nullptr);
 
 	Create_Interface(Pointer_Name(Interface_Statistics_Log), (char*)"1", nullptr);
 
@@ -565,10 +592,51 @@ void Implement_Extended_Interface()
 
 	Create_Interface(Pointer_Name(Interface_Classic_Pitch_Learner), (char*)"1", nullptr);
 
+	// r12.1: r12 turned these four on together (plus Classic_Peek_Send), and in its 4 sessions enemies hit my head on 27
+	// of 149 shots (18.1%; r7.1-r11 6.8%). Each is now tested alone, one per session: Classic_Mid_Choke first.
+
+	Create_Interface(Pointer_Name(Interface_Classic_Mid_Choke), (char*)"1", nullptr);
+
+	Create_Interface(Pointer_Name(Interface_Classic_Ground_Jitter), (char*)"0", nullptr);
+
+	Create_Interface(Pointer_Name(Interface_Classic_Pitch_Mix), (char*)"0", nullptr);
+
+	Create_Interface(Pointer_Name(Interface_Pitch_Arm_Decay), (char*)"0", nullptr);
+
+	Create_Interface(Pointer_Name(Interface_Classic_Peek_Send), (char*)"0", nullptr);
+
+	// r12.3: Гитлер Капут! (3 Dec 16:47) fired 37 shots at me, I fired 2: his simulation time sat on a whole second
+	// (14387.000 with the server at 14387.41) while 812 of his updates moved him, so every scan found no record and no
+	// extrapolation. The same in r7.1-r10 logs (#6: 12467 of 14539 updates).
+
+	Create_Interface(Pointer_Name(Interface_Sim_Stall), (char*)"1", nullptr);
+
+	// r12.4: with Hide_Shot the command after a shot is sent at once. Fast (290 u/s or more), that packet left me under
+	// 64 units from my last one: a record enemies can shoot. Over all r logs, shots at me while fast hit my head 40 of 459
+	// times with my lag compensation intact (8.7%) and 224 of 5719 with it broken (3.9%). 5: hold up to 5 commands
+	// (50 ms) when the shot's packet would break lag compensation by then, never past the fakelag's cap. 0: off.
+
+	Create_Interface(Pointer_Name(Interface_Shot_Break_Hold), (char*)"5", nullptr);
+
+	// r12.5: the resolver started every untried angle at a 50% head-hit chance, so after one miss it tried each angle in
+	// list order before trusting the evidence. 1: start each at its logged rate (0 and 45: ~21%, 90: ~14.5%, 135: ~11.6%).
+
+	Create_Interface(Pointer_Name(Interface_Resolver_Angle_Prior), (char*)"1", nullptr);
+
+	// r12.5: the user's call: head only, except a chest shot that kills. My head-aimed record shots hit something 45% of
+	// the time and the head 17.6% (deagle, whole log), so against a known low-health enemy a lethal chest point is the
+	// surer kill. 2: chest first when it kills; 1: only when the head can't be hit; 0: head only (r12.4).
+
+	Create_Interface(Pointer_Name(Interface_Lethal_Chest), (char*)"2", nullptr);
+
 	// r10: in the air under 290 u/s, enemies hit my head on 43.9% of shots (61 of 139 in r5-r8; standing 2.6%, fast in
 	// the air 3.8%), and no anti-aim hides it there (the r4 pipeline: 37.0%). Under 100 u/s it was 29 of 43. 1: no jump
 	// from under 100 u/s while an enemy sees me (a running takeoff and any bhop chain go as before). 2: under 290 u/s
 	// (costs the start of a bhop in sight). 0: off.
+	// r12.3 set 2 from "slow air" head rates (34.9% r5-r11, 75% on 3 Dec). r12.5: back to 1. Those rates were mostly fatal
+	// hits logged after my death (move type 0: the corpse's state, see Statistics_Format_My_State). Alive, under 290 u/s
+	// in the air: 1 head hit in 33 shots (r5-r11), 2 in 10 (r12+). Mode 2 only held bhop starts in sight. Even mode 1's r10
+	// evidence counted those lines; 0 is worth a test of its own.
 
 	Create_Interface(Pointer_Name(Interface_Takeoff_Guard), (char*)"1", nullptr);
 
@@ -754,13 +822,19 @@ void Implement_Extended_Interface()
 		Interface_Minimum_Choked_Commands.Integer, Interface_Maximum_Choked_Commands.Integer, Interface_Anti_Aim_Classic_Jitter.Integer,
 		Interface_Anti_Aim_Classic_Flip.Integer, Anti_Aim_Classic_Effective_Side(), Interface_Anti_Aim_Always.Integer == 1 ? "last enemy faced 10 s, then view" : "no anti-aim",
 		Interface_Resolver_Extrapolated.Integer, Interface_Alternative.Integer, Interface_Hide_Shot.Integer);
-	Statistics_Log("COMPITATOR v7.6.1-r11 -> classic pitch learned per shooter, up or down behind 179.91 (Classic_Pitch_Learner %d) | pitch evidence from close extrapolated passes (Pitch_Close_Pass %d) | pitch arms remembered by name (Pitch_Memory %d) | wall hits on records count for pitch (Pitch_Wall_Feedback %d) | classic fake-up pitch (Classic_Fake_Up %d) | takeoff guard (Takeoff_Guard %d) | learned pitch arms kept through round starts (Pitch_Arm_Keep %d) | classic fakelag jitter past 64 units (0-%d) | TARGET STUCK diagnostic for enemies no aim path can take | classic side learned per shooter, starting mirrored | resolver learns from extrapolated head shots | classic anti-aim on without a sent enemy (last seen, then view) | classic side mirrored after a head hit | classic Segregation anti-aim and fakelag (Anti_Aim_Classic 1) | hidden shots by default | continuous animation controller | five-hypothesis terminal planning | submission-bound movement packet plans | configuration-scoped feedback | body-risk defense | bounded cold-start AA feedback | adaptive yaw profiles default | auto-stop needs a visible enemy and a ready gun | V/P bindings untouched | mandatory forecast head-first geometry | submitted-command defense history | break-lag jitter %d | compiled %s %s", Interface_Classic_Pitch_Learner.Integer, Interface_Pitch_Close_Pass.Integer, Interface_Pitch_Memory.Integer, Interface_Pitch_Wall_Feedback.Integer, Interface_Classic_Fake_Up.Integer, Interface_Takeoff_Guard.Integer, Interface_Pitch_Arm_Keep.Integer, Interface_Anti_Aim_Classic_Jitter.Integer, Interface_Break_Lag_Jitter.Integer, __DATE__, __TIME__);
+	Statistics_Log("COMPITATOR v7.6.1-r12.5 -> head only, chest only when it kills (Lethal_Chest %d) | resolver angle prior (Resolver_Angle_Prior %d) | hits read after my death use my last alive state | shot held until its packet breaks lag comp (Shot_Break_Hold %d commands) | frozen sim time enemies shot at their latest snapshot (Sim_Stall %d) | takeoff guard %d (2: no slow jump in sight) (Headshot_Only, Body_Aim, body key, lethal fallback and Aim_Intersection ignored) | r12 features one at a time, r11 defaults otherwise | classic ground mid-choke 4-7 (Classic_Mid_Choke %d) | classic peek send (Classic_Peek_Send %d) | classic ground yaw jitter + desync convergence + micro-move (Classic_Ground_Jitter %d) | classic per-group pitch mixing behind 179.91 (Classic_Pitch_Mix %d) | pitch-arm decay & 88.99 memory (Pitch_Arm_Decay %d) | symmetric 7-angle resolver + separate extrap table (Resolver_Extrapolated %d) | pose-aware prediction (%d) | classic pitch learned per shooter (Classic_Pitch_Learner %d) | pitch evidence from close extrapolated passes (Pitch_Close_Pass %d) | pitch arms remembered by name (Pitch_Memory %d) | wall hits on records count for pitch (Pitch_Wall_Feedback %d) | classic fake-up pitch (Classic_Fake_Up %d) | takeoff guard (Takeoff_Guard %d) | learned pitch arms kept through round starts (Pitch_Arm_Keep %d) | classic fakelag jitter past 64 units (0-%d) | compiled %s %s",
+		Interface_Lethal_Chest.Integer, Interface_Resolver_Angle_Prior.Integer, Interface_Shot_Break_Hold.Integer, Interface_Sim_Stall.Integer, Interface_Takeoff_Guard.Integer,
+		Interface_Classic_Mid_Choke.Integer, Interface_Classic_Peek_Send.Integer, Interface_Classic_Ground_Jitter.Integer, Interface_Classic_Pitch_Mix.Integer,
+		Interface_Pitch_Arm_Decay.Integer, Interface_Resolver_Extrapolated.Integer, Interface_Prediction_Poses.Integer,
+		Interface_Classic_Pitch_Learner.Integer, Interface_Pitch_Close_Pass.Integer, Interface_Pitch_Memory.Integer,
+		Interface_Pitch_Wall_Feedback.Integer, Interface_Classic_Fake_Up.Integer, Interface_Takeoff_Guard.Integer,
+		Interface_Pitch_Arm_Keep.Integer, Interface_Anti_Aim_Classic_Jitter.Integer, __DATE__, __TIME__);
     Statistics_Log("V7 DEFAULTS -> shift mode %d maximum %d (local validation plus idle trials required; server effects unconfirmed) | spread minimum %.2f (private RNG verification required) | grounded stop %d scope %d peek key %d | jitter adaptation %d | session %u",
         Interface_V7_Shift_Mode.Integer, Interface_V7_Shift_Maximum.Integer, Interface_V7_Spread_Minimum.Floating_Point,
         Interface_V7_Auto_Stop.Integer, Interface_V7_Auto_Scope.Integer, Interface_V7_Auto_Peek_Key.Integer,
         Interface_V7_Network_Auto.Integer, V7_Session);
-    Statistics_Log("AIM POLICY -> head priority with lethal body fallback %d | optional wait %d ticks | hide shot %d | offline resolver %d",
-        Interface_Body_Aim_Lethal.Integer, Interface_Extrapolate_Wait_Ticks.Integer,
+    Statistics_Log("AIM POLICY -> head only, chest only when it kills | optional wait %d ticks | hide shot %d | offline resolver %d",
+        Interface_Extrapolate_Wait_Ticks.Integer,
         Interface_Hide_Shot.Integer, Interface_Resolver_Offline_Mode.Integer);
     Statistics_Log("ADAPTIVE POLICY -> pose prediction %d (6 timing hypotheses, 3 proposed yaw centers) | yaw pattern %d (9 shuffled, 10 adaptive) | yaw states 0 steady 1 alternating 2 sweeping 3 irregular | modeled scores require live validation",
         Interface_Prediction_Poses.Integer, Interface_Yaw_Pattern.Integer);

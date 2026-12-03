@@ -216,6 +216,21 @@ int main()
 	Check(Takeoff_Minimum_Ticks(210.f, 290.f, 21.f, 210.f, .01f) == 45, "210 to 290 takes 45 commands at best");
 	Check(Takeoff_Minimum_Ticks(300.f, 290.f, 21.f, 250.f, .01f) == 0, "already fast");
 	Check(Takeoff_Minimum_Ticks(250.f, 290.f, 0.f, 250.f, .01f) == -1, "no air acceleration: never");
+	// r12.5 Resolver_Angle_Prior: after one miss at 0 (nothing else tried), 45 comes before 90 and 135 last; with the
+	// old flat prior (0.5) every untried angle ties. A head hit on an angle still wins it back at once.
+	{
+		using Boost_Combat_Policy::Resolver_Score;
+		using Boost_Combat_Policy::Resolver_Angle_Prior;
+		const float Missed_0 = Resolver_Score(1.f, 0.f, 1.f, 0.f, 1.f, Resolver_Angle_Prior(0.f));
+		const float Try_45 = Resolver_Score(0.f, 0.f, 0.f, 0.f, 1.f, Resolver_Angle_Prior(45.f));
+		const float Try_90 = Resolver_Score(0.f, 0.f, 0.f, 0.f, 1.f, Resolver_Angle_Prior(-90.f));
+		const float Try_135 = Resolver_Score(0.f, 0.f, 0.f, 0.f, 1.f, Resolver_Angle_Prior(135.f));
+		Check(Try_45 > Try_90 && Try_90 > Try_135, "prior: 45 before 90 before 135");
+		Check(Try_135 > Missed_0, "one miss still sends the resolver to an untried angle");
+		Check(Resolver_Score(1.f, 1.f, 1.f, 1.f, 2.f, Resolver_Angle_Prior(135.f)) > Try_45, "a head hit beats any untried angle");
+		Check(Resolver_Angle_Prior(-45.f) == Resolver_Angle_Prior(45.f) && Resolver_Angle_Prior(360.f) == Resolver_Angle_Prior(0.f), "prior is symmetric");
+		Check(Resolver_Score(8.f, 4.f, 4.f, 3.f, 12.f) == Resolver_Score(8.f, 4.f, 4.f, 3.f, 12.f, 0.5f), "0.5 is the old prior");
+	}
 	std::printf("%d checks, %d failures\n", Checks, Failures);
 	return Failures == 0 ? 0 : 1;
 }

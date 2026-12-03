@@ -110,7 +110,13 @@
     <ClInclude Include="src\core\V7_State.hpp">
       <Filter>src\core</Filter>
     </ClInclude>
+    <ClInclude Include="src\core\V7_Bind.hpp">
+      <Filter>src\core</Filter>
+    </ClInclude>
     <ClInclude Include="src\core\V7_Utility_Keys.hpp">
+      <Filter>src\core</Filter>
+    </ClInclude>
+    <ClInclude Include="src\core\Write_Binary_Snapshot.hpp">
       <Filter>src\core</Filter>
     </ClInclude>
     <ClInclude Include="src\diagnostics\Path_Log.hpp">

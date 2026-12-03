@@ -1,5 +1,8 @@
 #pragma once
 
+#include <algorithm>
+#include <cmath>
+
 // Classic anti-aim (Anti_Aim_Classic 1, default since v7.6.1-r5), ported from the old Segregation source
 // (Segregation-master old, Copy_User_Command.hpp). Everything here is engine-free so tests/anti_aim_classic.cpp can
 // compare it with that code line for line; Anti_Aim.hpp picks the target and Copy_Command.hpp / Fakelag.hpp call it.
@@ -75,6 +78,51 @@ inline Classic_Choke_Result Classic_Choke_Decide(int Choked, int Minimum, int Ma
     return Result;
 }
 
+// r12 (Classic_Mid_Choke): when speed cannot cover 64 units within Maximum ticks (ground movement, slow air, or
+// standing), choking 21 ticks leaves a frozen 220 ms hitbox with lagcomp intact. Use short jittered 4-7 tick groups
+// instead; fast movement (>= ~305 u/s) retains the full 64-unit + jitter break.
+inline int Classic_Mid_Choke_Cap(float Speed, float Interval, int Minimum, int Maximum, unsigned int Random_U32)
+{
+    Maximum = std::clamp(Maximum, 0, 21);
+    Minimum = std::clamp(Minimum, 0, Maximum);
+    if (Maximum <= 7 || Interval <= 0.f || Interval > 0.1f) return Maximum;
+    const float Reachable = Speed * Interval * static_cast<float>(Maximum + 1);
+    if (Reachable > 64.f) return Maximum;
+    const int High = (std::min)(Maximum, (std::max)(Minimum, 7));
+    const int Low = (std::min)(High, (std::max)(Minimum, 4));
+    return Low + static_cast<int>(Random_U32 % static_cast<unsigned int>(High - Low + 1));
+}
+
+// r12.1: the side a shot at me is counted for. With Classic_Ground_Jitter the sent yaw stays on the learned side and the
+// choked desync side is drawn per group (Classic_Group_Begin); that drawn side places the head, and it is the side
+// Choose_Group picks from the learner's rates. r12 counted the sent side, so the rates and the draw were different sides.
+inline float Classic_Feedback_Side(bool Ground_Jitter, float Choked_Desync_Side, float Effective_Side)
+{
+    if (Ground_Jitter && Choked_Desync_Side != 0.f) return Choked_Desync_Side < 0.f ? -1.f : 1.f;
+    return Effective_Side;
+}
+
+// Controlled sent-yaw jitter around Base + Side * Sent when lagcomp is intact, preventing static-yaw lock-in.
+inline float Classic_Ground_Jitter_Offset(unsigned int Random_U32, bool Intact_Lagcomp, float Range = 28.f)
+{
+    if (!Intact_Lagcomp || Range <= 0.f) return 0.f;
+    static constexpr float Magnitudes[4] = { 0.45f, 0.70f, 0.85f, 1.0f };
+    const float Sign = (Random_U32 & 1u) != 0u ? 1.f : -1.f;
+    const float Scale = Magnitudes[(Random_U32 >> 1) & 3u];
+    return Sign * Range * Scale;
+}
+
+// Phase 3 AA: 3-way irregular jitter mixes 0-center groups with +/- edges so 2-way predictors desync less predictably.
+inline float Classic_Three_Way_Jitter_Offset(unsigned int Group_Index, unsigned int Random_U32, bool Intact_Lagcomp, float Range = 30.f)
+{
+    if (!Intact_Lagcomp || Range <= 0.f) return 0.f;
+    if (((Group_Index + (Random_U32 >> 4)) & 3u) == 0u) return 0.f;
+    static constexpr float Magnitudes[4] = { 0.55f, 0.72f, 0.86f, 1.0f };
+    const float Sign = (Random_U32 & 1u) != 0u ? 1.f : -1.f;
+    const float Scale = Magnitudes[(Random_U32 >> 1) & 3u];
+    return Sign * Range * Scale;
+}
+
 // The yaw sent in this command, from the direction to the target (degrees). Side (r6) is +1 for the old source's
 // offsets and -1 for their mirror image (base-46 / base-136 choked, base+135 sent); Anti_Aim_Classic_Flip switches
 // it after a head hit, so a resolver that found one side has to search again.
@@ -147,6 +195,18 @@ struct Classic_Side_Learner
         const int C = Index(Current), O = 1 - C;
         return Rate(Shooter, O) <= Rate(Shooter, C) ? -Current : Current;
     }
+
+    // Per-group probabilistic side choice on intact lagcomp (Pose_Break effect: each side keeps at least 25% share,
+    // preventing resolvers from locking onto a static side while still favoring the safer side).
+    float Choose_Group(int Shooter, float Fallback, bool Intact_Lagcomp, unsigned int Random_U32) const
+    {
+        if (!Intact_Lagcomp) return Fallback;
+        const float Rate_Plus = Rate(Shooter, 0);
+        const float Rate_Minus = Rate(Shooter, 1);
+        const float Prob_Plus = std::clamp(0.5f + (Rate_Minus - Rate_Plus) * 2.5f, 0.25f, 0.75f);
+        const float Draw = static_cast<float>((Random_U32 >> 8) * (1.0 / 16777216.0));
+        return Draw < Prob_Plus ? 1.f : -1.f;
+    }
 };
 
 // r11 (Classic_Pitch_Learner): two pitches look the same to every other client. -180.0055 (Classic_Fake_Up) is clamped
@@ -155,14 +215,24 @@ struct Classic_Side_Learner
 // before). A shooter whose resolver learns the pitch, as ours learned wd40's and Kaise's, starts hitting the head on
 // the pitch I keep: Needed head hits in his last Window shots on it switch the pitch I use while facing him. The switch
 // can't be seen on the network, so a learner chasing it stays one step behind.
+// r12 (Classic_Pitch_Mix): once a shooter lands a headshot on us, decay-weighted rates drive per-group mixing between
+// up and down behind the identical 179.91 network value so pitch learners cannot camp either pitch.
 struct Classic_Pitch_Learner
 {
     static constexpr int Window = 10;
 
     static constexpr int Needed = 2;
 
+    static constexpr float Decay = 0.90f;
+
     // His recent shots at me on each pitch (0 up, 1 down), newest in bit 0, a set bit for a head hit
     unsigned int History[65][2] = {};
+
+    float Decayed_Shots[65][2] = {};
+
+    float Decayed_Heads[65][2] = {};
+
+    bool Seen_Head[65] = {};
 
     bool Down[65] = {};
 
@@ -170,6 +240,9 @@ struct Classic_Pitch_Learner
     {
         if (Shooter <= 0 || Shooter >= 65) return;
         History[Shooter][0] = History[Shooter][1] = 0u;
+        Decayed_Shots[Shooter][0] = Decayed_Shots[Shooter][1] = 0.f;
+        Decayed_Heads[Shooter][0] = Decayed_Heads[Shooter][1] = 0.f;
+        Seen_Head[Shooter] = false;
         Down[Shooter] = false;
     }
 
@@ -184,14 +257,67 @@ struct Classic_Pitch_Learner
         return Count;
     }
 
+    float Pitch_Rate(int Shooter, bool On_Down) const
+    {
+        if (Shooter <= 0 || Shooter >= 65) return 0.05f;
+        const int Arm = On_Down ? 1 : 0;
+        return (Decayed_Heads[Shooter][Arm] + 0.25f) / (Decayed_Shots[Shooter][Arm] + 5.f);
+    }
+
+    bool Pick_For_Group(int Target, bool Mix_Enabled, unsigned int Random_U32) const
+    {
+        if (Target <= 0 || Target >= 65) return false;
+        if (!Mix_Enabled || !Seen_Head[Target]) return Down[Target];
+        const float Up_Rate = Pitch_Rate(Target, false);
+        const float Down_Rate = Pitch_Rate(Target, true);
+        const float Prob_Down = std::clamp(0.5f + (Up_Rate - Down_Rate) * 2.5f, 0.25f, 0.75f);
+        const float Draw = static_cast<float>((Random_U32 >> 8) * (1.0 / 16777216.0));
+        return Draw < Prob_Down;
+    }
+
+    // Hardened mixing against top opponents with pitch memory/auto pitch learners: starts 50/50 per-group
+    // Up/Down mixing immediately once priority threat is present or any enemy in the session has landed a head hit,
+    // keeping [0.30, 0.70] entropy so neither pitch can be camped.
+    bool Any_Head_Seen() const
+    {
+        for (int S = 1; S != 65; ++S)
+            if (Seen_Head[S]) return true;
+        return false;
+    }
+
+    bool Pick_For_Group_Hardened(int Target, bool Mix_Enabled, bool Priority_Or_PostShot, unsigned int Random_U32) const
+    {
+        if (Target <= 0 || Target >= 65) return false;
+        if (!Mix_Enabled) return Down[Target];
+        const bool Has_Record = Seen_Head[Target] || (Decayed_Shots[Target][0] + Decayed_Shots[Target][1]) >= 1.f;
+        if (!Has_Record && !Priority_Or_PostShot && !Any_Head_Seen()) return Down[Target];
+        const float Up_Rate = Pitch_Rate(Target, false);
+        const float Down_Rate = Pitch_Rate(Target, true);
+        const float Prob_Down = std::clamp(0.5f + (Up_Rate - Down_Rate) * 2.5f, 0.30f, 0.70f);
+        const float Draw = static_cast<float>((Random_U32 >> 8) * (1.0 / 16777216.0));
+        return Draw < Prob_Down;
+    }
+
     // One shot of his at me while Was_Down was sent; Head: it hit my head. True when his pitch switched.
-    bool Observe(int Shooter, bool Was_Down, bool Head)
+    bool Observe(int Shooter, bool Was_Down, bool Head, bool Fast_Adapt = false)
     {
         if (Shooter <= 0 || Shooter >= 65) return false;
-        unsigned int& Bits = History[Shooter][Was_Down ? 1 : 0];
+        for (int Arm = 0; Arm != 2; ++Arm)
+        {
+            Decayed_Shots[Shooter][Arm] *= Decay;
+            Decayed_Heads[Shooter][Arm] *= Decay;
+        }
+        const int Used = Was_Down ? 1 : 0;
+        Decayed_Shots[Shooter][Used] += 1.f;
+        Decayed_Heads[Shooter][Used] += Head ? 1.f : 0.f;
+        if (Head) Seen_Head[Shooter] = true;
+
+        unsigned int& Bits = History[Shooter][Used];
         Bits = ((Bits << 1) | (Head ? 1u : 0u)) & ((1u << Window) - 1u);
+        const bool Triggered = Recent_Heads(Shooter, Was_Down) >= Needed
+            || (Fast_Adapt && Head && Pitch_Rate(Shooter, !Was_Down) <= Pitch_Rate(Shooter, Was_Down) + 0.02f);
         // He hit a pitch I don't use against him any more (another enemy was faced): nothing to switch
-        if (Was_Down != Down[Shooter] || Recent_Heads(Shooter, Was_Down) < Needed) return false;
+        if (Was_Down != Down[Shooter] || !Triggered) return false;
         Down[Shooter] = !Was_Down;
         // Both start over: old head hits on the pitch switched to (in flight, or while another enemy was faced) must
         // not switch him straight back on its first head hit

@@ -115,6 +115,11 @@ struct Player_Data_Structure
     int Yaw_State;
     int Yaw_Observations;
 	bool Prediction_Ducked;
+    float Yaw_Flip_Average;
+    __int32 Yaw_Flip_Streak;
+    __int8 Cold_Wall_Side;
+    float Cold_Wall_Time;
+    float Cold_Wall_Left[2];
 
 	// The two fields above hold a real update (0 until the first one after connecting)
 
@@ -232,9 +237,35 @@ struct Player_Data_Structure
 
 	__int32 Same_Time_Moves;
 
+	// r12.3 (Sim_Stall, Post_Data_Update.hpp): his simulation time is frozen while he moves. The client decodes a
+	// simulation time that is more than ~1 s behind the server as the bare 100-tick network base (a whole second: the
+	// TARGET STUCK lines' 477.000, 14387.000), so it never changes between bases. That old a time is past sv_maxunlag, so
+	// the server keeps only his current position for lag compensation: his records can't be shot, and Extrapolate leads
+	// his latest snapshot. Stall_Last_Origin is his origin in the previous snapshot; Stall_Score counts snapshots that
+	// moved him without a new simulation time (reset after 1 s without one).
+
+	float Stall_Last_Origin[3];
+
+	__int32 Stall_Score;
+
+	float Stall_Last_Move_Real;
+
+	__int8 Sim_Stalled;
+
+	// His own (networked) simulation time in the previous snapshot: a sane step from it ends the stall
+
+	float Stall_Own_Simulation_Time;
+
 	float Stuck_Since;
 
 	float Stuck_Log_Time;
+
+	// Visuals state (Visuals.hpp, Event_Processor.hpp): updated on spawn/death so dormant ESP hides players killed
+	// out of PVS and clears stale round positions immediately on respawn.
+
+	__int8 Dead;
+
+	unsigned __int32 Visuals_Epoch;
 };
 
 Player_Data_Structure Players_Data[65];

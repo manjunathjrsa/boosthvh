@@ -142,9 +142,18 @@ int main()
 
 	Interface_Fake_Duck.Integer = 2;
 
-	Check(Fake_Duck_Decide_State(0, 0, 0, 0, 3.f, Interval) != -1, "mode 2, key up, air: on");
+	Check(Fake_Duck_Decide_State(0, 0, 0, 0, 3.f, Interval) == -1, "legacy mode 2, key up, air: off");
 
 	Check(Fake_Duck_Decide_State(0, 1, 0, 0, 3.01f, Interval) == -1, "mode 2, key up, ground: off");
+
+    Check(Fake_Duck_Decide_State(1, 0, 0, 0, 3.02f, Interval) != -1,
+        "legacy mode 2 activates while held");
+    Check(Fake_Duck_Decide_State(0, 0, 0, 1, 3.03f, Interval) == -1,
+        "release stops fake duck within a choked packet group");
+    Check(Fake_Duck_Decide_State(1, 0, 0, 2, 3.04f, Interval) != -1,
+        "pressing again activates immediately");
+    Check(Fake_Duck_Decide_State(0, 0, 0, 3, 3.05f, Interval) == -1,
+        "second release does not leave a toggle latched");
 
 	// Log tag
 
@@ -163,7 +172,7 @@ int main()
 
 	for (int Random_Arm = 0; Random_Arm != 2; Random_Arm += 1)
 	{
-		Interface_Fake_Duck.Integer = 2;
+		Interface_Fake_Duck.Integer = 1;
 
 		Interface_Pose_Break.Integer = Random_Arm == 1 ? 1 : 0;
 
@@ -183,7 +192,7 @@ int main()
 
 			for (int Command = 0; Command != Size; Command += 1)
 			{
-				int State = Fake_Duck_Decide_State(0, 0, 0, Command, Time, Interval);
+				int State = Fake_Duck_Decide_State(1, 0, 0, Command, Time, Interval);
 
 				Time += Interval;
 

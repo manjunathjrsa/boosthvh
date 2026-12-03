@@ -7,6 +7,8 @@ namespace Midnight
     constexpr Color Accent{151, 163, 255}, Surface{12, 15, 23, 238};
     constexpr Color Card{24, 28, 41, 220}, Border{49, 56, 77, 210};
 
+    constexpr Color Player_Team(int team) { return team == 2 ? Color{255, 151, 127} : Color{115, 201, 255}; }
+
     struct Canvas
     {
         struct Int_Rect { int X0, Y0, X1, Y1; };

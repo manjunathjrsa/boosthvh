@@ -1,3 +1,5 @@
+#include "Prediction_Timing.hpp"
+
 struct Prediction_Field_Structure
 {
 	__int32 Type;
@@ -55,6 +57,8 @@ struct Prediction_Copy_Structure
 };
 
 Prediction_Copy_Structure Predicton_Copy;
+
+bool Prediction_Compare_Acknowledged = false;
 
 __int32 Compute_Flat_Offset(__int32* Offset, Prediction_Descriptor_Structure* Descriptor, void* Search_Field, __int32 Base_Offset)
 {
@@ -166,7 +170,7 @@ void Prediction_Error_Note(const char* Name)
 
 // After each snapshot's compare (Redirected_Post_Network_Data_Received)
 
-void Prediction_Error_Snapshot_Done(__int32 Commands_Acknowledged)
+void Prediction_Error_Snapshot_Done(__int32 Commands_Acknowledged, __int32 Packet_Acknowledged, __int32 Pending_Acknowledged)
 {
 	Global_Variables_Structure* Global_Variables = *(Global_Variables_Structure**)607726732;
 
@@ -186,7 +190,8 @@ void Prediction_Error_Snapshot_Done(__int32 Commands_Acknowledged)
 
 			Statistics_Format_My_State(My_State, sizeof(My_State));
 
-			Statistics_Log("PREDICTION ERROR -> %s | command %d | me: %s", Prediction_Error_Names, Commands_Acknowledged, My_State);
+			Statistics_Log("PREDICTION ERROR -> %s | command %d | packet acks %d pending %d | me: %s",
+                Prediction_Error_Names, Commands_Acknowledged, Packet_Acknowledged, Pending_Acknowledged, My_State);
 		}
 
 		Prediction_Error_Names_Size = 0;
@@ -210,7 +215,8 @@ void Prediction_Error_Snapshot_Done(__int32 Commands_Acknowledged)
 			Size += snprintf(Fields + Size, sizeof(Fields) - Size, Index == 0 ? "%s %d" : ", %s %d", Prediction_Error_Fields[Index].Name, Prediction_Error_Fields[Index].Count);
 		}
 
-		Statistics_Log("PREDICTION -> %d of %d snapshots in 10 s had prediction errors (rubber-banding) | fields: %s", Prediction_Error_Snapshots, Prediction_Error_Checked, Fields);
+		Statistics_Log("PREDICTION -> %d of %d snapshots in 10 s had prediction errors (rubber-banding) | fields: %s | acknowledged history comparisons",
+            Prediction_Error_Snapshots, Prediction_Error_Checked, Fields);
 
 		Prediction_Error_Checked = 0;
 
@@ -224,7 +230,7 @@ void Prediction_Error_Snapshot_Done(__int32 Commands_Acknowledged)
 
 void Predicton_Copy_Compare(const char* Class_Name, const char* Field_Name, const char* Field_Type, __int8 Networked, __int8 No_Error_Check, __int8 Differs, __int8 Within_Tolerance, const char* Value)
 {
-	if (Differs == 1 && Within_Tolerance == 0 && No_Error_Check == 0)
+	if (Prediction_Compare_Acknowledged && Differs == 1 && Within_Tolerance == 0 && No_Error_Check == 0)
 	{
 		Prediction_Error_Note(Field_Name);
         if (V7_Shift.Checking_Prediction && Field_Name
@@ -256,24 +262,35 @@ void __thiscall Redirected_Post_Network_Data_Received(void* Unknown_Parameter, _
         return;
     }
     const int Raw_Tickbase = *reinterpret_cast<int*>(reinterpret_cast<unsigned int>(Local_Player) + 3592);
-    V7_Shift.Checking_Prediction = V7_Shift.Waiting && V7_Shift.Ack_Command >= V7_Shift.Last
-        && V7_Shift.Ack_Command - V7_Shift.Last <= 90;
-
 	Commands_Acknowledged = max(0, Commands_Acknowledged);
 
-	void* Prediction_Frame = *(void**)((unsigned __int32)Local_Player + 700 + (90 - ((Commands_Acknowledged - 1) % 90 + 1) * 90 % -~90) * 4);
+    // Verified in client.dll: CPrediction::PostNetworkDataReceived at
+    // 0x2412B220 adds packet acks to this+0x14, then passes that total to
+    // C_BaseEntity::PostNetworkDataReceived (0x24043640). The latter reads
+    // history at entity+0x2BC and requires original data at entity+0x424.
+    const int Pending_Acknowledged = *reinterpret_cast<const int*>(reinterpret_cast<unsigned int>(Unknown_Parameter) + 0x14);
+    const auto Frame_Choice = Prediction_Select_Frame(Pending_Acknowledged, Commands_Acknowledged);
+    void* Prediction_Frame = nullptr;
+    const auto Frames = reinterpret_cast<void* const*>(reinterpret_cast<unsigned int>(Local_Player) + 700);
+    if (Frame_Choice.Valid && Frames[90]) Prediction_Frame = Frames[Frame_Choice.Index];
+    V7_Shift.Checking_Prediction = Frame_Choice.Comparable && V7_Shift.Waiting
+        && V7_Shift.Ack_Command >= V7_Shift.Last && V7_Shift.Ack_Command - V7_Shift.Last <= 90;
 
 	if (Prediction_Frame != nullptr)
 	{
+        // The original-network slot is still copied for tolerance handling.
+        // It has no acknowledged command prediction to grade for errors.
+        Prediction_Compare_Acknowledged = Frame_Choice.Comparable;
 		Predicton_Copy.Construct(Local_Player, Prediction_Frame, (void*)Predicton_Copy_Compare);
 
 		using Transfer_Data_Type = __int32(__thiscall*)(Prediction_Copy_Structure* Prediction_Copy, void* Unknown_Parameter, __int32 Entity_Number, Prediction_Descriptor_Structure* Descriptor);
 
 		Transfer_Data_Type(605218912)(&Predicton_Copy, nullptr, -1, (Prediction_Descriptor_Structure*)607768164);
+        Prediction_Compare_Acknowledged = false;
 
-		if (Interface_Statistics_Log.Integer == 1)
+		if (Interface_Statistics_Log.Integer == 1 && Frame_Choice.Comparable)
 		{
-			Prediction_Error_Snapshot_Done(Commands_Acknowledged);
+			Prediction_Error_Snapshot_Done(Frame_Choice.Commands, Commands_Acknowledged, Pending_Acknowledged);
 		}
 		else
 		{

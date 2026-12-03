@@ -87,3 +87,47 @@ inline float Anti_Aim_Roll_Value(float requested)
     // Stay away from a 90-degree roll, where horizontal right can collapse.
     return requested < -45.f ? -45.f : (requested > 45.f ? 45.f : requested);
 }
+
+// Phase 2 Resolver: track rapid alternating yaw flips (jitter AA) and bias cold-start
+// candidate selection before real hit feedback arrives.
+inline void Resolver_Update_Jitter(int yaw_state, float yaw_delta, int& flip_streak, float& flip_avg)
+{
+    const float abs_delta = std::fabs(yaw_delta);
+    if (yaw_state == 1 && abs_delta >= 45.f)
+    {
+        if (flip_streak < 16) ++flip_streak;
+        flip_avg = flip_streak <= 1 ? abs_delta : flip_avg + 0.35f * (abs_delta - flip_avg);
+    }
+    else if (flip_streak > 0)
+    {
+        --flip_streak;
+    }
+}
+
+inline float Resolver_Jitter_Prior(float candidate_angle, int yaw_state, int flip_streak, float /*flip_avg*/, float candidate_shots)
+{
+    if (yaw_state != 1 || flip_streak < 2 || candidate_shots >= 3.f) return 0.f;
+    const float fade = 1.f - (candidate_shots < 0.f ? 0.f : candidate_shots) / 3.f;
+    const float abs_angle = std::fabs(candidate_angle);
+    if (abs_angle <= 5.f) return 0.07f * fade;
+    if (abs_angle <= 45.f) return 0.04f * fade;
+    return 0.f;
+}
+
+inline int Resolver_Wall_Edge_Side(float left_fraction, float right_fraction)
+{
+    if (left_fraction < 0.98f && left_fraction + 0.08f < right_fraction) return 1;
+    if (right_fraction < 0.98f && right_fraction + 0.08f < left_fraction) return -1;
+    return 0;
+}
+
+inline float Resolver_Freestand_Cold_Prior(const float* candidate_head, const float* enemy_center,
+    const float* left_dir_2d, int wall_side, float candidate_shots)
+{
+    if (wall_side == 0 || !candidate_head || !enemy_center || !left_dir_2d || candidate_shots >= 3.f) return 0.f;
+    const float fade = 1.f - (candidate_shots < 0.f ? 0.f : candidate_shots) / 3.f;
+    const float dx = candidate_head[0] - enemy_center[0];
+    const float dy = candidate_head[1] - enemy_center[1];
+    const float side_dot = (dx * left_dir_2d[0] + dy * left_dir_2d[1]) * static_cast<float>(wall_side);
+    return side_dot > 2.f ? 0.055f * fade : 0.f;
+}

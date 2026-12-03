@@ -8,6 +8,7 @@ void Break_Lag_Forget_Enemy(int Number);
 
 void Lag_Records_Reset_Player(int Number);
 void Event_Reset_Incoming_Shot(int Number);
+void Visuals_Add_Bullet_Tracer(const float* Start, const float* End, __int8 Is_Local);
 
 void Event_Reset_Connection(int Number)
 {
@@ -35,8 +36,10 @@ void Event_Reset_Connection(int Number)
     if (Anti_Aim_Threat == Number) { Anti_Aim_Threat = 0; Anti_Aim_Threat_Time = 0.f; }
     Event_Reset_Incoming_Shot(Number);
 	auto Priority = Players_Data[Number].Priority;
+	const unsigned __int32 Next_Visuals_Epoch = Players_Data[Number].Visuals_Epoch + 1;
 	Players_Data[Number] = {};
 	Players_Data[Number].Priority = Priority;
+	Players_Data[Number].Visuals_Epoch = Next_Visuals_Epoch;
 	Players_Data[Number].Tolerance = Interface_Bruteforce_Tolerance.Integer;
 	Weapon_Aim_Results.Reset_Player(Number);
 	Combat_Waits[Number].Reset();
@@ -240,11 +243,16 @@ void Flush_Shots_At_Me()
 
 			const bool Classic_Head = Shot->Hurt == 1 && (Shot->Head || Shot->Fatal);
 
-			// r7: every shot at me counts for the classic side that was on (before this batch's flip)
+			// r7/r12.1: every shot at me counts for the classic side that was on when he fired. With Classic_Ground_Jitter
+			// that is the choked desync side drawn for the group (it places the head; the sent side stays fixed), the same
+			// side Classic_Side_Learner::Choose_Group draws from these rates.
+
+			const float Feedback_Side = (Shot->Packet_Known && Shot->Packet_Context.Classic_Side != 0.f)
+				? Shot->Packet_Context.Classic_Side : Anti_Aim_Classic_Learned_Side();
 
 			if (Interface_Anti_Aim_Classic.Integer == 1)
 			{
-				Anti_Aim_Classic_Sides.Observe(Enemy, Anti_Aim_Classic_Effective_Side(), Classic_Head);
+				Anti_Aim_Classic_Sides.Observe(Enemy, Feedback_Side, Classic_Head);
 			}
 
 			if (Classic_Head)
@@ -252,18 +260,18 @@ void Flush_Shots_At_Me()
 				Classic_Head_Shooter = Enemy;
 			}
 
-			// r11 (Classic_Pitch_Learner): his head hits on the pitch that was sent (head hits only: a body kill says
-			// nothing about where my head is)
+			// r11/r12 (Classic_Pitch_Learner + Classic_Pitch_Mix): his head hits on the pitch that was sent
 
 			if (Interface_Anti_Aim_Classic.Integer == 1 && Interface_Classic_Fake_Up.Integer == 1 && Interface_Classic_Pitch_Learner.Integer == 1)
 			{
-				const bool Pitch_Was_Down = Classic_Pitch_Down_Sent;
+				const bool Pitch_Was_Down = (Shot->Packet_Known && Shot->Packet_Context.Classic_Pitch_Down >= 0)
+					? (Shot->Packet_Context.Classic_Pitch_Down != 0) : Classic_Pitch_Down_Sent;
 
 				const bool Pitch_Head = Shot->Hurt == 1 && Shot->Head;
 
 				const int Pitch_Heads = Anti_Aim_Classic_Pitches.Recent_Heads(Enemy, Pitch_Was_Down) + (Pitch_Head ? 1 : 0);
 
-				if (Anti_Aim_Classic_Pitches.Observe(Enemy, Pitch_Was_Down, Pitch_Head))
+				if (Anti_Aim_Classic_Pitches.Observe(Enemy, Pitch_Was_Down, Pitch_Head, Interface_Classic_Pitch_Mix.Integer == 1))
 				{
 					Classic_Pitch_Switches += 1;
 
@@ -405,6 +413,10 @@ void Event_Processor_Handle(void* Event)
                         ++V7_Model_Epoch[Victim_Number];
 						Victim_Data->Health = 100;
 
+						Victim_Data->Dead = 0;
+
+						Victim_Data->Visuals_Epoch += 1;
+
 						Victim_Data->Body_Damage_Life = 0;
 
 						Victim_Data->Armor_Known = 0;
@@ -414,6 +426,10 @@ void Event_Processor_Handle(void* Event)
 						Victim_Data->Velocity_Samples = 0;
 
 						Victim_Data->Movement_Heading.Reset();
+						Victim_Data->Yaw_Flip_Streak = 0;
+						Victim_Data->Yaw_Flip_Average = 0.f;
+						Victim_Data->Cold_Wall_Side = 0;
+						Victim_Data->Cold_Wall_Time = 0.f;
 						Victim_Data->Prediction_Motion_Window.Reset();
 						Victim_Data->Prediction_Motion_Arc.Reset();
 						Victim_Data->Prediction_Lead_Calibration.Reset();
@@ -504,6 +520,12 @@ void Event_Processor_Handle(void* Event)
 								Victim_Data->Helmet_Known = 1;
 							}
 						}
+					}
+					else if (Name[7] == 'd')
+					{
+						Victim_Data->Dead = 1;
+
+						Victim_Data->Health = 0;
 					}
 				}
 			}
@@ -639,7 +661,11 @@ void Event_Processor_Handle(void* Event)
 
 									if (Revert == 1)
 									{
-										if (Player_Data->Memory_Tolerance == 0)
+										if (Credited_Shot->Extrapolated == 1 && Interface_Resolver_Extrapolated.Integer >= 2)
+										{
+											Bruteforce_Extrap_Index[Victim_Number] = (Credited == 1 ? Credited_Shot->Angle_Index : Bruteforce_Extrap_Index[Victim_Number]) % Bruteforce_Angles_Count;
+										}
+										else if (Player_Data->Memory_Tolerance == 0)
 										{
 											if (Player_Data->Tolerance == Interface_Bruteforce_Tolerance.Integer)
 											{
@@ -714,6 +740,11 @@ void Event_Processor_Handle(void* Event)
 					};
 
 					Statistics_On_Local_Impact(Local_Impact);
+
+					using Get_Eye_Pos_Event_Type = void(__thiscall*)(void* Entity, float* Eye);
+					float Local_Eye[3]{};
+					Get_Eye_Pos_Event_Type(604058320)(Local_Player, Local_Eye);
+					Visuals_Add_Bullet_Tracer(Local_Eye, Local_Impact, 1);
 				}
 				else
 				{
@@ -743,6 +774,11 @@ void Event_Processor_Handle(void* Event)
 
 							Shooter_Origin[2] + 60.f
 						};
+
+						if (*(__int8*)((unsigned __int32)Shooter + 320) == 0)
+						{
+							Visuals_Add_Bullet_Tracer(Shooter_Eye, Impact, 0);
+						}
 
 						float Distance = Anti_Bruteforce_Bullet_Distance((*(Global_Variables_Structure**)607726732)->Real_Time, Shooter_Eye, Impact);
 

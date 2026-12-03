@@ -591,16 +591,99 @@ bool Classic_Pitch_Down_Sent;
 
 __int32 Classic_Pitch_Switches;
 
+// r12: per-packet-group latched classic state (drawn once at Choked_Commands == 0 so choked & sent commands match)
+float Classic_Group_Side = -1.f;
+float Classic_Group_Yaw_Jitter = 0.f;
+float Classic_Choked_Desync_Side = -1.f;
+float Classic_Choked_Desync_Mag = 90.f;
+bool Classic_Post_Shot_Flip = false;
+bool Classic_Group_Pitch_Down = false;
+bool Classic_Group_Intact = false;
+__int32 Classic_Group_Choked_Commands = 0;
+
+inline float Anti_Aim_Classic_Effective_Side();
+
+void Classic_Group_Begin(__int32 Target, float Speed, float Interval, __int32 Maximum_Choke, bool Force_New)
+{
+	const int Max_Cap = std::clamp(Maximum_Choke, 0, 21);
+	const bool Intact = Interval <= 0.f || Interval > 0.1f || Speed * Interval * static_cast<float>(Max_Cap + 1) <= 64.f;
+	Classic_Group_Intact = Intact;
+
+	if (Force_New)
+	{
+		Classic_Group_Choked_Commands = 0;
+
+		// Keep Sent_Yaw steady on the learned slow side so random group flips never leak over m_angEyeAngles.y.
+		Classic_Group_Side = Interface_Anti_Aim_Classic_Flip.Integer == 0 ? 1.f : Anti_Aim_Classic_Side;
+
+		// Randomize choked Feet_Yaw side & magnitude independently per group (both intact lagcomp and fast movement)
+		// to maximize Pose_Break spine/head/chest rotation against smart resolvers.
+		const float Prev_Choked_Side = Classic_Choked_Desync_Side;
+		const unsigned int Desync_Rng = Anti_Aim_Random_U32();
+		if (Classic_Post_Shot_Flip)
+		{
+			Classic_Choked_Desync_Side = -Prev_Choked_Side;
+		}
+		else if (Interface_Anti_Aim_Classic_Flip.Integer == 2 && Intact)
+		{
+			Classic_Choked_Desync_Side = Anti_Aim_Classic_Sides.Choose_Group(Target, Anti_Aim_Classic_Side, true, Desync_Rng);
+		}
+		else
+		{
+			Classic_Choked_Desync_Side = (Desync_Rng & 1u) ? 1.f : -1.f;
+		}
+		static constexpr float Choke_Mags[3] = { 72.f, 82.f, 90.f };
+		Classic_Choked_Desync_Mag = Choke_Mags[(Desync_Rng >> 1) % 3u];
+
+		static unsigned int Classic_Group_Counter = 0;
+		++Classic_Group_Counter;
+		Classic_Group_Yaw_Jitter = Interface_Classic_Ground_Jitter.Integer == 1
+			? Classic_Three_Way_Jitter_Offset(Classic_Group_Counter, Anti_Aim_Random_U32(), true, Intact ? 30.f : 18.f)
+			: 0.f;
+
+		if (Interface_Classic_Pitch_Learner.Integer == 1)
+		{
+			const bool Priority_Threat = Target > 0 && Target < 65 && Players_Data[Target].Priority >= 1;
+			if (Classic_Post_Shot_Flip && Interface_Classic_Pitch_Mix.Integer == 1)
+			{
+				Classic_Group_Pitch_Down = !Classic_Group_Pitch_Down;
+			}
+			else
+			{
+				Classic_Group_Pitch_Down = Anti_Aim_Classic_Pitches.Pick_For_Group_Hardened(
+					Target, Interface_Classic_Pitch_Mix.Integer == 1, Priority_Threat, Anti_Aim_Random_U32());
+			}
+		}
+		else
+		{
+			Classic_Group_Pitch_Down = false;
+		}
+		Classic_Post_Shot_Flip = false;
+	}
+}
+
 bool Classic_Pitch_Down_Now()
 {
-	return Interface_Classic_Pitch_Learner.Integer == 1 && Anti_Aim_Classic_Pitches.Use_Down(Classic_Pitch_Target);
+	if (Interface_Classic_Pitch_Learner.Integer != 1) return false;
+	if (Interface_Classic_Pitch_Mix.Integer == 1) return Classic_Group_Pitch_Down;
+	return Anti_Aim_Classic_Pitches.Use_Down(Classic_Pitch_Target);
 }
 
 // The side Copy_Command applies: Anti_Aim_Classic_Flip 0 keeps the old source's offsets
 
 inline float Anti_Aim_Classic_Effective_Side()
 {
-	return Interface_Anti_Aim_Classic_Flip.Integer == 0 ? 1.f : Anti_Aim_Classic_Side;
+	if (Interface_Anti_Aim_Classic_Flip.Integer == 0) return 1.f;
+	if (Interface_Classic_Ground_Jitter.Integer == 1 && Interface_Anti_Aim_Classic_Flip.Integer == 2) return Classic_Group_Side;
+	return Anti_Aim_Classic_Side;
+}
+
+// The side the classic side learner counts a shot at me for (Copy_Command.hpp, Event_Processor.hpp)
+
+inline float Anti_Aim_Classic_Learned_Side()
+{
+	return Classic_Feedback_Side(Interface_Classic_Ground_Jitter.Integer == 1,
+		Classic_Choked_Desync_Side, Anti_Aim_Classic_Effective_Side());
 }
 
 // Freestanding (Anti_Aim.hpp): 0 none, 1 my head goes to the left side of the strongest enemy (seen from me facing him),

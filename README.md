@@ -1,12 +1,110 @@
 # COMPITATOR WARE
 
-Current source and build: **v7.6.1-r10**, with the classic anti-aim and fakelag from the old Segregation source enabled by default (`Anti_Aim_Classic 1`). r6 keeps it on while no enemy is sent. r10 learns a fake pitch from close extrapolated passes and remembers it by player name, sends a fake-up pitch, and holds slow takeoffs in sight. r9 keeps the pitch learned for an enemy's fake pitch through round starts. r8 adds 0-2 random extra choked commands past 64 units to the classic fakelag. r7 learns which side each shooter hits less, and lets the resolver learn from shots at lag-comp breakers. The r4 predictive-defense pipeline is still in the build and comes back with `Anti_Aim_Classic 0`. The saved v7.6.1 BEST build remains available for rollback.
+The working source and the release CPL identify as **v7.6.1-r12.5** (head only, chest only when it kills; resolver angles start from their logged rates; shots held until their packet breaks lag compensation; enemies with a frozen simulation time are shot again; slow jumps held while an enemy sees me), with the classic anti-aim and fakelag from the old Segregation source enabled by default (`Anti_Aim_Classic 1`). r12.1 tests the r12 changes one at a time, starting with `Classic_Mid_Choke`. r6 keeps it on while no enemy is sent. r10 learns a fake pitch from close extrapolated passes and remembers it by player name, sends a fake-up pitch, and holds slow takeoffs in sight. r9 keeps the pitch learned for an enemy's fake pitch through round starts. r8 adds 0-2 random extra choked commands past 64 units to the classic fakelag. r7 learns which side each shooter hits less, and lets the resolver learn from shots at lag-comp breakers. The r4 predictive-defense pipeline is still in the build and comes back with `Anti_Aim_Classic 0`. The saved v7.6.1 BEST build remains available for rollback.
 
 - [Current CPL](Release/Compitator_Ware.cpl)
 - [Saved BEST CPL](Release/baseline/Compitator_Ware_v7_6_1_BEST.cpl)
 - [Baseline configuration and build instructions](docs/CONFIGURATION.md)
 
-The saved BEST CPL remains unchanged, with SHA256 `EE96D26D031CF0C9A7AE500937B75E55514BD7A578EF3F2936C7567846129C43`. The current CPL identifies itself as `v7.6.1-r11` in its session header; its SHA256 is `4F68F431C67B89D5714314420CA8A12ADA39C9F76DB45234794B0E43387BF1C2`. r10.3 was `7C7E30D8656DCA22FA159FFE0B878CF8D55D37218BBB69025E18368C4380C4AA`. r10.2 was `9A63769F717F8FFB1ADFA90E28E181AC42DEA19FCA77A873196A2C78658B1BBB`. r10.1 was `7437CC9051819002417BB97F2338A0DDE621A6B7EA0B413CC1BAE31506B353AE`. The first r10 build (`F38D794F820A3230CA4389649A22A4FCC1A65AA4F3BE3883DD3E4DF39CA47FF8`) crashed while joining a server. The r9 CPL (SHA256 `4035A5181FB06BAC90BAA68A3E4B261FFD88FB6A0A567351536F7E6D6B13F122`) is kept in `logs/rollback/20261130-r9/`. The r8 CPL (SHA256 `6F9FA687FA4A309A7CBE9288C8568A97D4C75C6B8D076571961421C28E778A6C`) is kept in `logs/rollback/20261130-r8/`. The r7.1 CPL had SHA256 `6948F515740C933E3462B6438DBFD40CC5E20AB545FDC80D3C46865CBD78362A`; it was replaced by the r8 build without a copy. The r7 CPL (SHA256 `983EEE96FADE970C6BB65A98FC85A8E463A04E3237D2A21687A63DC2B8AFB5D0`) is kept in `logs/rollback/20261128-classic-r7/`. The r6 CPL (SHA256 `A1A842CBE77A0215F4F214720970A8F0E0C188CA7599A30FBC5DD60F506C5A48`) is kept in `logs/rollback/20261128-classic-r6/`. The r5 CPL (SHA256 `89DDA897D205AA38F217B26A978E8C0891633C1955E9D7A34BAED280311B3E5E`) is kept in `logs/rollback/20261128-classic-r5/`. The r4 CPL (SHA256 `3577C3410F8D54BE106AF54E170C86058D389D8551E596BB04719AE7C8211346`) was overwritten by the r5 build without a copy; r4's anti-aim is reproduced by the settings line in the r5 section. The r1 CPL (SHA256 `D1BA8EDA443D3247F4C5F60DF5C28A68EEDCDB673D8F7940C5ACFCF5EFEB9613`) and its source are kept in `logs/rollback/20261128-aa-r2/`.
+The saved BEST CPL remains unchanged, with SHA256 `EE96D26D031CF0C9A7AE500937B75E55514BD7A578EF3F2936C7567846129C43`. The current CPL identifies itself as `v7.6.1-r12.5` in its session header. Its SHA256 is `10161B33422A9B7D6916EEA5109FAE32309A0B322B1D74B3C35A641990E51054`. The r12.4 CPL (`649993DC6C5E9A1996FF2D5919172A343DFF05A865B4F995F53E45410814818A`, played 3 Dec 17:58) and its resolver and pitch memory files are kept in `logs/rollback/20261203-r12.4/`. The r12.3 CPL (`0213AAF9027943FDDFE9049C8EB1FF970F3E39BCF6BE09C77660F52EF19D1943`, played 3 Dec 17:30) and its resolver and pitch memory files are kept in `logs/rollback/20261203-r12.3/`. The r12.1 CPL it replaced (`9FCBBEC68440625CF9F478232678D1D8C7B2AC9FF5A8361DB89B7F1B548DCFE6`, played 3 Dec from 17:06) was overwritten without a copy. r12.1 behaviour is r12.3 with `Sim_Stall 0` and `Takeoff_Guard 1`, except that body aim can no longer be turned on. r12.2 was never copied to Release or played. The r12 CPL played on 3 Dec (SHA256 `96FF275F16CD383031E52D6A2D5D21029A6D1E8015D0F8E21A1796A80E3B8479`; the earlier r12 build was `AE16D27542AE83649D89529C08112CAAB8253D2D889EA6D7A3EABF352350A21B`), its resolver and pitch memory files and its source diff are kept in `logs/rollback/20261203-r12/`. The r11 CPL had SHA256 `4F68F431C67B89D5714314420CA8A12ADA39C9F76DB45234794B0E43387BF1C2`. r10.3 was `7C7E30D8656DCA22FA159FFE0B878CF8D55D37218BBB69025E18368C4380C4AA`. r10.2 was `9A63769F717F8FFB1ADFA90E28E181AC42DEA19FCA77A873196A2C78658B1BBB`. r10.1 was `7437CC9051819002417BB97F2338A0DDE621A6B7EA0B413CC1BAE31506B353AE`. The first r10 build (`F38D794F820A3230CA4389649A22A4FCC1A65AA4F3BE3883DD3E4DF39CA47FF8`) crashed while joining a server. The r9 CPL (SHA256 `4035A5181FB06BAC90BAA68A3E4B261FFD88FB6A0A567351536F7E6D6B13F122`) is kept in `logs/rollback/20261130-r9/`. The r8 CPL (SHA256 `6F9FA687FA4A309A7CBE9288C8568A97D4C75C6B8D076571961421C28E778A6C`) is kept in `logs/rollback/20261130-r8/`. The r7.1 CPL had SHA256 `6948F515740C933E3462B6438DBFD40CC5E20AB545FDC80D3C46865CBD78362A`; it was replaced by the r8 build without a copy. The r7 CPL (SHA256 `983EEE96FADE970C6BB65A98FC85A8E463A04E3237D2A21687A63DC2B8AFB5D0`) is kept in `logs/rollback/20261128-classic-r7/`. The r6 CPL (SHA256 `A1A842CBE77A0215F4F214720970A8F0E0C188CA7599A30FBC5DD60F506C5A48`) is kept in `logs/rollback/20261128-classic-r6/`. The r5 CPL (SHA256 `89DDA897D205AA38F217B26A978E8C0891633C1955E9D7A34BAED280311B3E5E`) is kept in `logs/rollback/20261128-classic-r5/`. The r4 CPL (SHA256 `3577C3410F8D54BE106AF54E170C86058D389D8551E596BB04719AE7C8211346`) was overwritten by the r5 build without a copy; r4's anti-aim is reproduced by the settings line in the r5 section. The r1 CPL (SHA256 `D1BA8EDA443D3247F4C5F60DF5C28A68EEDCDB673D8F7940C5ACFCF5EFEB9613`) and its source are kept in `logs/rollback/20261128-aa-r2/`.
+
+## r12.5 - Lethal chest, a resolver that settles sooner, and a log fix
+
+The r12.4 session (17:58, deagle, mostly walking) ended 29 kills and 28 deaths. Half of the enemy shots hit me (72 of 142). `none` killed me 11 times with two chest hits each (67-73 damage) while I walked: at walking speed the classic fakelag can't reach 64 units within 21 commands, so every packet is a record, and anti-aim doesn't move the chest. `SHOT HOLD` never fired (I was never fast).
+
+**Log fix: fatal hits were logged with my corpse's state.** `player_hurt` for a killing shot arrives after my player died, and `Statistics_Format_My_State` read move type 0 and "air, speed 0" (or the death fall). Every log through r12.4 put those shots in the slow-air regime:
+
+| Slow air (under 290 u/s), lag compensation intact | Shots | Head hits |
+|---|---|---|
+| r5-r11, logged after my death (move type 0) | 79 | 38 (48%) |
+| r5-r11, alive | 33 | 1 (3.0%) |
+| r12+, logged after my death | 60 | 35 (58%) |
+| r12+, alive | 10 | 2 |
+
+Copy_Command now remembers my state each command while I am alive; a hit read while dead uses that state and ends with `state N ms before death`.
+
+**`Takeoff_Guard` back to 1.** The r12.3 change to 2 rested on those dead-state numbers (and so did r10's original evidence), and mode 2 held bhop starts in an enemy's sight. 0 is worth its own test.
+
+**`Lethal_Chest` (default 2).** Head only, except a chest shot that kills: his health is known (a `player_hurt` since he spawned), and the autowall damage to the centre of his chest box, after armor, is at least that health (through a wall only with `Autowall_Minimum_Damage`, 30, met). The bullet's first box on him must be the chest; stomach, arms and legs never count. 2 takes the chest first whenever it kills (no head record search for that target on that scan); 1 only when no head point can be hit; 0 is r12.4. My head-aimed deagle shots at records hit something 45% of the time and the head 17.6%, so on a low-health enemy the chest is the surer kill. Logged as `aim body` in `MY SHOT`; chest shots don't move the resolver.
+
+**`Resolver_Angle_Prior` (default 1).** The resolver's score started every untried angle at a 50% head-hit chance, so one miss sent it through every untried angle in list order (0, 90, 45, -90, 135) before the evidence counted. Record shots in r7-r12.4 by resolver angle: 0 21.4% (514), 45 20.7% (416), 90 14.7% (525), -90 14.4% (514), 135 11.6% (584). Untried angles now start at those rates (0 and 45 about 21%, 90 14.5%, 135 11.6%): after a miss at 0 it tries 45 next and 135 last, and one head hit still wins an angle at once. The angle list and the resolver memory file are unchanged. 0 is the old flat prior.
+
+Release/Win32 with zero warnings/errors (`logs/build/V7_6_1_R12_5_BUILD.log`) and all 30 checks (`logs/build/V7_6_1_R12_5_CHECKS.log`). Not played yet.
+
+## r12.4 - Shots held until their packet breaks lag compensation (`Shot_Break_Hold`, default 5)
+
+From the r12.3 session against NIGHT1717 (7 kills, 15 deaths). Per shot the two of us were close (my head hits 11 of 163, his 15 of 204). Most of the gap is structural: he chokes 20-22 commands while boosting, and with my 190 ms ping my shot runs about 260 ms after his update, after his next packet. Extrapolated head shots hit 3 of 141 against him, and 2.2% of 2615 over all logs, whatever the model's chance said. Record shots hit 8 of 22.
+
+One part was mine to fix. With `Hide_Shot` the command after a shot is sent at once, wherever I am. While fast, that packet often lands under 64 units from my last one and leaves a record enemies can shoot. Over all r logs, with me at 290 u/s or more:
+
+| My lag compensation when he fired | Shots | Head hits |
+|---|---|---|
+| Broken | 5719 | 224 (3.9%) |
+| Intact, last packet choked 0-2 | 205 | 16 (7.8%) |
+| Intact, choked 3+ | 254 | 24 (9.4%) |
+
+66% of the intact ones came within a second of one of my shots (49% of the broken ones). Now, with the classic fakelag and `Hide_Shot`, the aimbot isn't run on a command whose shot packet would stay under 64 units if up to `Shot_Break_Hold` more commands (default 5, 50 ms) carry me past it, and only while that comes before the fakelag's cap. It never holds more than 8 commands in a row. At 1280 u/s a group breaks in 5-6 commands, so a shot waits about 25 ms on average. Standing and slow movement are never held unless the break is that close. Logged as `SHOT HOLD`. Engine-free logic in `src/anti_aim/Shot_Break_Hold.hpp`, tested in `tests/shot_break_hold.cpp`. 0 restores r12.3.
+
+Checked and left alone: the classic pitch (91 against ±180, same opponents, lag compensation intact: 9.3% against 9.4%), the 0-2 extra choked commands past 64 units (no consistent effect within a speed band), and `Extrapolate_Sync` (needs his groups to outlast my ~23-tick delay; he chokes at most 22).
+
+Release/Win32 with zero warnings/errors (`logs/build/V7_6_1_R12_4_BUILD.log`) and all 30 checks (`logs/build/V7_6_1_R12_4_CHECKS.log`). Not played yet.
+
+## r12.3 - Enemies I couldn't shoot, and slow jumps
+
+**Frozen simulation time (`Sim_Stall`, default 1).** In the 3 Dec 16:47 session Гитлер Капут! shot at me 37 times and I shot at him twice. The `TARGET STUCK` lines show why: his simulation time sat on a whole second (14387.000 with the server at 14387.41; 477.000 in older logs) while most snapshots moved him. The server sends a simulation time as an 8-bit tick offset from a 100-tick base. One more than ~1 s old can't be encoded, so the client reads the bare base, which changes only once a second. `Post_Data_Update` skipped every update whose simulation time hadn't changed, so he had no records and nothing to extrapolate from (rejection masks 1435: 1 record, 8 no extrapolation, 128 timing, 1024 range). The same pattern is in r7.1-r10 logs (#6: 12467 of 14539 updates skipped).
+
+Three snapshots within 1 s that move him without a new simulation time now mark him stalled (`SIM STALL` in the log). A sane step of his own time (1-32 ticks) ends it (`SIM STALL END`). While he is stalled:
+
+- His records are dropped and none are stored, because a time that old is past `sv_maxunlag` and the server keeps only his current position.
+- Each snapshot that moves him (or one after 0.3 s standing) is taken as an update. Its time is the snapshot's server tick once that clock has been checked against unchoked enemies (`SNAPSHOT CLOCK` in the log), otherwise whole ticks of my clock since his last update.
+- His updates are marked as breaking lag compensation, so the aimbot extrapolates from his latest snapshot.
+
+`TARGET STUCK` lines now end with `stalled 0/1`. 0 restores r12.2. Engine-free logic in `src/prediction/Sim_Stall.hpp`, tested in `tests/sim_stall.cpp`.
+
+**Takeoff guard default 2 (was 1).** Head hits per shot at me, by my movement when the shot was fired:
+
+| Regime | r5-r11 | 3 Dec (r12, r12.1) |
+|---|---|---|
+| Lag compensation broken | 3.4% (143/4166) | 15.8% (9/57) |
+| Standing | 10.8% (44/408) | 12.0% (10/83) |
+| Moving on the ground | 6.8% (65/955) | 12.5% (10/80) |
+| In the air under 290 u/s | 34.9% (76/218) | 75.0% (9/12) |
+| In the air at 290 u/s or more | 5.0% (15/303) | 1 of 3 |
+
+Mode 1 held only jumps from under 100 u/s. Mode 2 holds any jump from the ground under 290 u/s while one of the three nearest enemies can see my head, so I stay on the ground (6.8-12.5%) instead. A bhop chain lands at 290 or more and is never held. The cost is that a bhop can't be started in an enemy's sight. Set `Takeoff_Guard 1` to get r12.2 back.
+
+Release/Win32 with zero warnings/errors (`logs/build/V7_6_1_R12_3_BUILD.log`) and all 29 checks (`logs/build/V7_6_1_R12_3_CHECKS.log`). Played 3 Dec 17:30: one `SIM STALL` on NIGHT1717 (7 s), in which my shots at him hit 5 of 6, the last a killing headshot.
+
+## r12.2 - Head only
+
+The aimbot never aims at the body. `Headshot_Only_Active()` is always on, so `Headshot_Only`, `Body_Aim`, the body override key and `Body_Aim_Lethal` can't turn body aim back on, and the bullet's first box on him must be the head whatever `Aim_Intersection` says. The body aim point, the lethal body scan (stomach, chest, legs) and their menu rows are gone. When the head centre is blocked, the head-edge scan stops at the first point in the open instead of tracing all 14: the same point the old max-damage pick chose, with fewer autowall traces. Firing waits stay at 0 (`Extrapolate_Wait_Ticks 0`, `Wait_For_Impact 0`).
+
+This doesn't remove chest hits. Over all logs every one of my shots was already head-aimed, and the chest hits are head-aimed shots that met the chest: records 546 head and 672 chest, extrapolated 112 head and 626 chest (plus 2794 extrapolated prediction misses). They come from where the head is modeled (his pitch, his yaw, his path), not from the aim choice.
+
+Built to `build/review/head-only/Compitator_Ware.cpl` (SHA256 `212E801BAB6B50836B75C0B57B2E62B813A3C5FE1FF6FFD0809ABE541CB2B0B8`) because the game had `Release/Compitator_Ware.cpl` (r12.1) loaded. It was never copied over or played, and the r12.3 test build later replaced it in that folder; r12.3 includes it. Release/Win32 with zero warnings/errors (`logs/build/V7_6_1_R12_2_BUILD.log`), and all 28 checks (`logs/build/V7_6_1_R12_2_CHECKS.log`). Not played yet; its log banner is `v7.6.1-r12.2`.
+
+## r12.1 - The r12 changes, one at a time
+
+r12 changed the classic anti-aim in five ways and seven other defaults at once. In its four sessions (3 Dec, today's `Compitator_Ware_Log.txt`) enemies hit my head on 27 of 149 shots (18.1%), against 6.8% over r7.1-r11:
+
+| Head hits per shot at me | r7.1-r11 | r12 |
+|---|---|---|
+| lagcomp broken | 3.9% (80 of 2075) | 15.9% (7 of 44) |
+| lagcomp intact, choke 7 or less | 9.1% (53 of 582) | 17.5% (18 of 103) |
+| lagcomp intact, choke 8 or more | 12.6% (107 of 852) | 2 of 2 |
+
+Most of it is NIGHT1717 (17 head hits in 79 shots; 5 in 32 on r11, 1 in 38 on r7.1); noctorix did worse against r12 than before (9.1% against 14.2%). With everything changed together the log can't say which change did it, so each is now its own test:
+
+- **On for the next session: `Classic_Mid_Choke 1`.** When 64 units can't be reached within the maximum choke (standing, walking, slow air), groups are 4-7 commands instead of 22. Before r12, choke 7 or less with lagcomp intact was hit in the head less than longer chokes (9.1% against 12.6%).
+- **Off, next in line:** `Classic_Ground_Jitter` (sent-yaw jitter, per-group choked desync side and size, micro-move), `Classic_Pitch_Mix` (up/down drawn per group behind 179.91; it sends "down", the pitch most cheats model, on 30-70% of groups, and the r12 head hits came on both pitches), `Pitch_Arm_Decay`, and the new **`Classic_Peek_Send`**: r12's early send in cover before a peek, which had no setting and was on whenever `Cover_Lag` was 1.
+- **Back to r11:** `V7_Auto_Peek_Key 0` (r12's 160 is Left Shift, the walk key), `Bruteforce_Angles "0, 90, 45, -90, 135"` (the resolver memory file is only read with the angle list it was saved with, so r12's seven angles discarded it), `Resolver_Extrapolated 1`, `Resolver_On_Shot 0`, `Autowall_Minimum_Damage 30`, `Prediction_Poses 0` (0 heads in 60 extrapolated shots in v7.6.37-v7.6.44). With the classic anti-aim the duck key crouches normally again; r12 ran fake duck on it.
+- **Fix for `Classic_Ground_Jitter`:** with it the sent yaw stays on the learned side and the choked desync side is drawn per group from the side learner's rates. r12 counted each shot at me for the sent side, so the learner's rates described a different side than the one it drew. Shots now count for the drawn side (`Classic_Feedback_Side`), and the `me:` text says what was sent (`ground jitter sent ... jitter ... choked desync ...`) instead of the classic offsets.
+
+Still in the build without a setting (aim side, not the head hits above): the resolver's cold-start jitter and wall priors, the enemy yaw state measured against the direction to me, the yaw-state readiness at 3 shots instead of 6, the angle re-pick when an enemy's resolver context changes, extrapolated head points at `Aim_Height`, and up to 8 prediction checks per target (every shot of a burst now feeds the lead calibration).
+
+What to look for in the next log: head hits per shot with lagcomp intact and choke 7 or less, against 9.1%. Keep `Release/Profiles/default.ini` unloaded for this test: it sets `Prediction_Poses 1`, `Resolver_On_Shot 1` and `Fake_Duck 2`.
+
+Validation: Release/Win32 with zero warnings/errors (`logs/build/V7_6_1_R12_1_BUILD.log`), and all 28 checks (`logs/build/V7_6_1_R12_1_CHECKS.log`). `tests/anti_aim_classic.cpp` checks the feedback side and that a learner fed the drawn side leans to the side the shooter misses. Not played yet.
 
 ## r11 - Pitch learned per enemy, up or down behind 179.91 (`Classic_Pitch_Learner`, default 1)
 

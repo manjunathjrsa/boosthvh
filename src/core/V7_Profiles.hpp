@@ -21,35 +21,46 @@ bool V7_Profile_Path(wchar_t* path, size_t capacity)
 
 void V7_Save_Profile()
 {
-    wchar_t path[MAX_PATH]; bool ok = V7_Profile_Path(path, MAX_PATH);
-    if (!ok) { strcpy_s(V7_Profile_Status, "Invalid profile name or folder"); return; }
+    wchar_t path[MAX_PATH];
+    if (!V7_Profile_Path(path, MAX_PATH)) { strcpy_s(V7_Profile_Status, "Invalid profile name or folder"); return; }
+
+    wchar_t directory[MAX_PATH];
+    const wchar_t* separator = wcsrchr(path, L'\\');
     wchar_t pending[MAX_PATH];
-    if (swprintf_s(pending, L"%ls.pending", path) < 0) { strcpy_s(V7_Profile_Status, "Profile path is too long"); return; }
-    HANDLE file = CreateFileW(pending, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (file == INVALID_HANDLE_VALUE) { strcpy_s(V7_Profile_Status, "Could not create profile snapshot"); return; }
-    CloseHandle(file);
-    ok = WritePrivateProfileStringW(L"Metadata", L"Version", L"1", pending) != 0;
-    for (int i = 0; i < V7_Setting_Count; ++i)
+    // Each save reserves its own file on the same volume as the destination.
+    if (!separator || wcsncpy_s(directory, path, separator - path + 1) != 0
+        || !GetTempFileNameW(directory, L"cwp", 0, pending))
+    {
+        strcpy_s(V7_Profile_Status, "Could not create profile snapshot");
+        return;
+    }
+
+    bool ok = WritePrivateProfileStringW(L"Metadata", L"Version", L"1", pending) != 0;
+    for (int i = 0; ok && i < V7_Setting_Count; ++i)
     {
         const auto& entry = V7_Settings[i];
         if (!entry.Included || !entry.Numeric) continue;
         wchar_t key[96], value[48];
-        swprintf_s(key, L"%hs", entry.Name);
-        swprintf_s(value, L"%.8g", entry.Value->Floating_Point);
-        ok &= WritePrivateProfileStringW(L"Settings", key, value, pending) != 0;
+        ok = _snwprintf_s(key, _TRUNCATE, L"%hs", entry.Name) >= 0
+            && _snwprintf_s(value, _TRUNCATE, L"%.8g", entry.Value->Floating_Point) >= 0
+            && WritePrivateProfileStringW(L"Settings", key, value, pending) != 0;
     }
-    for (int i = 1; i < V7_Weapon_Count; ++i)
+    for (int i = 1; ok && i < V7_Weapon_Count; ++i)
     {
-        wchar_t key[16], value[48]; swprintf_s(key, L"%d", i); swprintf_s(value, L"%hs", V7_Weapons[i].Class);
-        ok &= WritePrivateProfileStringW(L"Weapons", key, value, pending) != 0;
+        wchar_t key[16], value[48];
+        ok = _snwprintf_s(key, _TRUNCATE, L"%d", i) >= 0
+            && _snwprintf_s(value, _TRUNCATE, L"%hs", V7_Weapons[i].Class) >= 0
+            && WritePrivateProfileStringW(L"Weapons", key, value, pending) != 0;
     }
-    if (Interface_Wall_Tint.String)
+    if (ok && Interface_Wall_Tint.String)
     {
-        wchar_t tint[96]; swprintf_s(tint, L"%hs", Interface_Wall_Tint.String);
-        ok &= WritePrivateProfileStringW(L"Appearance", L"WallTint", tint, pending) != 0;
+        wchar_t tint[96];
+        ok = _snwprintf_s(tint, _TRUNCATE, L"%hs", Interface_Wall_Tint.String) >= 0
+            && WritePrivateProfileStringW(L"Appearance", L"WallTint", tint, pending) != 0;
     }
     WritePrivateProfileStringW(nullptr, nullptr, nullptr, pending);
     if (ok) ok = MoveFileExW(pending, path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+    if (!ok) DeleteFileW(pending);
     snprintf(V7_Profile_Status, sizeof(V7_Profile_Status), ok ? "Saved %s" : "Could not fully save %s", V7_Profile_Name);
     Statistics_Log("PROFILE -> %s", V7_Profile_Status);
 }

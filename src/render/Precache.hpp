@@ -1,7 +1,7 @@
 // Materials as they are loaded (CMaterial::Precache, MaterialSystem.dll):
 //   - world textures ("World textures" group): see-through walls, Wall_Alpha opacity and Wall_Tint color;
 //   - player models ("models/player/..."): Player_Chams draws them through walls (MATERIAL_VAR_IGNOREZ),
-//     tinted by team (T orange, CT blue).
+//     tinted by team using the same palette as the overlay.
 // The materials are remembered, so changing these settings applies at once. World materials are forgotten on
 // disconnect (Redirected_Shutdown) because the next map loads its own; player model materials are used on every
 // map, so they stay loaded and are kept.
@@ -13,6 +13,8 @@
 // before it needs shader parameters that don't exist yet (null pointer crash), and ColorModulate after it calls
 // Precache again, which re-enters the hook (endless recursion, stack overflow). So the hook only queues them, and
 // Precache_Apply_Pending applies them on the next tick, once the material is marked precached.
+
+#include "Menu_Theme.hpp"
 
 struct Precache_Material_Structure
 {
@@ -166,21 +168,8 @@ void Precache_Apply_Player(Precache_Material_Structure* Entry)
 
 	using Color_Modulate_Type = void(__thiscall**)(void* Material, float Red, float Green, float Blue);
 
-	if (Enabled == 0)
-	{
-		(*Color_Modulate_Type(*(unsigned __int32*)Entry->Material + 120))(Entry->Material, 1.f, 1.f, 1.f);
-	}
-	else
-	{
-		if (Entry->Team == 2)
-		{
-			(*Color_Modulate_Type(*(unsigned __int32*)Entry->Material + 120))(Entry->Material, 1.f, 0.45f, 0.1f);
-		}
-		else
-		{
-			(*Color_Modulate_Type(*(unsigned __int32*)Entry->Material + 120))(Entry->Material, 0.2f, 0.6f, 1.f);
-		}
-	}
+	const auto Tint = Enabled ? Midnight::Player_Team(Entry->Team) : Midnight::Color{255, 255, 255};
+	(*Color_Modulate_Type(*(unsigned __int32*)Entry->Material + 120))(Entry->Material, Tint.R / 255.f, Tint.G / 255.f, Tint.B / 255.f);
 }
 
 // Entries Precache_Apply_Player found freed (after the loop over the list, never inside it)

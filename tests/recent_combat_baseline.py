@@ -6,6 +6,9 @@ import re
 from pathlib import Path
 
 
+SESSION_HEADER = re.compile(r'^=+ Session (\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) =+\s*$')
+
+
 def summarize_shots(counts):
     total = sum(counts.values())
     confirmed = total - counts['unconfirmed'] - counts['unrecognized']
@@ -17,14 +20,24 @@ def summarize_shots(counts):
     }
 
 
-def audit(path, session=None):
+def read_sessions(path):
     lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
-    sessions = [i for i, line in enumerate(lines) if "==== Session" in line]
-    matches = [i for i in sessions if session is None or lines[i].strip('= ') == f'Session {session}']
+    headers = [(match[1], index) for index, line in enumerate(lines)
+               if (match := SESSION_HEADER.fullmatch(line))]
+    ends = [index for _, index in headers[1:]] + [len(lines)]
+    sessions = [(session, start, end) for (session, start), end in zip(headers, ends)]
+    return lines, sessions
+
+
+def audit(path, session=None):
+    lines, sessions = read_sessions(path)
+    matches = [(start, end) for stamp, start, end in sessions if session is None or stamp == session]
     if not matches:
         raise ValueError(f'Session not found: {session}' if session else 'No session headers found')
-    start = matches[-1]
-    end = next((i for i in sessions if i > start), len(lines))
+    return audit_range(path, lines, *matches[-1])
+
+
+def audit_range(path, lines, start, end):
     opponents = collections.defaultdict(collections.Counter)
     resolver = collections.defaultdict(collections.Counter)
     angles = collections.defaultdict(collections.Counter)

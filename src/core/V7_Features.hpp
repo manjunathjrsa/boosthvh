@@ -73,17 +73,19 @@ void V7_Update_Options(void* player)
     V7_Effective.Stop = number(row.Stop, static_cast<float>(Interface_V7_Auto_Stop.Integer)) > 0.f;
     V7_Effective.Scope = number(row.Scope, static_cast<float>(Interface_V7_Auto_Scope.Integer)) > 0.f;
     const bool toggle = Interface_V7_Bind_Toggle.Integer != 0;
-    V7_Damage_Active = V7_Damage_Bind.Active(Interface_V7_Damage_Key.Integer, toggle);
-    V7_Body_Active = V7_Body_Bind.Active(Interface_V7_Body_Key.Integer, toggle);
-    const bool left = V7_Left_Bind.Active(Interface_V7_Left_Key.Integer, toggle);
-    const bool right = V7_Right_Bind.Active(Interface_V7_Right_Key.Integer, toggle);
-    const bool back = V7_Back_Bind.Active(Interface_V7_Back_Key.Integer, toggle);
+    V7_Damage_Active = V7_Bind_Active(V7_Damage_Bind, Interface_V7_Damage_Key.Integer, toggle);
+    V7_Body_Active = V7_Bind_Active(V7_Body_Bind, Interface_V7_Body_Key.Integer, toggle);
+    const bool defense_input_allowed = (Interface_V7_Left_Key.Integer || Interface_V7_Right_Key.Integer
+        || Interface_V7_Back_Key.Integer || Interface_V7_Invert_Key.Integer) && V7_Gameplay_Key_Input_Allowed();
+    const bool left = V7_Bind_Active(V7_Left_Bind, Interface_V7_Left_Key.Integer, toggle, defense_input_allowed);
+    const bool right = V7_Bind_Active(V7_Right_Bind, Interface_V7_Right_Key.Integer, toggle, defense_input_allowed);
+    const bool back = V7_Bind_Active(V7_Back_Bind, Interface_V7_Back_Key.Integer, toggle, defense_input_allowed);
     V7_Manual_Direction = 0;
     unsigned int newest = 0;
     if (left) { newest = V7_Left_Bind.Stamp; V7_Manual_Direction = 1; }
     if (right && V7_Right_Bind.Stamp >= newest) { newest = V7_Right_Bind.Stamp; V7_Manual_Direction = 2; }
     if (back && V7_Back_Bind.Stamp >= newest) V7_Manual_Direction = 3;
-    V7_Invert = V7_Invert_Bind.Active(Interface_V7_Invert_Key.Integer, toggle);
+    V7_Invert = V7_Bind_Active(V7_Invert_Bind, Interface_V7_Invert_Key.Integer, toggle, defense_input_allowed);
 }
 
 bool V7_Can_Charge()
@@ -196,7 +198,7 @@ bool V7_Auto_Stop_Wanted(void* player)
 
 template <typename Command> void V7_Auto_Peek(Command* command, void* player, const float* origin, float move_yaw, bool manual_move)
 {
-    const bool key = V7_Peek_Bind.Active(Interface_V7_Auto_Peek_Key.Integer, false);
+    const bool key = V7_Bind_Active(V7_Peek_Bind, Interface_V7_Auto_Peek_Key.Integer, false);
     if (!key || *reinterpret_cast<void**>(reinterpret_cast<unsigned int>(player) + 456) == INVALID_HANDLE_VALUE)
     { V7_Peek.Reset(); return; }
     if (!V7_Peek.Anchored)

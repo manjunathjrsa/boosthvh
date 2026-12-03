@@ -66,6 +66,8 @@ struct Defense_Context
     float Desired_Desync = 0.f;
     float Modeled_Desync = 0.f;
     int Planned_Choke = 0;
+    float Classic_Side = 0.f;
+    int Classic_Pitch_Down = -1;
 };
 
 struct Defense_History

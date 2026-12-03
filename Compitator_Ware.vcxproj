@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup Label="ProjectConfigurations">
     <ProjectConfiguration Include="Release|Win32">
@@ -91,9 +91,11 @@
   <ItemGroup>
 	<ClInclude Include="src\aim\Boost_Combat_Policy.hpp" />
     <ClInclude Include="src\core\V7_State.hpp" />
+    <ClInclude Include="src\core\V7_Bind.hpp" />
     <ClInclude Include="src\core\V7_Utility_Keys.hpp" />
     <ClInclude Include="src\core\V7_Features.hpp" />
     <ClInclude Include="src\core\V7_Profiles.hpp" />
+    <ClInclude Include="src\core\Write_Binary_Snapshot.hpp" />
     <ClInclude Include="src\aim\V7_Spread.hpp" />
     <ClInclude Include="src\render\Studio_Model.hpp" />
     <ClInclude Include="src\render\Menu_Theme.hpp" />
@@ -115,6 +117,7 @@
     <ClInclude Include="src\aim\Bruteforce.hpp" />
     <ClInclude Include="src\anti_aim\Anti_Bruteforce.hpp" />
     <ClInclude Include="src\render\Hit_Marker.hpp" />
+    <ClInclude Include="src\render\Visuals_Math.hpp" />
     <ClInclude Include="src\render\Visuals.hpp" />
     <ClInclude Include="src\render\Menu.hpp" />
     <ClInclude Include="src\render\Paint_Traverse.hpp" />

@@ -5,6 +5,7 @@
 #include <cstring>
 #include <cstdlib>
 #include "../prediction/Prediction_Timing.hpp"
+#include "V7_Bind.hpp"
 
 void Statistics_Log(const char* format, ...);
 bool V7_Can_Charge();
@@ -32,23 +33,17 @@ inline double V7_Now_Ms()
 }
 
 unsigned int V7_Bind_Serial = 0;
-struct V7_Bind
+bool V7_Bind_Active(V7_Bind& Bind, int Key, bool Toggle, bool Input_Allowed = true)
 {
-    int Key = 0;
-    unsigned int Stamp = 0;
-    bool Was_Down = false, Latched = false, Toggle = false;
-    bool Active(int key, bool toggle)
-    {
-        if (key != Key || toggle != Toggle) { Key = key; Toggle = toggle; Stamp = 0; Was_Down = Latched = false; }
-        DWORD process = 0; GetWindowThreadProcessId(GetForegroundWindow(), &process);
-        const bool enabled = key > 0 && key < 256 && process == GetCurrentProcessId()
-            && !V7_Menu_Open && !V7_Bind_Capture && !V7_Profile_Editing;
-        const bool down = enabled && (GetAsyncKeyState(key) & 0x8000) != 0;
-        if (down && !Was_Down) { Stamp = ++V7_Bind_Serial; if (toggle) Latched = !Latched; }
-        Was_Down = down;
-        return enabled && (toggle ? Latched : down);
-    }
-};
+    DWORD Process = 0;
+    GetWindowThreadProcessId(GetForegroundWindow(), &Process);
+    const bool Valid = Key > 0 && Key < 256;
+    const bool Enabled = Valid && Input_Allowed && Process == GetCurrentProcessId()
+        && !V7_Menu_Open && !V7_Bind_Capture && !V7_Profile_Editing;
+    const bool Down = Enabled && (GetAsyncKeyState(Key) & 0x8000) != 0;
+    return Bind.Update(Key, Toggle, Enabled, Down, V7_Bind_Serial);
+}
+
 V7_Bind V7_Damage_Bind, V7_Body_Bind, V7_Peek_Bind, V7_Left_Bind, V7_Right_Bind, V7_Back_Bind, V7_Invert_Bind;
 int V7_Manual_Direction = 0;
 bool V7_Invert = false, V7_Damage_Active = false, V7_Body_Active = false;
