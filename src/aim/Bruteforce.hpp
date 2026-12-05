@@ -1,6 +1,7 @@
 #include "Offline_Resolver_Policy.hpp"
 #include "../core/Write_Binary_Snapshot.hpp"
 void Statistics_Log(const char* Format, ...);
+void Lag_Records_Reset_Validation(int Number);
 
 __int32 Recent_Player_Data_Number;
 
@@ -702,6 +703,7 @@ void Bruteforce_Bind_Name(__int32 Player_Number)
 	// Someone else had this slot: keep his counters under his name
 
 	Bruteforce_Memory_Store(Player_Number);
+	Lag_Records_Reset_Validation(Player_Number);
 
 	__builtin_memset(Bruteforce_Slot_Name[Player_Number], 0, sizeof(Bruteforce_Slot_Name[Player_Number]));
 

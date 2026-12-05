@@ -2,6 +2,7 @@
 #include "../aim/Weapon_Aim_Policy.hpp"
 #include "../anti_aim/Anti_Aim_Adaptive.hpp"
 #include "../anti_aim/Defense_Side.hpp"
+#include "../anti_aim/Classic_Defense_Feedback.hpp"
 #include "../anti_aim/Defense_Controller.hpp"
 #include <atomic>
 
@@ -11,6 +12,7 @@ Defense_Submission_History Defense_Submissions;
 unsigned int Defense_Submitted_Known, Defense_Submitted_Unknown;
 Defense_Side_Learner Defense_Side_Results;
 Defense_Configuration Defense_Configuration_State;
+Classic_Defense_Statistics Classic_Defense_Results;
 Defense_Animation_Controller Defense_Animation;
 Defense_Packet_Controller Defense_Packets;
 unsigned int Defense_Control_Calls;
@@ -2754,12 +2756,23 @@ void Get_Statistics()
 		Statistics_Print("   angle %6.1f%s: %.0f shots, %.0f head, %.1f%%", Anti_Bruteforce_Angles[State / Pitches], Pitches == 2 && State % 2 == 1 ? " pitch up  " : " pitch down", Anti_Aim_State_Shots[0][State], Anti_Aim_State_Heads[0][State], Anti_Aim_State_Shots[0][State] == 0.f ? 0.f : Anti_Aim_State_Heads[0][State] * 100.f / Anti_Aim_State_Shots[0][State]);
 	}
 
+	Statistics_Print("Classic defense by historical cohort (client event bundles; timing estimated)");
+    for (int state = 0; state < Classic_Defense_Statistics::Cohorts; ++state)
+    {
+        const auto& row = Classic_Defense_Results.Rows[0][state];
+        if (!row.Observations && !row.Deaths) continue;
+        Statistics_Print("   %s: %u observations, %u hurt, %u head, %u deaths, %llu damage | learned side %u pitch %u",
+            Classic_Defense_Cohort_Name(static_cast<Classic_Defense_Cohort>(state)),
+            row.Observations, row.Hurts, row.Heads, row.Deaths, static_cast<unsigned long long>(row.Damage),
+            row.Side_Learned, row.Pitch_Learned);
+    }
 	Statistics_Print("---------------------------------------------");
 }
 
 void Reset_Statistics()
 {
 	Get_Statistics();
+	Classic_Defense_Results.Reset();
 
 	Statistics_Resolver_Count = 0;
 

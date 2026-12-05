@@ -357,6 +357,12 @@ Snapshot_Clock_Check Snapshot_Clock;
 
 __int8 Snapshot_Clock_Valid;
 
+void Snapshot_Clock_Reset()
+{
+	Snapshot_Clock.Reset();
+	Snapshot_Clock_Valid = 0;
+}
+
 void Snapshot_Clock_Observe(float Offset, float Interval)
 {
 	if (Snapshot_Clock.Observe(Offset, Interval))

@@ -76,6 +76,7 @@ Menu_Item_Structure Menu_Items[] =
     {2,L"Classic AA (old Segregation)",&Interface_Anti_Aim_Classic,0,0,1,1,nullptr},
     {2,L"Classic: fake-up pitch (-180)",&Interface_Classic_Fake_Up,0,0,1,1,nullptr},
     {2,L"Classic: learn pitch per enemy (up/down)",&Interface_Classic_Pitch_Learner,0,0,1,1,nullptr},
+    {2,L"Classic: adaptive pitch defense",&Interface_Classic_Pitch_Defense,0,0,1,1,nullptr},
     {2,L"Classic: per-group pitch mix (179.91)",&Interface_Classic_Pitch_Mix,0,0,1,1,nullptr},
     {2,L"Classic: ground yaw jitter & desync",&Interface_Classic_Ground_Jitter,0,0,1,1,nullptr},
     {2,L"Classic: short ground fakelag (4-7)",&Interface_Classic_Mid_Choke,0,0,1,1,nullptr},

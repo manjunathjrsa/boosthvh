@@ -1,5 +1,6 @@
 #include "Defense_History.hpp"
 #include "Anti_Aim_Classic.hpp"
+#include "Classic_Pitch_Defense.hpp"
 
 __int32 Anti_Bruteforce_Angles_Count;
 
@@ -584,6 +585,7 @@ Classic_Side_Learner Anti_Aim_Classic_Sides;
 // (Copy_Command.hpp, 0 when it faces the view) and whether the last anti-aim command sent the down pitch
 
 Classic_Pitch_Learner Anti_Aim_Classic_Pitches;
+Classic_Pitch_Defense_Learner Anti_Aim_Classic_Pitch_Defense;
 
 __int32 Classic_Pitch_Target;
 
@@ -598,12 +600,13 @@ float Classic_Choked_Desync_Side = -1.f;
 float Classic_Choked_Desync_Mag = 90.f;
 bool Classic_Post_Shot_Flip = false;
 bool Classic_Group_Pitch_Down = false;
+bool Classic_Group_Pitch_Defended = false;
 bool Classic_Group_Intact = false;
 __int32 Classic_Group_Choked_Commands = 0;
 
 inline float Anti_Aim_Classic_Effective_Side();
 
-void Classic_Group_Begin(__int32 Target, float Speed, float Interval, __int32 Maximum_Choke, bool Force_New)
+void Classic_Group_Begin(__int32 Target, float Speed, float Interval, __int32 Maximum_Choke, bool Force_New, int Movement)
 {
 	const int Max_Cap = std::clamp(Maximum_Choke, 0, 21);
 	const bool Intact = Interval <= 0.f || Interval > 0.1f || Speed * Interval * static_cast<float>(Max_Cap + 1) <= 64.f;
@@ -611,6 +614,7 @@ void Classic_Group_Begin(__int32 Target, float Speed, float Interval, __int32 Ma
 
 	if (Force_New)
 	{
+		Classic_Group_Pitch_Defended = false;
 		Classic_Group_Choked_Commands = 0;
 
 		// Keep Sent_Yaw steady on the learned slow side so random group flips never leak over m_angEyeAngles.y.
@@ -658,6 +662,13 @@ void Classic_Group_Begin(__int32 Target, float Speed, float Interval, __int32 Ma
 		{
 			Classic_Group_Pitch_Down = false;
 		}
+        if (Interface_Classic_Pitch_Defense.Integer == 1 && Interface_Classic_Fake_Up.Integer == 1
+            && Interface_Classic_Pitch_Learner.Integer == 1 && Anti_Aim_Classic_Pitch_Defense.Active(Target, Movement))
+        {
+            Classic_Group_Pitch_Defended = true;
+            Classic_Group_Pitch_Down = Anti_Aim_Classic_Pitch_Defense.Choose(Target, Movement,
+                Anti_Aim_Classic_Pitches.Use_Down(Target), Anti_Aim_Random_U32());
+        }
 		Classic_Post_Shot_Flip = false;
 	}
 }
@@ -665,6 +676,7 @@ void Classic_Group_Begin(__int32 Target, float Speed, float Interval, __int32 Ma
 bool Classic_Pitch_Down_Now()
 {
 	if (Interface_Classic_Pitch_Learner.Integer != 1) return false;
+	if (Interface_Classic_Pitch_Defense.Integer == 1 && Classic_Group_Pitch_Defended) return Classic_Group_Pitch_Down;
 	if (Interface_Classic_Pitch_Mix.Integer == 1) return Classic_Group_Pitch_Down;
 	return Anti_Aim_Classic_Pitches.Use_Down(Classic_Pitch_Target);
 }

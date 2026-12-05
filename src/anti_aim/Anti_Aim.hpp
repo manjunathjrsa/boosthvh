@@ -33,6 +33,13 @@ Anti_Aim_Patterns Anti_Aim_Pattern_State;
 float Anti_Aim_Classic_Last_Origin[3];
 
 float Anti_Aim_Classic_Last_Time;
+int Anti_Aim_Classic_Last_Number;
+
+void Anti_Aim_Classic_Reset_Last_Target()
+{
+    Anti_Aim_Classic_Last_Number = 0;
+    Anti_Aim_Classic_Last_Time = 0.f;
+}
 
 // The side (Anti_Aim_Classic_Side, flipped after a head hit) is in Anti_Bruteforce.hpp, next to Anti_Aim_Threat
 
@@ -102,10 +109,12 @@ __int8 Anti_Aim_Classic_Base(void* Local_Player, const float* Local_Origin, floa
 
 	if (*Source == Classic_Base_Enemy)
 	{
+		Anti_Aim_Classic_Last_Number = *Number;
 		Byte_Manager::Copy_Bytes(1, Anti_Aim_Classic_Last_Origin, sizeof(Anti_Aim_Classic_Last_Origin), (float*)((unsigned __int32)Best + 668));
 
 		Anti_Aim_Classic_Last_Time = Global_Variables->Real_Time;
 	}
+	*Number = Classic_Base_Target(*Source, *Number, Anti_Aim_Classic_Last_Number);
 
 	*Yaw = __builtin_atan2f(Anti_Aim_Classic_Last_Origin[1] - Local_Origin[1], Anti_Aim_Classic_Last_Origin[0] - Local_Origin[0]) * 180.f / 3.1415927f;
 
@@ -145,6 +154,7 @@ Anti_Aim_Cover_Sample Anti_Aim_Visibility[65], Anti_Aim_Cover, Anti_Aim_Hidden_C
 
 void Anti_Aim_Reset_Patterns()
 {
+    Classic_Group_Pitch_Defended = false;
 	Anti_Aim_Pattern_State.Reset();
 	Anti_Aim_Packet_Base.Active = false;
     for (auto& sample : Anti_Aim_Visibility) sample.Valid = false;
@@ -161,6 +171,7 @@ __int32 Anti_Aim_Bearing_Mode;
 void Anti_Aim_Reset_Player(int Number)
 {
     if (Number <= 0 || Number >= 65) return;
+    if (Anti_Aim_Classic_Last_Number == Number) Anti_Aim_Classic_Reset_Last_Target();
     Anti_Aim_Visibility[Number] = {};
     if (Anti_Aim_Primary == Number || Anti_Aim_Bearing_Target == Number)
     {

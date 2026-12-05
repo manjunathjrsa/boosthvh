@@ -30,6 +30,7 @@ const wchar_t* Menu_Description(const Menu_Item_Structure& item)
     if (item.Interface == &Interface_Pitch_Wall_Feedback) return L"Head-aimed chest hits through a wall on a record move his pitch too.";
     if (item.Interface == &Interface_Pitch_Memory) return L"Start each game at the pitch learned for that player name.";
     if (item.Interface == &Interface_Classic_Pitch_Learner) return L"Starts head up; switches up/down behind 179.91 against pitch learners.";
+    if (item.Interface == &Interface_Classic_Pitch_Defense) return L"After a head hit, varies hidden pitch per packet. Learns air and ground separately.";
     if (item.Interface == &Interface_Classic_Pitch_Mix) return L"Mixes up/down per packet group behind 179.91 once a shooter lands a headshot.";
     if (item.Interface == &Interface_Classic_Ground_Jitter) return L"Adds per-group yaw jitter, continuous desync convergence, and micro-move in classic AA.";
     if (item.Interface == &Interface_Lethal_Chest) return L"Chest only, only when the hit kills (known health). Never arms, legs or stomach.";

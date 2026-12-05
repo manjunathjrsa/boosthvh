@@ -58,9 +58,10 @@ struct Player_Data_Structure
 
 	__int32 Head_Misses;
 
-	// From player_hurt / player_spawn events (0 = unknown, treated as 100)
+	// Spawn assumes 100 for display/scoring; lethal chest requires player_hurt-confirmed health.
 
 	__int32 Health;
+	__int8 Health_Known;
 
 	// Armor left, from player_hurt; unknown after spawn (then 100 is assumed)
 

@@ -101,6 +101,8 @@ struct Snapshot_Clock_Check
 
     bool Valid = false;
 
+    void Reset() { *this = {}; }
+
     // True when Valid changed
     bool Observe(float Sample, float Interval)
     {

@@ -56,15 +56,30 @@ void __thiscall Redirected_Copy_Command(void* Unknown_Parameter, Command_Structu
             || (Command->Buttons & 2) != 0;
         V7_Update_Options(Local_Player);
         // r10: the pitch the anti-aim sends (Classic_Fake_Up changes it without changing Angle_X)
-        const float Defense_Settings[9] = {Interface_Anti_Aim_Classic.Integer == 1 ? Classic_Base_Pitch() : Interface_Angle_X.Floating_Point, Interface_Angle_Y.Floating_Point,
+        const float Defense_Settings[] = {Interface_Anti_Aim_Classic.Integer == 1 ? Classic_Base_Pitch() : Interface_Angle_X.Floating_Point, Interface_Angle_Y.Floating_Point,
             Interface_Yaw_Range.Floating_Point, Interface_Desync_Minimum.Floating_Point,
             Interface_Desync_Maximum.Floating_Point, static_cast<float>(Interface_Fake_Pitch.Integer),
-            static_cast<float>(Interface_Desync_Pattern.Integer), static_cast<float>(Interface_Yaw_Pattern.Integer), static_cast<float>(Interface_Defense_Controller.Integer)};
+            static_cast<float>(Interface_Desync_Pattern.Integer), static_cast<float>(Interface_Yaw_Pattern.Integer), static_cast<float>(Interface_Defense_Controller.Integer),
+            static_cast<float>(Interface_Anti_Aim_Classic.Integer), static_cast<float>(Interface_Classic_Ground_Jitter.Integer),
+            static_cast<float>(Interface_Classic_Pitch_Mix.Integer), static_cast<float>(Interface_Anti_Aim_Classic_Flip.Integer),
+            static_cast<float>(Interface_Classic_Fake_Up.Integer), static_cast<float>(Interface_Classic_Pitch_Learner.Integer),
+            Interface_First_Choked_Angle_Y.Floating_Point, Interface_Second_Choked_Angle_Y.Floating_Point,
+            static_cast<float>(Interface_Anti_Aim_Classic_Jitter.Integer), static_cast<float>(Interface_Classic_Mid_Choke.Integer),
+            static_cast<float>(Interface_Classic_Peek_Send.Integer), static_cast<float>(Interface_Maximum_Choked_Commands.Integer),
+            static_cast<float>(Interface_Minimum_Choked_Commands.Integer), Interface_Micro_Move.Floating_Point,
+            static_cast<float>(Interface_Classic_Pitch_Defense.Integer)};
         if (Defense_Configuration_State.Update(Defense_Settings))
         {
             Defense_Side_Results.Reset();
             Adaptive_Pattern_Learner.Reset();
             Anti_Aim_Forget_States();
+            Classic_Defense_Results.Reset();
+            Anti_Aim_Classic_Pitch_Defense.Reset();
+            for (int enemy = 1; enemy < 65; ++enemy)
+            {
+                Anti_Aim_Classic_Sides.Reset(enemy);
+                Anti_Aim_Classic_Pitches.Reset(enemy);
+            }
             Anti_Aim_State_History_Number = 0;
             Anti_Aim_Note_State();
             Statistics_Log("AA CONFIG -> epoch %u | pitch %.2f yaw %.2f | incompatible side/profile feedback discarded",
@@ -867,7 +882,7 @@ void __thiscall Redirected_Copy_Command(void* Unknown_Parameter, Command_Structu
 
 		// Lag records: store every enemy's new update (Lag_Records.hpp), whether or not I can shoot this command
 
-		__int8 Records_Enabled = (Interface_Backtrack.Integer == 1 || V7_Effective.Coverage != 0) && Lag_Records_Auto_Off == 0;
+		__int8 Records_Enabled = Interface_Backtrack.Integer == 1 || V7_Effective.Coverage != 0;
 
 		if (Records_Enabled == 1)
 		{
@@ -1137,7 +1152,10 @@ void __thiscall Redirected_Copy_Command(void* Unknown_Parameter, Command_Structu
 					Classic_Pitch_Target = Classic_Last_Target;
 
 					Classic_Group_Begin(Classic_Last_Target, Classic_Speed, Global_Variables->Interval_Per_Tick,
-						Interface_Maximum_Choked_Commands.Integer, Classic_New_Group);
+						Interface_Maximum_Choked_Commands.Integer, Classic_New_Group,
+                        Classic_Defense_Movement(Move_Type == 2,
+                            *(void**)((unsigned __int32)Local_Player + 456) != INVALID_HANDLE_VALUE,
+                            (*(__int32*)((unsigned __int32)Local_Player + 692) & 2) != 0, Classic_Speed));
 
 					Classic_Group_Last_Cmd = static_cast<unsigned int>(Command->Command_Number);
 					Classic_Group_Open = Send_Packet == 0;
@@ -1424,6 +1442,10 @@ void __thiscall Redirected_Copy_Command(void* Unknown_Parameter, Command_Structu
         Context.Fast_Arm = Break_Lag_Fast_Arm;
         Context.Anti_Aim = Anti_Aim_Applied != 0;
         Context.Firing = In_Attack != 0;
+        Context.Classic = Interface_Anti_Aim_Classic.Integer == 1;
+        Context.Movement = Classic_Defense_Movement(Move_Type == 2,
+            *(void**)((unsigned __int32)Local_Player + 456) != INVALID_HANDLE_VALUE,
+            (*(__int32*)((unsigned __int32)Local_Player + 692) & 2) != 0, Context.Speed);
         Context.Condition = Anti_Aim_Applied ? Anti_Aim_Pattern_State.Condition : -1;
         Context.Pattern_Arm = Anti_Aim_Applied ? Anti_Aim_Pattern_State.Adaptive_Arm : -1;
         Context.Choked = Choked_Commands;
@@ -1445,7 +1467,7 @@ void __thiscall Redirected_Copy_Command(void* Unknown_Parameter, Command_Structu
         {
             // Classic groups are not the r4 pipeline's states or arms: keep them out of its learners, so switching
             // back to Anti_Aim_Classic 0 finds them as they were. Record classic side/pitch for delayed feedback.
-            if (Anti_Aim_Applied && !In_Attack)
+            if (Anti_Aim_Applied && !In_Attack && !V7_Manual_Direction && !V7_Invert)
             {
                 Context.Classic_Side = Anti_Aim_Classic_Learned_Side();
                 Context.Classic_Pitch_Down = Interface_Classic_Fake_Up.Integer == 1 ? (Classic_Pitch_Down_Now() ? 1 : 0) : -1;

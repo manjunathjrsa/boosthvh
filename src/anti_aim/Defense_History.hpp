@@ -4,14 +4,15 @@
 
 struct Defense_Configuration
 {
-    float Values[9]{};
+    static constexpr std::size_t Capacity = 24;
+    float Values[Capacity]{};
     bool Initialized = false;
     unsigned int Epoch = 1;
     template <std::size_t Count> constexpr bool Update(const float (&values)[Count])
     {
-        static_assert(Count <= 9);
+        static_assert(Count <= Capacity);
         bool changed = false;
-        for (std::size_t i = 0; i < 9; ++i)
+        for (std::size_t i = 0; i < Capacity; ++i)
         {
             const float value = i < Count ? values[i] : 0.f;
             changed |= Initialized && Values[i] != value;
@@ -68,6 +69,8 @@ struct Defense_Context
     int Planned_Choke = 0;
     float Classic_Side = 0.f;
     int Classic_Pitch_Down = -1;
+    bool Classic = false;
+    int Movement = -1; // 0 standing, 1 walking/moving, 2 ducking, 3 air; -1 unknown/non-walk move type.
 };
 
 struct Defense_History

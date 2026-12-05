@@ -2,6 +2,8 @@ __int32 Sequences[90];
 
 void Lag_Records_Clear();
 void Bhop_Strafe_Reset();
+void Snapshot_Clock_Reset();
+void Anti_Aim_Classic_Reset_Last_Target();
 
 void* Original_Write_Events_Caller;
 
@@ -9,6 +11,9 @@ void __thiscall Redirected_Write_Events(void* Unknown_Parameter_1, void* Unknown
 {
 	for (auto& Wait : Combat_Waits) Wait.Reset();
 	Bhop_Strafe_Reset();
+	// A new server/map needs its own 20-sample clock calibration.
+	Snapshot_Clock_Reset();
+	Anti_Aim_Classic_Reset_Last_Target();
     ++V7_Session;
     V7_Shift.Reset(); V7_Network.Reset(); V7_Sequences.Reset(); V7_Peek.Reset();
     V7_Command = {}; V7_Last_Incoming = V7_Last_Shot = -100.f;
@@ -64,6 +69,9 @@ void __thiscall Redirected_Write_Events(void* Unknown_Parameter_1, void* Unknown
     Defense_Submitted_Known = Defense_Submitted_Unknown = 0;
     Defense_Side_Results.Reset();
     Defense_Configuration_State = {};
+    Classic_Defense_Results.Reset();
+    Anti_Aim_Classic_Pitch_Defense.Reset();
+    Classic_Group_Pitch_Defended = false;
     __builtin_memset(Shots_At_Me, 0, sizeof(Shots_At_Me));
     Circle_Strafe_Was_Down = 0;
 	for (int Number = 1; Number < 65; ++Number) Prediction_Check_Reset(Number);

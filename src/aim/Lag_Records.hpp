@@ -88,44 +88,37 @@ float Lag_Records_Last_Simulation_Time[65];
 float Lag_Records_Last_Real_Time[65];
 unsigned int Lag_Records_Probe_Cursor[65];
 
-// Self-check, so nothing has to be set by hand: each record shot at his newest update is also traced with the game's
-// own trace, which uses the bones the game has for him now (the resolver's angle). Both must name the head. After 30
-// such checks, under 80% agreement means the record math doesn't fit this game: the record path switches itself off
-// for the rest of the session and the aimbot uses the old path only. Logged once.
+// One opponent's disagreement must not disable records for the whole server.
+#include "Record_Validation.hpp"
+Record_Validation Lag_Record_Validation[65];
 
-__int32 Lag_Records_Check_Total;
-
-__int32 Lag_Records_Check_Agree;
-
-__int8 Lag_Records_Auto_Off;
-
-void Lag_Records_On_Check(__int8 Agree)
+void Lag_Records_Reset_Validation(int Number)
 {
-	if (Lag_Records_Auto_Off == 1)
-	{
-		return;
-	}
+    if (Number > 0 && Number < 65) Lag_Record_Validation[Number].Reset();
+}
 
-	Lag_Records_Check_Total += 1;
+int Lag_Records_Paused_Count()
+{
+    int Count = 0;
+    for (int Number = 1; Number < 65; ++Number) Count += Lag_Record_Validation[Number].Recovering;
+    return Count;
+}
 
-	Lag_Records_Check_Agree += Agree;
-
-	if (Lag_Records_Check_Total >= 30 && Lag_Records_Check_Agree < Lag_Records_Check_Total * 0.8f)
-	{
-		Lag_Records_Auto_Off = 1;
-
-		wprintf(L"[ - ] Lag records -> off (hitbox check agreed %d of %d)\n", Lag_Records_Check_Agree, Lag_Records_Check_Total);
-
-		Statistics_Log("LAG RECORDS -> off by itself: my hitbox check agreed with the game's trace %d of %d times; Backtrack and Safe_Point stay off this session, the old aim path is used", Lag_Records_Check_Agree, Lag_Records_Check_Total);
-	}
+void Lag_Records_On_Check(int Number, bool Agree, float Now, float Simulation)
+{
+    auto& Validation = Lag_Record_Validation[Number];
+    const auto Event = Validation.Observe(Agree, Now, Simulation);
+    if (Event == Record_Validation::Paused)
+        Statistics_Log("RECORD VALIDATION -> #%d paused | native head agreement %d/%d | newest-only probes after %.1f s; other opponents unaffected",
+            Number, Validation.Agreements, Validation.Checks, Record_Validation::Pause);
+    else if (Event == Record_Validation::Recovered)
+        Statistics_Log("RECORD VALIDATION -> #%d recovered | three distinct newest updates passed the native head check", Number);
 }
 
 void Lag_Records_Clear()
 {
 	// A new map/server starts a fresh validation sample.
-	Lag_Records_Check_Total = 0;
-	Lag_Records_Check_Agree = 0;
-	Lag_Records_Auto_Off = 0;
+    for (auto& Validation : Lag_Record_Validation) Validation.Reset();
 
 	__builtin_memset(Lag_Records_Count, 0, sizeof(Lag_Records_Count));
 
@@ -222,6 +215,10 @@ void Lag_Records_Store(void* Entity, __int32 Number)
 
     Studio_Model_View Model;
     if (!Model.Read(Entity)) return;
+    Lag_Record_Validation[Number].Bind(Model.Header, static_cast<unsigned int>(Model.Set_Index), Bruteforce_Angles_Revision);
+    // Keep paused targets' expensive bone builds at the recovery-probe rate.
+    if (Lag_Record_Validation[Number].Recovering
+        && (*(Global_Variables_Structure**)607726732)->Real_Time < Lag_Record_Validation[Number].Next_Probe) return;
     bool Refresh = Lag_Records_Count[Number] != 0 && Player_Data->Update_Simulation_Time == Lag_Records_Last_Simulation_Time[Number];
     if (Refresh)
     {
@@ -663,7 +660,7 @@ struct Lag_Records_Scan_Diagnostics
 // order above. Then he fired in it (Resolver_On_Shot), then newer records. Walls are checked from the best down.
 // Valid(Simulation_Time): the server would still move him back to that record (Copy_Command's time window).
 
-template <typename Valid_Type, typename Budget_Type> __int8 Lag_Records_Scan_Head(void* Entity, __int32 Number, float* Eye_Position, void* Local_Player, void* Weapon, __int32 Resolver, Valid_Type Valid, Lag_Records_Aim_Structure* Result, Budget_Type Over_Budget, Lag_Records_Scan_Diagnostics* Diagnostics = nullptr, int Point_Limit = 16)
+template <typename Valid_Type, typename Budget_Type> __int8 Lag_Records_Scan_Head(void* Entity, __int32 Number, float* Eye_Position, void* Local_Player, void* Weapon, __int32 Resolver, Valid_Type Valid, Lag_Records_Aim_Structure* Result, Budget_Type Over_Budget, Lag_Records_Scan_Diagnostics* Diagnostics = nullptr, int Point_Limit = 16, bool Newest_Only = false)
 {
 	if (Diagnostics) ++Diagnostics->Pose_Searches;
     Studio_Model_View Current_Model;
@@ -723,7 +720,7 @@ template <typename Valid_Type, typename Budget_Type> __int8 Lag_Records_Scan_Hea
 
 		// Backtrack 0: his newest update only
 
-		if (Age > 0 && Interface_Backtrack.Integer == 0)
+		if (Age > 0 && (Interface_Backtrack.Integer == 0 || Newest_Only))
 		{
 			break;
 		}

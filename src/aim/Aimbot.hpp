@@ -362,7 +362,7 @@ void Aimbot_Scan_And_Fire(Command_Structure* Command, void* Local_Player, void* 
 
 					// r12.5 (Lethal_Chest): the centre of his chest box (group 2, the one nearest the root bone) on this pose,
 					// and whether a bullet there meets the chest first with damage that kills him. Only with his health
-					// known (a player_hurt since he spawned); unknown counts as 100, which no chest hit here reaches.
+					// known (a player_hurt since he spawned); the assumed spawn value must not qualify a shot.
 
 					__int8 Lethal_Chest_Found = 0;
 
@@ -370,7 +370,8 @@ void Aimbot_Scan_And_Fire(Command_Structure* Command, void* Local_Player, void* 
 
 					float Lethal_Chest_Damage = 0.f;
 
-					if (Interface_Lethal_Chest.Integer >= 1 && Interface_Autowall.Integer == 1 && Aim_Player_Data->Health > 0 && Scan_Over_Limit() == 0)
+					if (Interface_Lethal_Chest.Integer >= 1 && Interface_Autowall.Integer == 1
+						&& Aim_Player_Data->Health_Known == 1 && Aim_Player_Data->Health > 0 && Scan_Over_Limit() == 0)
 					{
 						int Chest_Bone = 128;
 
@@ -455,16 +456,19 @@ void Aimbot_Scan_And_Fire(Command_Structure* Command, void* Local_Player, void* 
 
 					__int32 Record_Number = *(__int32*)((unsigned __int32)Target->Self + 80);
 
-                    if (Records_Enabled == 1 && Aim_Body == 0 && Scan_Over_Limit() == 0)
+                    if (Records_Enabled == 1 && Aim_Body == 0 && Scan_Over_Limit() == 0
+                        && Lag_Record_Validation[Record_Number].Permit(Global_Variables->Real_Time))
                     {
+                        const bool Recovery_Probe = Lag_Record_Validation[Record_Number].Recovering;
                         const int Record_Resolver = Lag_Records_Resolver_Index(Target->Self, Record_Number, &Record_Override);
                         if (Record_Resolver >= 0)
                         {
                             auto Try_Record_Pose = [&](int Candidate_Index, int Point_Limit) -> bool
                             {
-                                if (Lag_Records_Auto_Off || !Lag_Records_Scan_Head(Target->Self, Record_Number,
+                                if (Recovery_Probe && (Candidate_Index != Record_Resolver || Record_Override != 0)) return false;
+                                if (!Lag_Records_Scan_Head(Target->Self, Record_Number,
                                     Eye_Position, Local_Player, Weapon, Candidate_Index, Record_Valid,
-                                    &Record_Aim, Scan_Over_Limit, &Record_Diagnostics, Point_Limit)) return false;
+                                    &Record_Aim, Scan_Over_Limit, &Record_Diagnostics, Point_Limit, Recovery_Probe)) return false;
 
                                 if (Record_Aim.Age == 0 && Record_Override == 0)
                                 {
@@ -496,7 +500,8 @@ void Aimbot_Scan_And_Fire(Command_Structure* Command, void* Local_Player, void* 
                                     {
                                         ++Statistics_Hitbox_Checks;
                                         Statistics_Hitbox_Agree += Check_Group == 1;
-                                        Lag_Records_On_Check(Check_Group == 1);
+                                        Lag_Records_On_Check(Record_Number, Check_Group == 1,
+                                            Global_Variables->Real_Time, Record_Aim.Simulation_Time);
                                     }
                                     if (Check_Damage <= 0.f || Check_Group != 1)
                                     {
@@ -504,13 +509,15 @@ void Aimbot_Scan_And_Fire(Command_Structure* Command, void* Local_Player, void* 
                                         return false;
                                     }
                                 }
+                                if (Lag_Record_Validation[Record_Number].Recovering) return false;
                                 return true;
                             };
                             Record_Found = Try_Record_Pose(Record_Resolver, 16);
                             // One evidence-ranked alternative, then one rotating probe.
                             // Reserve in-flight attempts so latency cannot spend both
                             // probes repeatedly on the same unconfirmed hypothesis.
-                            if (!Record_Found && !Record_Override && Lag_Records_Resolved(Target->Self, Record_Number))
+                            if (!Record_Found && !Recovery_Probe && !Lag_Record_Validation[Record_Number].Recovering
+                                && !Record_Override && Lag_Records_Resolved(Target->Self, Record_Number))
                             {
                                 const int Count = min(Bruteforce_Angles_Count, Lag_Records_Maximum_Candidates);
                                 const int Context = Boost_Combat_Policy::Resolver_Context(Aim_Player_Data->Choked_Ticks,
@@ -1756,7 +1763,7 @@ int Valid = 0, Breaking = 0;
 			Valid += Candidate.Valid != 0;
 	Breaking += Players_Data[Number].Will_Break != 0;
 		}
-Statistics_Log("AIM WAIT -> weapon ready | candidates %d | valid records %d | predicted breaks %d | extrapolate %d | record checks disabled %d | rejection mask %u over %u scans (1 record, 2 point, 4 ray, 8 no extrapolation, 16 confidence, 32 optional wait, 64 obstruction, 128 timing, 256 motion, 512 bones, 1024 range, 2048 rhythm) | no accepted aim point", (int)Sorted_Target_List.size(), Valid, Breaking, Interface_Extrapolate.Integer, Lag_Records_Auto_Off, Rejected_Since, Scans_Since);
+Statistics_Log("AIM WAIT -> weapon ready | candidates %d | valid records %d | predicted breaks %d | extrapolate %d | record targets paused %d | rejection mask %u over %u scans (1 record, 2 point, 4 ray, 8 no extrapolation, 16 confidence, 32 optional wait, 64 obstruction, 128 timing, 256 motion, 512 bones, 1024 range, 2048 rhythm) | no accepted aim point", (int)Sorted_Target_List.size(), Valid, Breaking, Interface_Extrapolate.Integer, Lag_Records_Paused_Count(), Rejected_Since, Scans_Since);
         Statistics_Log("AIM DETAIL -> last scan | poses searched %d | valid record visits %d | incompatible visits %d | geometric points %d | blocked world checks %d | low wall damage %d | full-coverage rejects %d | budget stops %d | engine check rejects %d | live point rejects %d",
             Record_Diagnostics.Pose_Searches, Record_Diagnostics.Valid_Records, Record_Diagnostics.Incompatible_Records,
             Record_Diagnostics.Geometry_Options, Record_Diagnostics.World_Blocked, Record_Diagnostics.Low_Damage,

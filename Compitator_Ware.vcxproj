@@ -90,6 +90,9 @@
   </ItemGroup>
   <ItemGroup>
 	<ClInclude Include="src\aim\Boost_Combat_Policy.hpp" />
+    <ClInclude Include="src\anti_aim\Classic_Defense_Feedback.hpp" />
+    <ClInclude Include="src\anti_aim\Classic_Pitch_Defense.hpp" />
+    <ClInclude Include="src\aim\Record_Validation.hpp" />
     <ClInclude Include="src\core\V7_State.hpp" />
     <ClInclude Include="src\core\V7_Bind.hpp" />
     <ClInclude Include="src\core\V7_Utility_Keys.hpp" />

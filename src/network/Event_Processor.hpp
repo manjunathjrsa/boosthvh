@@ -150,6 +150,7 @@ struct Shot_At_Me_Structure
     bool Packet_Known;
     Defense_Context Packet_Context;
     Defense_Side_Feedback Side_Feedback;
+    Classic_Defense_Feedback Classic_Feedback;
 };
 
 Shot_At_Me_Structure Shots_At_Me[65];
@@ -159,6 +160,8 @@ void Event_Reset_Incoming_Shot(int Number)
     if (Number > 0 && Number < 65) Shots_At_Me[Number] = {};
     Anti_Aim_Classic_Sides.Reset(Number);
     Anti_Aim_Classic_Pitches.Reset(Number);
+    Anti_Aim_Classic_Pitch_Defense.Reset_Enemy(Number);
+    Classic_Defense_Results.Reset_Enemy(Number);
 }
 
 void Note_Shot_At_Me(__int32 Enemy, __int8 Hurt, float Distance, bool Head = false, int Damage = 0, bool Fatal = false)
@@ -178,6 +181,13 @@ void Note_Shot_At_Me(__int32 Enemy, __int8 Hurt, float Distance, bool Head = fal
         Shot->Feedback_Time = Statistics_Anti_Aim_Lag();
         Shot->Packet_Known = Defense_Packet_History.Find(Shot->Feedback_Time, Shot->Packet_Context, .25f);
         Shot->Side_Feedback.Capture(Defense_Packet_History, Shot->Feedback_Time, Defense_Configuration_State.Epoch);
+        // Preserve the existing timestamp estimate; widen its uncertainty by
+        // measured variation rather than treating our ping as the enemy's rewind.
+        float Variation = (std::max)(Statistics_Event_Delay_Deviation, V7_Network.Valid ? V7_Network.Jitter : 0.f);
+        if (!Prediction_Time_Finite(Variation)) Variation = 0.f;
+        const float Extra = std::clamp(2.f * Variation, 0.f, .15f);
+        Shot->Classic_Feedback.Capture(Defense_Packet_History, Shot->Feedback_Time - .15f - Extra,
+            (std::min)(V7_Last_Incoming, Shot->Feedback_Time + .03f + Extra), Defense_Configuration_State.Epoch);
 	}
 
 	Shot->Hurt |= Hurt;
@@ -197,9 +207,10 @@ void Flush_Shots_At_Me()
 
 	__int8 Any_Hurt = 0;
 
-	// r6: the shooter of a head or fatal hit, for the classic side flip (0 none)
+	// r6: the shooter of a head hit, for the classic side flip (0 none)
 
 	__int32 Classic_Head_Shooter = 0;
+    float Classic_Head_Side = 0.f;
 
 	__int32 Enemy = 1;
 
@@ -241,31 +252,42 @@ void Flush_Shots_At_Me()
 
 			Statistics_On_Shot_At_Me(Enemy, Shot->Hurt, Shot->Distance);
 
-			const bool Classic_Head = Shot->Hurt == 1 && (Shot->Head || Shot->Fatal);
+			// This learner measures head placement. A fatal body hit is still
+            // reported as a death, but must not be counted as a head hit.
+			const bool Classic_Head = Shot->Hurt == 1 && Shot->Head;
 
-			// r7/r12.1: every shot at me counts for the classic side that was on when he fired. With Classic_Ground_Jitter
-			// that is the choked desync side drawn for the group (it places the head; the sent side stays fixed), the same
-			// side Classic_Side_Learner::Choose_Group draws from these rates.
-
-			const float Feedback_Side = (Shot->Packet_Known && Shot->Packet_Context.Classic_Side != 0.f)
-				? Shot->Packet_Context.Classic_Side : Anti_Aim_Classic_Learned_Side();
-
-			if (Interface_Anti_Aim_Classic.Integer == 1)
+			// A delayed result must not train whichever side/pitch is active now.
+            const auto& Classic = Shot->Classic_Feedback;
+            const bool Classic_Epoch = Classic.Configuration == Defense_Configuration_State.Epoch;
+            const bool Side_Learned = Interface_Anti_Aim_Classic.Integer == 1 && Classic_Epoch && Classic.Side_Known;
+            const bool Pitch_Learned = Interface_Anti_Aim_Classic.Integer == 1 && Classic_Epoch && Classic.Pitch_Known
+                && Interface_Classic_Fake_Up.Integer == 1 && Interface_Classic_Pitch_Learner.Integer == 1;
+            if (Interface_Anti_Aim_Classic.Integer == 1 && Classic_Epoch && Interface_Classic_Pitch_Defense.Integer == 1
+                && Interface_Classic_Fake_Up.Integer == 1 && Interface_Classic_Pitch_Learner.Integer == 1
+                && Anti_Aim_Classic_Pitch_Defense.Observe(Enemy, Classic, Classic_Head))
+            {
+                const int Movement = static_cast<int>(Classic.Cohort) - 1;
+                Statistics_Log("PITCH DEFENSE -> #%d | cohort %s | armed %d | historical up %.2f down %.2f | head %d | next-group down weight %.2f | uncertainty-weighted evidence, not server pose",
+                    Enemy, Classic_Defense_Cohort_Name(Classic.Cohort), Anti_Aim_Classic_Pitch_Defense.Active(Enemy, Movement),
+                    Classic.Pitch_Weight[0], Classic.Pitch_Weight[1], Classic_Head,
+                    Anti_Aim_Classic_Pitch_Defense.Down_Probability(Enemy, Movement));
+            }
+			if (Side_Learned)
 			{
-				Anti_Aim_Classic_Sides.Observe(Enemy, Feedback_Side, Classic_Head);
+				Anti_Aim_Classic_Sides.Observe(Enemy, Classic.Side, Classic_Head);
 			}
 
-			if (Classic_Head)
+			if (Classic_Head && Side_Learned)
 			{
 				Classic_Head_Shooter = Enemy;
+                Classic_Head_Side = Classic.Side;
 			}
 
 			// r11/r12 (Classic_Pitch_Learner + Classic_Pitch_Mix): his head hits on the pitch that was sent
 
-			if (Interface_Anti_Aim_Classic.Integer == 1 && Interface_Classic_Fake_Up.Integer == 1 && Interface_Classic_Pitch_Learner.Integer == 1)
+			if (Pitch_Learned)
 			{
-				const bool Pitch_Was_Down = (Shot->Packet_Known && Shot->Packet_Context.Classic_Pitch_Down >= 0)
-					? (Shot->Packet_Context.Classic_Pitch_Down != 0) : Classic_Pitch_Down_Sent;
+				const bool Pitch_Was_Down = Classic.Pitch_Down != 0;
 
 				const bool Pitch_Head = Shot->Hurt == 1 && Shot->Head;
 
@@ -285,6 +307,19 @@ void Flush_Shots_At_Me()
 				}
 			}
 
+            if (Interface_Anti_Aim_Classic.Integer == 1)
+            {
+                const auto Cohort = Classic_Epoch ? Classic.Cohort : Classic_Defense_Cohort::Unknown;
+                Classic_Defense_Results.Observe(Enemy, Cohort, Shot->Hurt != 0, Shot->Head, Shot->Damage, Side_Learned, Pitch_Learned);
+                const auto& Row = Classic_Defense_Results.Rows[Enemy][static_cast<int>(Cohort)];
+                Statistics_Log("CLASSIC DEFENSE -> #%d | cohort %s | epoch %u captured %u | window %.0f ms coverage %.2f | side %s pitch %s | observations %u hurt %u head %u deaths %u damage %llu | learned side %u pitch %u | client event bundles, estimated timing",
+                    Enemy, Classic_Defense_Cohort_Name(Cohort), Defense_Configuration_State.Epoch, Classic.Configuration,
+                    (Classic.End - Classic.Start) * 1000.f, Classic.Coverage,
+                    Side_Learned ? (Classic.Side > 0.f ? "+1" : "-1") : "unknown/mixed",
+                    Pitch_Learned ? (Classic.Pitch_Down ? "down" : "up") : "unknown/mixed",
+                    Row.Observations, Row.Hurts, Row.Heads, Row.Deaths, static_cast<unsigned long long>(Row.Damage),
+                    Row.Side_Learned, Row.Pitch_Learned);
+            }
 			Anti_Aim_Threat = Enemy;
 
 			Anti_Aim_Threat_Time = (*(Global_Variables_Structure**)607726732)->Real_Time;
@@ -311,7 +346,7 @@ void Flush_Shots_At_Me()
 		Anti_Bruteforce_Pending_Shot_At_Me = 1;
 	}
 
-	// Classic anti-aim after a head (or fatal) hit: once per batch, so two head hits in the same packet don't cancel
+	// Classic anti-aim after a head hit: once per batch, so two head hits in the same packet don't cancel
 	// out. Anti_Aim_Classic_Flip 1 (r6) always mirrors the offsets; 2 (r7) mirrors them only if the shooter's head
 	// rate on the other side is no higher (Classic_Side_Learner), so a side that holds him off is kept. Misses and
 	// body hits never change the side.
@@ -324,13 +359,15 @@ void Flush_Shots_At_Me()
 
 		const float Rate_Other = Anti_Aim_Classic_Sides.Rate(Classic_Head_Shooter, 1 - Classic_Side_Learner::Index(Before));
 
-		Anti_Aim_Classic_Side = Interface_Anti_Aim_Classic_Flip.Integer == 1 ? -Before : Anti_Aim_Classic_Sides.Choose(Classic_Head_Shooter, Before);
+		Anti_Aim_Classic_Side = Interface_Anti_Aim_Classic_Flip.Integer == 1
+            ? (Before == Classic_Head_Side ? -Before : Before)
+            : Anti_Aim_Classic_Sides.Choose(Classic_Head_Shooter, Before);
 
 		if (Anti_Aim_Classic_Side != Before)
 		{
 			Anti_Aim_Classic_Flips += 1;
 
-			Statistics_Log("AA CLASSIC FLIP -> #%d head or fatal hit on me | side now %+.0f (sent %+.0f, choked %+.0f/%+.0f) | his head rate %.1f%% on %+.0f, %.1f%% on %+.0f | flips %d",
+			Statistics_Log("AA CLASSIC FLIP -> #%d head hit on me | side now %+.0f (sent %+.0f, choked %+.0f/%+.0f) | his head rate %.1f%% on %+.0f, %.1f%% on %+.0f | flips %d",
 				Classic_Head_Shooter, Anti_Aim_Classic_Side, Anti_Aim_Classic_Side * Interface_Angle_Y.Floating_Point,
 				Anti_Aim_Classic_Side * Interface_First_Choked_Angle_Y.Floating_Point,
 				Anti_Aim_Classic_Side * Interface_Second_Choked_Angle_Y.Floating_Point,
@@ -338,7 +375,7 @@ void Flush_Shots_At_Me()
 		}
 		else
 		{
-			Statistics_Log("AA CLASSIC KEEP -> #%d head or fatal hit on me | side stays %+.0f | his head rate %.1f%% on it, %.1f%% on %+.0f",
+			Statistics_Log("AA CLASSIC KEEP -> #%d head hit on me | side stays %+.0f | his head rate %.1f%% on it, %.1f%% on %+.0f",
 				Classic_Head_Shooter, Before, Rate_Before * 100.f, Rate_Other * 100.f, -Before);
 		}
 	}
@@ -412,6 +449,7 @@ void Event_Processor_Handle(void* Event)
 					{
                         ++V7_Model_Epoch[Victim_Number];
 						Victim_Data->Health = 100;
+						Victim_Data->Health_Known = 0;
 
 						Victim_Data->Dead = 0;
 
@@ -483,6 +521,7 @@ void Event_Processor_Handle(void* Event)
 					if (Name[7] == 'h')
 					{
 						Victim_Data->Health = Get_Integer_Type(537579136)(Event, (char*)"health", nullptr);
+						Victim_Data->Health_Known = 1;
 
 						// Body = chest to legs (2-7). Hitgroup 0 (generic) is HE grenades, falls and the world: not a bullet
 						// in the body, and a server with extra health would make it look like headshot-only
@@ -526,6 +565,7 @@ void Event_Processor_Handle(void* Event)
 						Victim_Data->Dead = 1;
 
 						Victim_Data->Health = 0;
+						Victim_Data->Health_Known = 0;
 					}
 				}
 			}
@@ -598,10 +638,22 @@ void Event_Processor_Handle(void* Event)
                             // Attach death to an unflushed hurt/impact bundle.
                             // A hurt already booked on a prior command must not
                             // become a second shot just because death arrived later.
+                            const bool Pending_Hurt = Inflictor_Number > 0 && Inflictor_Number < 65
+                                && Shots_At_Me[Inflictor_Number].Pending && Shots_At_Me[Inflictor_Number].Hurt;
+                            auto Death_Cohort = Classic_Defense_Cohort::Unknown;
+                            if (Pending_Hurt && Shots_At_Me[Inflictor_Number].Classic_Feedback.Configuration == Defense_Configuration_State.Epoch)
+                                Death_Cohort = Shots_At_Me[Inflictor_Number].Classic_Feedback.Cohort;
                             if (Inflictor_Number > 0 && Inflictor_Number < 65 && Shots_At_Me[Inflictor_Number].Pending)
                                 Note_Shot_At_Me(Inflictor_Number, 1, 0.f,
                                     Get_Integer_Type(537579136)(Event, (char*)"headshot", nullptr) != 0, 0, true);
 							Flush_Shots_At_Me();
+                            if (Interface_Anti_Aim_Classic.Integer == 1 && Inflictor_Number > 0 && Inflictor_Number < 65)
+                            {
+                                Classic_Defense_Results.Death(Inflictor_Number, Death_Cohort);
+                                Statistics_Log("CLASSIC DEATH -> #%d | cohort %s | epoch %u | headshot %d | pending hurt %d; late/unmatched deaths remain unknown",
+                                    Inflictor_Number, Classic_Defense_Cohort_Name(Death_Cohort), Defense_Configuration_State.Epoch,
+                                    Get_Integer_Type(537579136)(Event, (char*)"headshot", nullptr) != 0, Pending_Hurt);
+                            }
 
 							Statistics_On_Killed_By(Inflictor_Number, Get_Integer_Type(537579136)(Event, (char*)"headshot", nullptr));
 

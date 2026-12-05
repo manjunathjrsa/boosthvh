@@ -158,7 +158,7 @@ struct Classic_Side_Learner
         for (int S = 0; S != 2; ++S) Shots[Shooter][S] = Heads[Shooter][S] = 0.f;
     }
 
-    // One shot of his at me while Side was on; Head: it hit my head or killed me
+    // One shot of his at me while Side was on; Head: it hit my head (body deaths are separate)
     void Observe(int Shooter, float Side, bool Head)
     {
         if (Shooter <= 0 || Shooter >= 65) return;
@@ -345,6 +345,15 @@ inline Classic_Base_Source Classic_Base_Choose(bool Have_Enemy, bool Always, flo
     const float Age = Now - Last_Time;
     if (Last_Time != 0.f && Age >= 0.f && Age < 10.f) return Classic_Base_Last_Seen;
     return Classic_Base_View;
+}
+
+// Last-seen yaw and learned pitch must refer to the same opponent. A view
+// fallback (expired history) has no opponent and must not inherit its pitch.
+inline int Classic_Base_Target(int Source, int Visible, int Remembered)
+{
+    const int Target = Source == Classic_Base_Enemy ? Visible
+        : (Source == Classic_Base_Last_Seen ? Remembered : 0);
+    return Target > 0 && Target < 65 ? Target : 0;
 }
 
 inline const char* Classic_Base_Name(int Source)

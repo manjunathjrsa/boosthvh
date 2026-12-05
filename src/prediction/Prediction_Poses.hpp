@@ -23,7 +23,7 @@ struct Prediction_Poses
         const float* correction, const float* travel, const float* motion, bool resolved)
     {
         *this = {};
-        if (number <= 0 || number >= 65 || Lag_Records_Count[number] == 0 || Lag_Records_Auto_Off) return false;
+        if (number <= 0 || number >= 65 || Lag_Records_Count[number] == 0 || Lag_Record_Validation[number].Recovering) return false;
         auto* record = &Lag_Records[number][Lag_Records_Newest[number]];
         auto* data = &Players_Data[number];
         if (record->Angles_Revision != Bruteforce_Angles_Revision || record->Candidate_Count <= 0

@@ -23,6 +23,15 @@
     <ClInclude Include="src\aim\Aimbot.hpp">
       <Filter>src\aim</Filter>
     </ClInclude>
+    <ClInclude Include="src\aim\Record_Validation.hpp">
+      <Filter>src\aim</Filter>
+    </ClInclude>
+    <ClInclude Include="src\anti_aim\Classic_Defense_Feedback.hpp">
+      <Filter>src\anti_aim</Filter>
+    </ClInclude>
+    <ClInclude Include="src\anti_aim\Classic_Pitch_Defense.hpp">
+      <Filter>src\anti_aim</Filter>
+    </ClInclude>
     <ClInclude Include="src\aim\Autowall.hpp">
       <Filter>src\aim</Filter>
     </ClInclude>

@@ -105,6 +105,14 @@ int main()
         for (int I = 0; I < 19; ++I) Changed |= C.Observe(0.005f, Interval);
         Check(!Changed && !C.Valid, "fewer than 20 samples: not trusted");
         Check(C.Observe(0.005f, Interval) && C.Valid, "20 agreeing samples: trusted");
+        C.Reset();
+        Check(!C.Valid && C.Samples == 0 && C.Offset == 0.f, "a new session forgets the trusted clock");
+        Check(!C.Observe(5.f, Interval) && !C.Valid && C.Samples == 0,
+            "an invalid first sample cannot restore trust from the previous session");
+        for (int I = 0; I < 19; ++I) C.Observe(-0.01f, Interval);
+        Check(!C.Valid, "the new session needs 20 fresh samples");
+        Check(C.Observe(-0.01f, Interval) && C.Valid && std::fabs(C.Offset + 0.01f) < 1e-6f,
+            "the new session calibrates its own offset");
         for (int I = 0; I < 200; ++I) C.Observe(0.2f, Interval);
         Check(!C.Valid, "a clock 200 ms off is dropped again");
         Check(!C.Observe(5.f, Interval) && C.Samples > 0, "an absurd sample is ignored");

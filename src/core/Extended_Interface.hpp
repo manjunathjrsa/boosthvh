@@ -83,6 +83,8 @@ Interface_Structure Interface_Classic_Ground_Jitter;
 
 // r12 (Classic_Pitch_Mix): fast decayed pitch switch and per-group up/down mixing behind 179.91 after a head hit
 Interface_Structure Interface_Classic_Pitch_Mix;
+// Separate per-opponent/per-movement concealed pitch defense after the first head hit.
+Interface_Structure Interface_Classic_Pitch_Defense;
 
 // r12 (Pitch_Arm_Decay): exponential decay on pitch-arm hit counters + save 88.99/all switched slots in Pitch_Memory
 Interface_Structure Interface_Pitch_Arm_Decay;
@@ -600,6 +602,7 @@ void Implement_Extended_Interface()
 	Create_Interface(Pointer_Name(Interface_Classic_Ground_Jitter), (char*)"0", nullptr);
 
 	Create_Interface(Pointer_Name(Interface_Classic_Pitch_Mix), (char*)"0", nullptr);
+	Create_Interface(Pointer_Name(Interface_Classic_Pitch_Defense), (char*)"1", nullptr);
 
 	Create_Interface(Pointer_Name(Interface_Pitch_Arm_Decay), (char*)"0", nullptr);
 
@@ -822,8 +825,8 @@ void Implement_Extended_Interface()
 		Interface_Minimum_Choked_Commands.Integer, Interface_Maximum_Choked_Commands.Integer, Interface_Anti_Aim_Classic_Jitter.Integer,
 		Interface_Anti_Aim_Classic_Flip.Integer, Anti_Aim_Classic_Effective_Side(), Interface_Anti_Aim_Always.Integer == 1 ? "last enemy faced 10 s, then view" : "no anti-aim",
 		Interface_Resolver_Extrapolated.Integer, Interface_Alternative.Integer, Interface_Hide_Shot.Integer);
-	Statistics_Log("COMPITATOR v7.6.1-r12.5 -> head only, chest only when it kills (Lethal_Chest %d) | resolver angle prior (Resolver_Angle_Prior %d) | hits read after my death use my last alive state | shot held until its packet breaks lag comp (Shot_Break_Hold %d commands) | frozen sim time enemies shot at their latest snapshot (Sim_Stall %d) | takeoff guard %d (2: no slow jump in sight) (Headshot_Only, Body_Aim, body key, lethal fallback and Aim_Intersection ignored) | r12 features one at a time, r11 defaults otherwise | classic ground mid-choke 4-7 (Classic_Mid_Choke %d) | classic peek send (Classic_Peek_Send %d) | classic ground yaw jitter + desync convergence + micro-move (Classic_Ground_Jitter %d) | classic per-group pitch mixing behind 179.91 (Classic_Pitch_Mix %d) | pitch-arm decay & 88.99 memory (Pitch_Arm_Decay %d) | symmetric 7-angle resolver + separate extrap table (Resolver_Extrapolated %d) | pose-aware prediction (%d) | classic pitch learned per shooter (Classic_Pitch_Learner %d) | pitch evidence from close extrapolated passes (Pitch_Close_Pass %d) | pitch arms remembered by name (Pitch_Memory %d) | wall hits on records count for pitch (Pitch_Wall_Feedback %d) | classic fake-up pitch (Classic_Fake_Up %d) | takeoff guard (Takeoff_Guard %d) | learned pitch arms kept through round starts (Pitch_Arm_Keep %d) | classic fakelag jitter past 64 units (0-%d) | compiled %s %s",
-		Interface_Lethal_Chest.Integer, Interface_Resolver_Angle_Prior.Integer, Interface_Shot_Break_Hold.Integer, Interface_Sim_Stall.Integer, Interface_Takeoff_Guard.Integer,
+	Statistics_Log("COMPITATOR v7.6.1-r12.7 -> adaptive pitch defense %d (first head, per movement) | head only, chest only when it kills (Lethal_Chest %d) | resolver angle prior (Resolver_Angle_Prior %d) | hits read after my death use my last alive state | shot held until its packet breaks lag comp (Shot_Break_Hold %d commands) | frozen sim time enemies shot at their latest snapshot (Sim_Stall %d) | takeoff guard %d (2: no slow jump in sight) (Headshot_Only, Body_Aim, body key, lethal fallback and Aim_Intersection ignored) | r12 features one at a time, r11 defaults otherwise | classic ground mid-choke 4-7 (Classic_Mid_Choke %d) | classic peek send (Classic_Peek_Send %d) | classic ground yaw jitter + desync convergence + micro-move (Classic_Ground_Jitter %d) | classic per-group pitch mixing behind 179.91 (Classic_Pitch_Mix %d) | pitch-arm decay & 88.99 memory (Pitch_Arm_Decay %d) | symmetric 7-angle resolver + separate extrap table (Resolver_Extrapolated %d) | pose-aware prediction (%d) | classic pitch learned per shooter (Classic_Pitch_Learner %d) | pitch evidence from close extrapolated passes (Pitch_Close_Pass %d) | pitch arms remembered by name (Pitch_Memory %d) | wall hits on records count for pitch (Pitch_Wall_Feedback %d) | classic fake-up pitch (Classic_Fake_Up %d) | takeoff guard (Takeoff_Guard %d) | learned pitch arms kept through round starts (Pitch_Arm_Keep %d) | classic fakelag jitter past 64 units (0-%d) | compiled %s %s",
+		Interface_Classic_Pitch_Defense.Integer, Interface_Lethal_Chest.Integer, Interface_Resolver_Angle_Prior.Integer, Interface_Shot_Break_Hold.Integer, Interface_Sim_Stall.Integer, Interface_Takeoff_Guard.Integer,
 		Interface_Classic_Mid_Choke.Integer, Interface_Classic_Peek_Send.Integer, Interface_Classic_Ground_Jitter.Integer, Interface_Classic_Pitch_Mix.Integer,
 		Interface_Pitch_Arm_Decay.Integer, Interface_Resolver_Extrapolated.Integer, Interface_Prediction_Poses.Integer,
 		Interface_Classic_Pitch_Learner.Integer, Interface_Pitch_Close_Pass.Integer, Interface_Pitch_Memory.Integer,
