@@ -134,7 +134,7 @@ void Strafe_Trace(float* Start, float* End, void* Skip, Autowall_Trace_Structure
 	Perform_Trace_Type(537565888)((void*)540446304, &Ray, 33636363, &Filter, Trace);
 }
 
-// Circle strafe uses adaptive velocity-relative steering while its bind is held.
+// Circle strafe uses an accumulated movement yaw (Insomnia's circle branch).
 __int8 Circle_Strafe_Was_Down;
 
 // IVEngineClient012::Con_IsVisible and IEngineVGui001::IsGameUIVisible,
@@ -370,18 +370,6 @@ struct Bhop_Strafe_State
 Bhop_Strafe_State Bhop_Strafe;
 void Bhop_Strafe_Reset() { Bhop_Strafe.Reset(); }
 
-struct Circle_Strafe_Adaptive_Runtime
-{
-    Adaptive_Circle_State Steering;
-    Adaptive_Circle_Control Control;
-    int Command = 0;
-    float Last_Time = -100.f, Reported = 0.f;
-    unsigned int Commands = 0, Traces = 0, Limited = 0, Reversals = 0, Tight = 0, Blocked = 0, Recoveries = 0, Zero_Clearance = 0;
-    double Total_Ms = 0., Maximum_Ms = 0., Strength_Sum = 0.;
-    unsigned int Modulation_Step = 0;
-};
-Circle_Strafe_Adaptive_Runtime Circle_Adaptive;
-
 // r12.9.19 ground pre-speed (Adaptive_Circle_Prespeed_Continue): run straight before the circle strafe's jump
 struct Circle_Prespeed_Runtime
 {
@@ -454,67 +442,147 @@ void Circle_Prespeed_Note(const float* before, const float* after)
     state.Last_Gain = gain; state.Gain_Measured = true;
 }
 
+// Algorithm reference: deathcore2013/insomnia-css-v34, Stuff.cpp,
+// commit 22513b9f74b53582c0a18da7cfadbe801b82eb8e, BigPolishAutostrafer.
+// Preserve its accumulated yaw, atan(30 / speed) step, squared remaining-time
+// correction and -450 sidemove. Bounds below replace its open-ended trace loop.
+struct Circle_Strafe_Source_State
+{
+    float Yaw = 0.f, Step = 0.f, Correction = 0.f;
+    float Checked = -100.f, Last_Valid = -100.f, Reported = 0.f;
+    float Origin[3]{}, Heading = 0.f, Speed = 0.f, Height = 0.f, Interval = 0.f;
+    int Command = 0;
+    unsigned int Commands = 0, Plans = 0, Traces = 0, Cached = 0, Limited = 0;
+    double Total_Ms = 0., Maximum_Ms = 0.;
+    void Report(float now, double elapsed)
+    {
+        Total_Ms += elapsed; Maximum_Ms = (std::max)(Maximum_Ms, elapsed);
+        if (now < Reported || now - Reported >= 10.f)
+        {
+            Statistics_Log("CIRCLE SOURCE -> accumulated yaw %.2f | base step %.3f | obstacle correction %.3f | commands %u plans %u hull traces %u cached %u budget stops %u | command avg/max %.3f/%.3f ms",
+                Yaw, Step, Correction, Commands, Plans, Traces, Cached, Limited,
+                Commands ? Total_Ms / Commands : 0., Maximum_Ms);
+            Reported = now; Commands = Plans = Traces = Cached = Limited = 0;
+            Total_Ms = Maximum_Ms = 0.;
+        }
+    }
+};
+Circle_Strafe_Source_State Circle_Source;
+
+struct Circle_Strafe_Clearance { float Remaining = 0.f; bool Complete = false; };
+Circle_Strafe_Clearance Circle_Strafe_Source_Clearance(void* player, const float* origin, float heading,
+    float speed, float step, float interval, float height, double deadline)
+{
+    constexpr float horizon = 1.5f;
+    const int ticks = std::clamp(static_cast<int>(std::ceil(horizon / interval)), 1, 2048);
+    const int chunk = (ticks + 11) / 12;
+    const float turn = step * .0174532925f, half_sine = std::sin(turn * .5f);
+    const float distance = speed * interval;
+    const float radius = half_sine > .000001f ? distance / (2.f * half_sine) : 0.f;
+    const float initial[3] = {origin[0], origin[1], origin[2] + .03125f};
+    int traces = 0;
+    auto point = [&](int tick, float* out)
+    {
+        // Sum the discrete circular steps in constant work. This has the same
+        // endpoints as tick-by-tick integration of a fixed-speed yaw increment.
+        const float length = half_sine > .000001f ? distance * std::sin(tick * turn * .5f) / half_sine : distance * tick;
+        const float middle = heading + (tick + 1) * turn * .5f;
+        out[0] = initial[0] + std::cos(middle) * length;
+        out[1] = initial[1] + std::sin(middle) * length;
+        out[2] = initial[2];
+    };
+    auto sweep = [&](int first, int end, Autowall_Trace_Structure& trace)
+    {
+        if (traces >= 16 || V7_Now_Ms() >= deadline) return false;
+        float from[3], to[3]; point(first, from); point(end, to);
+        const float angle = (end - first) * turn;
+        const float margin = angle >= 3.1415927f ? 2.f * radius : radius * (1.f - std::cos(angle * .5f));
+        ++traces; ++Circle_Source.Traces;
+        Strafe_Trace_Hull(from, to, player, height, &trace, margin, 1); // CONTENTS_SOLID, as in the reference.
+        return true;
+    };
+    auto blocked = [](const Autowall_Trace_Structure& trace)
+    { return trace.Start_Solid || trace.All_Solid || trace.Fraction < 1.f; };
+    for (int first = 0; first < ticks; first += chunk)
+    {
+        const int end = (std::min)(ticks, first + chunk);
+        Autowall_Trace_Structure trace{};
+        if (!sweep(first, end, trace)) return {};
+        if (!blocked(trace)) continue;
+        int low = first, high = end;
+        // Refine the first blocked interval using the four remaining trace slots.
+        // If the time budget ends, the lower bound gives a conservative correction.
+        while (high - low > 1 && traces < 16)
+        {
+            const int middle = low + (high - low) / 2;
+            Autowall_Trace_Structure left{};
+            if (!sweep(low, middle, left)) break;
+            if (blocked(left)) high = middle;
+            else low = middle;
+        }
+        if (high - low > 1) ++Circle_Source.Limited;
+        return {(std::max)(0.f, horizon - low * interval), true};
+    }
+    return {0.f, true};
+}
+
+float Circle_Strafe_Movement_Yaw(void* player, const float* origin, const float* velocity,
+    float view_yaw, float interval, float now)
+{
+    const float speed = std::hypot(velocity[0], velocity[1]);
+    if (!Prediction_Time_Finite(speed) || !Prediction_Time_Finite(view_yaw)
+        || !Prediction_Time_Finite(interval) || interval < .001f || interval > .1f)
+    { Circle_Strafe_Was_Down = 0; return Prediction_Time_Finite(view_yaw) ? view_yaw : 0.f; }
+    auto& state = Circle_Source;
+    if (Circle_Strafe_Was_Down && state.Command == V7_Command.Input) return state.Yaw;
+    const double start = V7_Now_Ms();
+    const int gap = V7_Command.Input - state.Command;
+    const bool pressed = !Circle_Strafe_Was_Down || gap < 0 || gap > 64 || now < state.Checked;
+    if (pressed)
+    {
+        state.Yaw = std::remainder(view_yaw, 360.f);
+        state.Correction = 0.f; state.Checked = state.Last_Valid = -100.f;
+        Statistics_Log("CIRCLE START -> Insomnia accumulated-yaw steering | key %d | movement yaw %.1f | speed %.0f | fixed sidemove -450",
+            Interface_Circle_Strafe_Key.Integer, state.Yaw, speed);
+    }
+    state.Step = std::atan2(30.f, speed) * 57.2957795f;
+    const float heading = std::atan2(velocity[1], velocity[0]);
+    const float height = (*reinterpret_cast<const int*>(reinterpret_cast<unsigned int>(player) + 0x2B4) & 2) ? 54.f : 72.f;
+    if (now < state.Last_Valid || now - state.Last_Valid > .1f) state.Correction = 0.f;
+    float moved = 0.f;
+    for (int axis = 0; axis < 3; ++axis) moved += (origin[axis]-state.Origin[axis])*(origin[axis]-state.Origin[axis]);
+    const bool cached = !pressed && now >= state.Checked && now - state.Checked < .04f
+        && moved < 576.f && std::fabs(std::remainder(heading-state.Heading, 6.2831853f)) < .105f
+        && std::fabs(speed-state.Speed) < 40.f && state.Height == height && state.Interval == interval;
+    if (cached) ++state.Cached;
+    else
+    {
+        ++state.Plans;
+        const auto clearance = Circle_Strafe_Source_Clearance(player, origin, heading, speed, state.Step, interval, height, start + .35);
+        if (clearance.Complete)
+        { state.Correction = clearance.Remaining * clearance.Remaining; state.Last_Valid = now; }
+        else
+        {
+            ++state.Limited;
+            if (now < state.Last_Valid || now - state.Last_Valid > .1f) state.Correction = 0.f;
+        }
+        state.Checked = now; state.Heading = heading; state.Speed = speed; state.Height = height; state.Interval = interval;
+        for (int axis = 0; axis < 3; ++axis) state.Origin[axis] = origin[axis];
+    }
+    // The movement yaw persists independently of both the camera and velocity.
+    state.Yaw = std::remainder(state.Yaw + state.Step + state.Correction, 360.f);
+    state.Command = V7_Command.Input; Circle_Strafe_Was_Down = 1; ++state.Commands;
+    state.Report(now, V7_Now_Ms() - start);
+    return state.Yaw;
+}
+
+
+// Copy_Command.hpp entry point: the movement yaw is the accumulated yaw above; the move itself is fixed (forward 0,
+// sidemove -450), as in the reference.
 void Circle_Strafe_Apply(void* player, const float* origin, const float* velocity,
     float interval, float now, float& move_yaw, float& forward, float& side_move)
 {
-    auto& state = Circle_Adaptive;
-    if (Circle_Strafe_Was_Down && state.Command == V7_Command.Input)
-    {
-        move_yaw = state.Control.Yaw; forward = state.Control.Forward; side_move = state.Control.Side_Move;
-        return;
-    }
-    Adaptive_Circle_Input input;
-    for (int axis = 0; axis < 3; ++axis) { input.Origin[axis] = origin[axis]; input.Velocity[axis] = velocity[axis]; }
-    input.View_Yaw = move_yaw; input.Interval = interval;
-    const float maximum = *reinterpret_cast<const float*>(reinterpret_cast<unsigned int>(player) + 0xDA0);
-    input.Wish_Speed = Prediction_Time_Finite(maximum) && maximum > 0.f ? std::clamp(maximum, 1.f, 450.f) : 250.f;
-    input.Air_Accelerate = Strafe_Get_Air_Accelerate(); input.Friction = Strafe_Surface_Friction(player);
-    input.Height = (*reinterpret_cast<const int*>(reinterpret_cast<unsigned int>(player) + 0x2B4) & 2) ? 54.f : 72.f;
-    input.Grounded = *reinterpret_cast<void**>(reinterpret_cast<unsigned int>(player) + 456) != INVALID_HANDLE_VALUE;
-    if (!Adaptive_Circle_Valid(input) || !Prediction_Time_Finite(now)) { Circle_Strafe_Was_Down = 0; return; }
-    const bool pressed = !Circle_Strafe_Was_Down
-        || static_cast<unsigned int>(V7_Command.Input) - static_cast<unsigned int>(state.Command) != 1u
-        || now < state.Last_Time || now - state.Last_Time > .25f;
-    if (pressed)
-    {
-        state.Steering.Reset();
-        state.Modulation_Step = 0;
-        Statistics_Log("CIRCLE START -> adaptive velocity-relative steering | key %d | speed %.0f | airaccelerate %.1f | friction %.3f",
-            Interface_Circle_Strafe_Key.Integer, std::hypot(velocity[0], velocity[1]), input.Air_Accelerate, input.Friction);
-    }
-    const double start = V7_Now_Ms();
-    const int previous_side = state.Steering.Side;
-    auto trace = [&](const float* from, const float* to, float height, float padding, Adaptive_Circle_Trace& hit)
-    {
-        if (V7_Now_Ms() - start >= .45) return false;
-        float begin[3], end[3];
-        for (int axis = 0; axis < 3; ++axis) { begin[axis] = from[axis]; end[axis] = to[axis]; }
-        Autowall_Trace_Structure native{};
-        // Actual player-solid hull, including player clips, rather than a
-        // contents-solid-only ray or a flat, padded circular approximation.
-        Strafe_Trace_Hull(begin, end, player, height, &native, padding);
-        hit.Fraction = native.Fraction; hit.Normal_Z = native.Normal[2];
-        hit.Solid = native.Start_Solid || native.All_Solid;
-        return true;
-    };
-    const auto plan = state.Steering.Plan(input, trace,
-        Interface_Circle_Strafe_Variation.Integer != 0, state.Modulation_Step++);
-    state.Control = Adaptive_Circle_Wish(input, velocity, plan.Side, plan.Strength, plan.Launch_Offset);
-    state.Command = V7_Command.Input; state.Last_Time = now; Circle_Strafe_Was_Down = 1;
-    move_yaw = state.Control.Yaw; forward = state.Control.Forward; side_move = state.Control.Side_Move;
-    ++state.Commands; state.Traces += plan.Traces; state.Limited += plan.Limited;
-    state.Reversals += previous_side != plan.Side;
-    state.Tight += plan.Strength > 1.f; state.Blocked += plan.Blocked; state.Strength_Sum += plan.Strength;
-    state.Recoveries += plan.Launch_Offset != 0.f; state.Zero_Clearance += plan.Blocked && plan.Clear_Time <= .001f;
-    const double elapsed = V7_Now_Ms() - start;
-    state.Total_Ms += elapsed; state.Maximum_Ms = (std::max)(state.Maximum_Ms, elapsed);
-    if (pressed || now < state.Reported || now - state.Reported >= 10.f)
-    {
-        Statistics_Log("CIRCLE ADAPTIVE -> side %d strength %.2f | speed %.0f | verified clearance %.0f ms complete %d blocked %d | commands %u hull attempts %u budget stops %u reversals %u tight turns %u (avg strength %.2f: 1 full speed gain, 2 none) selected blocked %u low-speed escapes %u zero clearance %u | last failure %d launch offset %.0f | command avg/max %.3f/%.3f ms | no duck or camera edits",
-            plan.Side, plan.Strength, std::hypot(velocity[0], velocity[1]), plan.Clear_Time * 1000.f,
-            plan.Complete, plan.Blocked, state.Commands, state.Traces, state.Limited, state.Reversals, state.Tight, state.Strength_Sum / state.Commands, state.Blocked, state.Recoveries, state.Zero_Clearance, plan.Failure, plan.Launch_Offset,
-            state.Total_Ms / state.Commands, state.Maximum_Ms);
-        state.Reported = now; state.Commands = state.Traces = state.Limited = state.Reversals = state.Tight = state.Blocked = state.Recoveries = state.Zero_Clearance = 0;
-        state.Total_Ms = state.Maximum_Ms = state.Strength_Sum = 0.;
-    }
+    move_yaw = Circle_Strafe_Movement_Yaw(player, origin, velocity, move_yaw, interval, now);
+    forward = 0.f;
+    side_move = -450.f;
 }

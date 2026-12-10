@@ -44,8 +44,13 @@ struct Classic_Choke_Result
 // server one command longer than the break needs. Break_Margin >= 0 sends on the command whose own predicted end is
 // more than 64 + Break_Margin units from the last sent origin. Log (13,564 classic shots): in the air at 800-1200 u/s
 // a broken packet one command past the break took 3.1% head hits per shot, two commands past 8.6%.
+//
+// r12.9.29 Avoid_Length (negative = off): the length (commands choked before the send) of the packet group before this
+// one. A send that would give the same length is held one command, so no two fast groups repeat even when the speed
+// moved between the draw of Classic_Group_Extra at the group's start and the break (log, 12-09 sessions, group length
+// predicted from the speed at the group's start: 41% exact, 85% within one command). Not past Maximum - 1.
 inline Classic_Choke_Result Classic_Choke_Decide(int Choked, int Minimum, int Maximum, const float* Previous_Origin,
-    const float* Origin, float* Networked, int* Extra_Left = nullptr, float Break_Margin = -1.f)
+    const float* Origin, float* Networked, int* Extra_Left = nullptr, float Break_Margin = -1.f, int Avoid_Length = -1)
 {
     const bool Exact = Break_Margin >= 0.f;
     const float Limit = Exact ? (64.f + Break_Margin) * (64.f + Break_Margin) : 4096.f;
@@ -80,9 +85,13 @@ inline Classic_Choke_Result Classic_Choke_Decide(int Choked, int Minimum, int Ma
             *Extra_Left -= 1;
             Result.Send = false;
         }
+        // The group would repeat the length of the one before: one command longer
+        if (Result.Send && Avoid_Length >= 0 && Choked == Avoid_Length && Choked + 1 < Maximum) Result.Send = false;
         if (Result.Send) Store();
         const bool Extra_Pending = Extra_Left != nullptr && *Extra_Left > 0;
-        Result.Predicted_Send = Choked + 1 == Maximum ? true : Far(Exact ? Next : Origin) && !Extra_Pending;
+        // The next command would send a group of the length to avoid, and is held in turn
+        const bool Next_Held = Avoid_Length >= 0 && Choked + 1 == Avoid_Length && Choked + 2 < Maximum;
+        Result.Predicted_Send = Choked + 1 == Maximum ? true : Far(Exact ? Next : Origin) && !Extra_Pending && !Next_Held;
         // Exact can break on the last command before the cap: the next command starts a new group
         if (Exact && Result.Send) Result.Predicted_Send = Far(Next);
         return Result;
@@ -473,4 +482,111 @@ inline float Classic_Break_Margin(float Origin_Margin)
 {
     if (!Classic_Margin_Finite(Origin_Margin) || Origin_Margin < 0.f) return 0.5f;
     return std::clamp(Origin_Margin * 0.55f, 0.5f, 5.5f);
+}
+
+// r12.9.28 (Classic_Group_Rhythm): do not send two packet groups of the same length in a row while I am fast.
+// Log (Release/Compitator_Ware_Log.20261207-212056 .. 20261209-232212, 3,344 fast-air shots at me with lag compensation
+// broken, the packet that carried the shot matched to its two predecessors in MY PATH): when that packet had the
+// length of the one before it, 6.3% of the shots took a head hit (E2, 12-07/08) and 10.4% (12-09 sessions); when the
+// length changed, 4.1% and 6.2% (pooled 6.8% against 4.4%, 1,138 against 2,206 shots; every hit 20% either way, so the
+// repeat buys him precision, not more hits). At 1,100+ u/s the break needs the same number of commands every group
+// (5 at 1280 u/s), and the old draw (30% of groups one extra command) repeated the last length 58% of the time at a
+// steady speed (34% in the log). Natural is the length (commands choked before the send) the break gives at the
+// current speed; Pick_Extra chooses the extra commands that keep this group's length off the last one's (and the one
+// before it when three or more choices exist). Without a repeat to avoid it keeps the old odds (30% one extra).
+struct Classic_Group_Rhythm
+{
+    int Last = -1;
+
+    int Before = -1;
+
+    void Reset() { Last = Before = -1; }
+
+    // A packet was sent after Length choked commands
+    void Note_Send(int Length)
+    {
+        Before = Last;
+        Last = Length;
+    }
+
+    // Extra commands 0..Max_Extra (never past Maximum). Uniform: every choice weighs the same (the learned levels of
+    // Anti_Aim_Classic_Jitter_For); otherwise 0 weighs 7 and 1 weighs 3 when only one extra is allowed
+    int Pick_Extra(int Natural, int Max_Extra, int Maximum, unsigned int Random_U32, bool Uniform) const
+    {
+        Maximum = std::clamp(Maximum, 0, 21);
+        if (Natural < 0 || Natural >= Maximum) return 0;
+        const int Top = (std::min)(std::clamp(Max_Extra, 0, 6), Maximum - Natural);
+        if (Top <= 0) return 0;
+
+        bool Allowed[7] = {};
+        auto Fill = [&](bool Skip_Last, bool Skip_Before) -> int
+        {
+            int Count = 0;
+            for (int Extra = 0; Extra <= Top; ++Extra)
+            {
+                const int Length = Natural + Extra;
+                Allowed[Extra] = !((Skip_Last && Length == Last) || (Skip_Before && Length == Before));
+                Count += Allowed[Extra] ? 1 : 0;
+            }
+            return Count;
+        };
+        int Count = Top >= 2 ? Fill(true, true) : 0;
+        if (Count == 0) Count = Fill(true, false);
+        if (Count == 0) Count = Fill(false, false);
+
+        unsigned int Total = 0;
+        auto Weight = [&](int Extra) -> unsigned int
+        {
+            return (Uniform || Top >= 2) ? 1u : (Extra == 0 ? 7u : 3u);
+        };
+        for (int Extra = 0; Extra <= Top; ++Extra) Total += Allowed[Extra] ? Weight(Extra) : 0u;
+        unsigned int Pick = (Random_U32 >> 4) % Total;
+        for (int Extra = 0; Extra <= Top; ++Extra)
+        {
+            if (!Allowed[Extra]) continue;
+            if (Pick < Weight(Extra)) return Extra;
+            Pick -= Weight(Extra);
+        }
+        return 0;
+    }
+};
+
+// The commands the break needs at this speed (the Exact rule of Classic_Choke_Decide sends on the command whose own
+// end is past 64 + Margin units, so the packet carries ceil((64 + Margin) / step) commands, one of them the sent one)
+inline int Classic_Natural_Choked(float Speed, float Interval, float Margin, int Minimum)
+{
+    if (!Classic_Margin_Finite(Speed) || !Classic_Margin_Finite(Interval) || !Classic_Margin_Finite(Margin)
+        || Speed <= 1.f || Interval <= 0.f || Interval > 0.1f)
+        return -1;
+    const float Step = Speed * Interval;
+    const float Ticks = std::ceil((64.f + (std::max)(Margin, 0.f)) / Step);
+    if (!(Ticks < 64.f)) return -1;
+    return (std::max)(Minimum, static_cast<int>(Ticks) - 1);
+}
+
+// The extra commands of a group about to start (Fakelag.hpp). Learned_Level: the faced shooter's level
+// (Anti_Aim_Classic_Jitter_For); Jitter_Setting: Anti_Aim_Classic_Jitter. Under 305 u/s, or when Natural is unknown, the
+// old draws: a learned level draws 0..level, otherwise none
+inline int Classic_Group_Extra(const Classic_Group_Rhythm& Rhythm, float Speed, float Interval, float Margin, int Minimum,
+    int Maximum, int Learned_Level, int Jitter_Setting, unsigned int Random_U32)
+{
+    const int Natural = Speed >= 305.f && Jitter_Setting >= 1
+        ? Classic_Natural_Choked(Speed, Interval, Margin, Minimum) : -1;
+    if (Natural >= 0)
+        return Rhythm.Pick_Extra(Natural, (std::max)(1, Learned_Level), Maximum, Random_U32, Learned_Level != 0);
+    if (Learned_Level != 0) return static_cast<int>(Random_U32 % static_cast<unsigned int>(Learned_Level + 1));
+    return 0;
+}
+
+// r12.9.28: the pitch of a standing group (see Classic_Group_Begin). Up and down are the same 179.91 on the wire, and
+// every shooter's cheat decides which one it aims at. 12-09 sessions (mode 0, 81 slow ground shots, one player under
+// two names: darkniger / darkCEO): 33% head hits per shot, 36% on the FIRST shot of an encounter (14-16% in the
+// 12-05..08 sessions), pitch up all session: the pitch learner saw 7 of darkCEO's 39 standing shots (its windows mixed
+// speeds) and never switched. Whatever he has learned of the pitch I hold, a fixed pitch stays learned, so a standing
+// group draws it: 50/50 until he has hit my head, then 65% for the pitch the learner moved to.
+inline bool Classic_Standing_Pitch_Draw(bool Seen_Head, bool Learned_Down, unsigned int Random_U32)
+{
+    const float Prob_Down = !Seen_Head ? 0.5f : (Learned_Down ? 0.65f : 0.35f);
+    const float Draw = static_cast<float>((Random_U32 >> 8) * (1.0 / 16777216.0));
+    return Draw < Prob_Down;
 }

@@ -729,6 +729,8 @@ bool Classic_Post_Shot_Flip = false;
 bool Classic_Group_Pitch_Down = false;
 float Classic_Group_Pitch_Value = -180.0055f;
 bool Classic_Group_Pitch_Defended = false;
+// r12.9.28: this group's pitch was drawn for a standing group (Classic_Standing_Pitch_Draw), not read from the learner
+bool Classic_Group_Standing_Mix = false;
 bool Classic_Group_Intact = false;
 __int32 Classic_Group_Choked_Commands = 0;
 
@@ -743,6 +745,7 @@ void Classic_Group_Begin(__int32 Target, float Speed, float Interval, __int32 Ma
 	if (Force_New)
 	{
 		Classic_Group_Pitch_Defended = false;
+		Classic_Group_Standing_Mix = false;
 		Classic_Group_Choked_Commands = 0;
         if (Classic_Global_Defense_Enabled() && Interface_Classic_Global_Joint.Integer != 0
             && Interface_Anti_Aim_Classic_Flip.Integer != 0 && Interface_Classic_Fake_Up.Integer >= 1)
@@ -795,6 +798,13 @@ void Classic_Group_Begin(__int32 Target, float Speed, float Interval, __int32 Ma
 				const bool Priority_Threat = Target > 0 && Target < 65 && Players_Data[Target].Priority >= 1;
 				Classic_Group_Pitch_Down = Anti_Aim_Classic_Pitches.Pick_For_Group_Hardened(
 					Target, true, Priority_Threat, Anti_Aim_Random_U32());
+			}
+			else if (Movement == 0 && Target > 0 && Target < 65)
+			{
+				// Standing (r12.9.28): a fixed pitch is a pitch he learns; draw it per group
+				Classic_Group_Standing_Mix = true;
+				Classic_Group_Pitch_Down = Classic_Standing_Pitch_Draw(Anti_Aim_Classic_Pitches.Seen_Head[Target],
+					Anti_Aim_Classic_Pitches.Use_Down(Target), Anti_Aim_Random_U32());
 			}
 			else
 			{
@@ -855,14 +865,14 @@ bool Classic_Pitch_Down_Now()
 	if (Interface_Classic_Fake_Up.Integer == 2) return true;
 	if (Interface_Classic_Pitch_Learner.Integer != 1) return false;
     if (Classic_Global_Defense_Enabled()) return Classic_Group_Pitch_Down;
-	if (Interface_Classic_Pitch_Mix.Integer == 1) return Classic_Group_Pitch_Down;
+	if (Interface_Classic_Pitch_Mix.Integer == 1 || Classic_Group_Standing_Mix) return Classic_Group_Pitch_Down;
 	return Anti_Aim_Classic_Pitches.Use_Down(Classic_Pitch_Target);
 }
 
 float Classic_Pitch_Value_Now()
 {
 	if (Interface_Classic_Fake_Up.Integer == 2) return Classic_Fake_Down_Pitch;
-	if (Interface_Classic_Pitch_Learner.Integer == 1 && Interface_Classic_Pitch_Mix.Integer == 1)
+	if (Interface_Classic_Pitch_Learner.Integer == 1 && (Interface_Classic_Pitch_Mix.Integer == 1 || Classic_Group_Standing_Mix))
 		return Classic_Group_Pitch_Value;
 	return Classic_Pitch_Down_Now() ? Classic_Fake_Down_Pitch : Classic_Fake_Up_Pitch;
 }

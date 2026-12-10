@@ -97,6 +97,10 @@ void Fakelag_Decide(void* Local_Player, float* Local_Origin, float* Local_Previo
 		const __int32 Classic_Minimum = std::clamp(Interface_Minimum_Choked_Commands.Integer, 0, Classic_Config_Max);
 
 		static __int32 Classic_Group_Cap = 14;
+		// r12.9.28: the lengths of my last two packet groups (Anti_Aim_Classic.hpp Classic_Group_Rhythm), and for the log how
+		// many fast groups repeated the one before
+		static Classic_Group_Rhythm Classic_Rhythm;
+		static unsigned __int32 Rhythm_Groups, Rhythm_Repeats;
 		const auto* Classic_Clock = *(Global_Variables_Structure**)607726732;
 		const float Classic_Speed = __builtin_hypotf(Velocity[0], Velocity[1]);
 
@@ -143,6 +147,8 @@ void Fakelag_Decide(void* Local_Player, float* Local_Origin, float* Local_Previo
 
 			Send_Packet = 1;
 
+			Classic_Rhythm.Note_Send(Choked_Commands);
+
 			return;
 		}
 
@@ -160,23 +166,27 @@ void Fakelag_Decide(void* Local_Player, float* Local_Origin, float* Local_Previo
 			// fixed break lengths do not feed enemy Rhythm_Lead packet predictors.
 			const __int32 Classic_Jitter = Anti_Aim_Classic_Jitter_For(Classic_Pitch_Target);
 			const unsigned int Rng = Choke_Random_U32();
-			if (Classic_Jitter != 0)
-				Classic_Extra_Left = (__int32)(Rng % (unsigned __int32)(Classic_Jitter + 1));
-			else if (Classic_Speed >= 305.f && Interface_Anti_Aim_Classic_Jitter.Integer >= 1)
-				Classic_Extra_Left = ((Rng >> 4) % 10u) < 3u ? 1 : 0;
-			else
-				Classic_Extra_Left = 0;
+			// r12.9.28: fast, the extra commands also keep this group's length off the last one's (Classic_Group_Extra)
+			Classic_Extra_Left = Classic_Group_Extra(Classic_Rhythm, Classic_Speed, Classic_Clock->Interval_Per_Tick,
+				Classic_Break_Margin(Prediction_Origin_Margin(Classic_Clock->Real_Time)), Classic_Minimum, Classic_Maximum,
+				Classic_Jitter, Interface_Anti_Aim_Classic_Jitter.Integer, Rng);
 		}
 
 		// Tightened break-LC margin (max 5.5 u instead of 16 u) avoids extra frozen air ticks per packet.
 		const float Classic_Margin = Classic_Break_Margin(Prediction_Origin_Margin(Classic_Clock->Real_Time));
+		// r12.9.29: fast, a group never repeats the length of the one before (Classic_Choke_Decide Avoid_Length), even
+		// when the speed moved since Classic_Group_Extra drew this group's extra commands
+		const __int32 Classic_Avoid_Length = Classic_Speed >= 305.f && Interface_Anti_Aim_Classic_Jitter.Integer >= 1
+			&& Classic_Clock->Interval_Per_Tick > 0.f && Classic_Clock->Interval_Per_Tick <= 0.1f ? Classic_Rhythm.Last : -1;
 		if (Classic_Speed >= 305.f && Classic_Clock->Interval_Per_Tick > 0.f)
 		{
 			const int Break_Ticks = static_cast<int>(std::ceil((64.f + Classic_Margin) / (Classic_Speed * Classic_Clock->Interval_Per_Tick)));
-			Fakelag->Planned_Choke = std::clamp(Break_Ticks + Classic_Extra_Left, Classic_Minimum, Classic_Maximum);
+			int Planned = Break_Ticks + Classic_Extra_Left;
+			if (Classic_Avoid_Length >= 0 && Planned - 1 == Classic_Avoid_Length) Planned += 1;
+			Fakelag->Planned_Choke = std::clamp(Planned, Classic_Minimum, Classic_Maximum);
 		}
 
-		const Classic_Choke_Result Classic = Classic_Choke_Decide(Choked_Commands, Classic_Minimum, Classic_Maximum, Local_Previous_Origin, Local_Origin, Local_Networked_Origin, &Classic_Extra_Left, Classic_Margin);
+		const Classic_Choke_Result Classic = Classic_Choke_Decide(Choked_Commands, Classic_Minimum, Classic_Maximum, Local_Previous_Origin, Local_Origin, Local_Networked_Origin, &Classic_Extra_Left, Classic_Margin, Classic_Avoid_Length);
 
 		{
 			static unsigned __int32 Break_Sends, Cap_Sends;
@@ -196,9 +206,10 @@ void Fakelag_Decide(void* Local_Player, float* Local_Origin, float* Local_Previo
 			if (Classic_Clock->Real_Time >= Break_Log_Time + 10.f || Classic_Clock->Real_Time < Break_Log_Time)
 			{
 				if (Break_Sends + Cap_Sends != 0)
-					Statistics_Log("FAKELAG BREAK -> sends past 64 units %u (avg %.1f units, margin avg %.2f max %.2f from origin corrections) | sends at the %d-command cap %u",
-						Break_Sends, Break_Sends ? Break_Distance / Break_Sends : 0.f, Break_Sends ? Break_Margin_Sum / Break_Sends : 0.f, Break_Margin_Maximum, Classic_Maximum, Cap_Sends);
+					Statistics_Log("FAKELAG BREAK -> sends past 64 units %u (avg %.1f units, margin avg %.2f max %.2f from origin corrections) | sends at the %d-command cap %u | fast groups %u, same length as the one before %u",
+						Break_Sends, Break_Sends ? Break_Distance / Break_Sends : 0.f, Break_Sends ? Break_Margin_Sum / Break_Sends : 0.f, Break_Margin_Maximum, Classic_Maximum, Cap_Sends, Rhythm_Groups, Rhythm_Repeats);
 				Break_Sends = Cap_Sends = 0;
+				Rhythm_Groups = Rhythm_Repeats = 0;
 				Break_Distance = Break_Margin_Sum = Break_Margin_Maximum = 0.f;
 				Break_Log_Time = Classic_Clock->Real_Time;
 			}
@@ -216,6 +227,16 @@ void Fakelag_Decide(void* Local_Player, float* Local_Origin, float* Local_Previo
 		}
 
 		Send_Packet = (Classic.Send || Peek_Reset) ? 1 : 0;
+
+		if (Send_Packet != 0)
+		{
+			if (Classic_Speed >= 305.f)
+			{
+				Rhythm_Groups += 1;
+				Rhythm_Repeats += Classic_Rhythm.Last == Choked_Commands ? 1u : 0u;
+			}
+			Classic_Rhythm.Note_Send(Choked_Commands);
+		}
 
 		Fakelag->Predicted_Send_Packet = (Classic.Predicted_Send || Peek_Reset) ? 1 : 0;
 
