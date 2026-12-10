@@ -1,4 +1,6 @@
+#include "Extrapolated_Resolver.hpp"
 #include "Offline_Resolver_Policy.hpp"
+#include "Resolver_Estimator.hpp"
 #include "../core/Write_Binary_Snapshot.hpp"
 void Statistics_Log(const char* Format, ...);
 void Lag_Records_Reset_Validation(int Number);
@@ -101,8 +103,18 @@ unsigned char Bruteforce_Yaw_Failures[65][4];
 
 // r12 (Resolver_Extrapolated 2): separate extrapolated yaw table so extrapolated body/head hits don't pollute record yaws
 float Bruteforce_Extrap_Shots[65][Bruteforce_Maximum_Angles];
+float Bruteforce_Extrap_Attempts[65][Bruteforce_Maximum_Angles];
+unsigned Bruteforce_Extrap_Last_Trial[65];
+bool Bruteforce_Extrap_Trial_Seen[65];
 float Bruteforce_Extrap_Hits[65][Bruteforce_Maximum_Angles];
+float Bruteforce_Extrap_Pitch_Shots[65][3][Bruteforce_Maximum_Angles];
+float Bruteforce_Extrap_Pitch_Hits[65][3][Bruteforce_Maximum_Angles];
 __int32 Bruteforce_Extrap_Index[65];
+
+inline int Bruteforce_Extrap_Pitch_Class(float Pitch)
+{
+	return Pitch >= 50.f ? 1 : (Pitch <= -50.f ? 2 : 0);
+}
 
 bool Bruteforce_Yaw_Ready(int Number, int State)
 {
@@ -127,7 +139,7 @@ float Bruteforce_Angle_Prior(int Index)
 
 float Bruteforce_Resolver_Mean(int Number, int Context, int State, int Index)
 {
-    float Prior = Boost_Combat_Policy::Resolver_Mean(Bruteforce_Angle_Shots[Number][Index],
+    float Prior = Resolver_Shrunk_Mean(Bruteforce_Angle_Shots[Number][Index],
         Bruteforce_Angle_Head_Hits[Number][Index], Bruteforce_Context_Shots[Number][Context][Index],
         Bruteforce_Context_Head_Hits[Number][Context][Index], Bruteforce_Angle_Prior(Index));
     State = std::clamp(State, 0, 3);
@@ -160,12 +172,19 @@ void Bruteforce_Forget()
 	__builtin_memset(Bruteforce_Context_Head_Hits, 0, sizeof(Bruteforce_Context_Head_Hits));
 
 	__builtin_memset(Bruteforce_Extrap_Shots, 0, sizeof(Bruteforce_Extrap_Shots));
+    __builtin_memset(Bruteforce_Extrap_Attempts, 0, sizeof(Bruteforce_Extrap_Attempts));
+    __builtin_memset(Bruteforce_Extrap_Last_Trial,0,sizeof(Bruteforce_Extrap_Last_Trial));
+    __builtin_memset(Bruteforce_Extrap_Trial_Seen,0,sizeof(Bruteforce_Extrap_Trial_Seen));
 
 	__builtin_memset(Bruteforce_Extrap_Hits, 0, sizeof(Bruteforce_Extrap_Hits));
+	__builtin_memset(Bruteforce_Extrap_Pitch_Shots, 0, sizeof(Bruteforce_Extrap_Pitch_Shots));
+	__builtin_memset(Bruteforce_Extrap_Pitch_Hits, 0, sizeof(Bruteforce_Extrap_Pitch_Hits));
 
 	__builtin_memset(Bruteforce_Extrap_Index, 0, sizeof(Bruteforce_Extrap_Index));
 
 	__builtin_memset(Bruteforce_Shot_Index, 0, sizeof(Bruteforce_Shot_Index));
+
+	Aim_Height_Learner.Reset_All();
 }
 
 __int32 Bruteforce_Angles_Count;
@@ -242,7 +261,7 @@ void Bruteforce_Set_Angles(Interface_Structure* Interface)
 
 // The result of a registered head-aim shot at this enemy with this angle
 
-void Bruteforce_Learn(__int32 Player_Number, float Angle, __int8 Head_Hit, __int32 Choked_Ticks, float Network_Pitch, __int32 Movement_Context, int Yaw_State)
+void Bruteforce_Learn(__int32 Player_Number, float Angle, __int8 Head_Hit, __int32 Choked_Ticks, float Network_Pitch, __int32 Movement_Context, int Yaw_State, float Shot_Sim_Time = -1.f)
 {
 	if (Player_Number <= 0 || Player_Number >= 65)
 	{
@@ -254,23 +273,23 @@ void Bruteforce_Learn(__int32 Player_Number, float Angle, __int8 Head_Hit, __int
 	float Total = 0.f;
     Yaw_State = std::clamp(Yaw_State, 0, 3);
     auto& State_Failures = Bruteforce_Yaw_Failures[Player_Number][Yaw_State];
-    State_Failures = Head_Hit == 1 ? 0 : min(State_Failures + 1, 5);
-    if (State_Failures == 4)
+    State_Failures = Head_Hit == 1 ? 0 : min(State_Failures + 1, 6);
+    if (State_Failures == 5)
     {
         for (int Index = 0; Index < Count; ++Index)
         {
             Bruteforce_Yaw_Shots[Player_Number][Yaw_State][Index] *= .5f;
             Bruteforce_Yaw_Hits[Player_Number][Yaw_State][Index] *= .5f;
         }
-        Statistics_Log("RESOLVER STATE ADAPT -> #%d state %d: four relevant misses, aged yaw-state evidence", Player_Number, Yaw_State);
+        Statistics_Log("RESOLVER STATE ADAPT -> #%d state %d: five relevant misses, aged yaw-state evidence", Player_Number, Yaw_State);
     }
 
 	__int8 Found = 0;
 
 	__int32 Context = Boost_Combat_Policy::Resolver_Context(Choked_Ticks, Network_Pitch, Movement_Context);
 	if (Head_Hit == 1) Bruteforce_Context_Failures[Player_Number][Context] = 0;
-	else Bruteforce_Context_Failures[Player_Number][Context] = min(Bruteforce_Context_Failures[Player_Number][Context] + 1, 5);
-	if (Bruteforce_Context_Failures[Player_Number][Context] == 4)
+	else Bruteforce_Context_Failures[Player_Number][Context] = min(Bruteforce_Context_Failures[Player_Number][Context] + 1, 6);
+	if (Bruteforce_Context_Failures[Player_Number][Context] == 5)
 	{
 		for (int Index = 0; Index < Count; ++Index)
 		{
@@ -283,7 +302,7 @@ void Bruteforce_Learn(__int32 Player_Number, float Angle, __int8 Head_Hit, __int
 			Data->Memory_Tolerance = 0;
 			Data->Tolerance = Interface_Bruteforce_Tolerance.Integer;
 		}
-		Statistics_Log("RESOLVER ADAPT -> #%d context %d: four relevant misses, aged context evidence", Player_Number, Context);
+		Statistics_Log("RESOLVER ADAPT -> #%d context %d: five relevant misses, aged context evidence", Player_Number, Context);
 	}
 
 	for (__int32 Index = 0; Index != Count; Index += 1)
@@ -301,8 +320,13 @@ void Bruteforce_Learn(__int32 Player_Number, float Angle, __int8 Head_Hit, __int
 				Bruteforce_Context_Shots[Player_Number][Context][Index] += 1.f;
 
 				Bruteforce_Context_Head_Hits[Player_Number][Context][Index] += Head_Hit;
-                Bruteforce_Yaw_Shots[Player_Number][Yaw_State][Index] += 1.f;
-                Bruteforce_Yaw_Hits[Player_Number][Yaw_State][Index] += Head_Hit;
+				Bruteforce_Yaw_Shots[Player_Number][Yaw_State][Index] += 1.f;
+				Bruteforce_Yaw_Hits[Player_Number][Yaw_State][Index] += Head_Hit;
+				if (Head_Hit == 1)
+				{
+					auto& Tracker = Players_Data[Player_Number].Anim_Tracker;
+					if (Tracker.Valid) Resolver_Anim_Anchor(Tracker, Tracker.State.Eye, Angle, Shot_Sim_Time);
+				}
 			}
 		}
 
@@ -356,6 +380,28 @@ void Bruteforce_Learn(__int32 Player_Number, float Angle, __int8 Head_Hit, __int
 // flight pushes its angle down, so the burst walks through the list as before.
 
 void Bruteforce_Pending_Counts(__int32 Player_Number, __int32 Context, float* Pending, float* Context_Pending, __int32 Count);
+void Bruteforce_Pending_Extrap_Counts(__int32 Player_Number, float* Pending, __int32 Count);
+
+inline float Bruteforce_Candidate_Score(__int32 Player_Number, __int32 Context, __int32 Yaw_State, __int32 Index,
+	float Pending_Global, float Pending_Context, float Context_Total)
+{
+	const auto& Data = Players_Data[Player_Number];
+	const float Shots = Bruteforce_Angle_Shots[Player_Number][Index] + Pending_Global;
+	const float Context_Shots = Bruteforce_Context_Shots[Player_Number][Context][Index] + Pending_Context;
+	// Resolver_Estimator.hpp: heavier shrinkage and a smaller exploration bonus than Boost_Combat_Policy::Resolver_Score
+	float Score = Resolver_Shrunk_Score(Shots, Bruteforce_Angle_Head_Hits[Player_Number][Index],
+		Context_Shots, Bruteforce_Context_Head_Hits[Player_Number][Context][Index], Context_Total,
+		Bruteforce_Angle_Prior(Index));
+	const float Context_Mean = Resolver_Shrunk_Mean(Bruteforce_Angle_Shots[Player_Number][Index],
+		Bruteforce_Angle_Head_Hits[Player_Number][Index], Bruteforce_Context_Shots[Player_Number][Context][Index],
+		Bruteforce_Context_Head_Hits[Player_Number][Context][Index], Bruteforce_Angle_Prior(Index));
+	Score += Bruteforce_Resolver_Mean(Player_Number, Context, Yaw_State, Index) - Context_Mean;
+	Score += Resolver_Jitter_Prior(Bruteforce_Angles[Index], Yaw_State,
+		Data.Yaw_Flip_Streak, Data.Yaw_Flip_Average, Context_Shots);
+	if (Index < 8)
+		Score += Resolver_Anim_Context_Fade(Data.Anim_Prior[Index], Context_Shots, Data.Choked_Ticks);
+	return Score;
+}
 
 __int32 Bruteforce_Next_Angle(__int32 Player_Number, __int32 Current, __int8 Include_Current = 0)
 {
@@ -390,19 +436,8 @@ __int32 Bruteforce_Next_Angle(__int32 Player_Number, __int32 Current, __int8 Inc
 	{
 		__int32 Index = (Current + Step) % Bruteforce_Angles_Count;
 
-		float Shots = Bruteforce_Angle_Shots[Player_Number][Index] + Pending[Index];
-
-		float Score = Boost_Combat_Policy::Resolver_Score(Shots, Bruteforce_Angle_Head_Hits[Player_Number][Index],
-			Bruteforce_Context_Shots[Player_Number][Context][Index] + Context_Pending[Index], Bruteforce_Context_Head_Hits[Player_Number][Context][Index], Context_Total,
-			Bruteforce_Angle_Prior(Index));
-
-
-        float Context_Mean = Boost_Combat_Policy::Resolver_Mean(Bruteforce_Angle_Shots[Player_Number][Index],
-            Bruteforce_Angle_Head_Hits[Player_Number][Index], Bruteforce_Context_Shots[Player_Number][Context][Index],
-            Bruteforce_Context_Head_Hits[Player_Number][Context][Index], Bruteforce_Angle_Prior(Index));
-        Score += Bruteforce_Resolver_Mean(Player_Number, Context, Players_Data[Player_Number].Yaw_State, Index) - Context_Mean;
-        Score += Resolver_Jitter_Prior(Bruteforce_Angles[Index], Players_Data[Player_Number].Yaw_State,
-            Players_Data[Player_Number].Yaw_Flip_Streak, Players_Data[Player_Number].Yaw_Flip_Average, Shots);
+		const float Score = Bruteforce_Candidate_Score(Player_Number, Context,
+			Players_Data[Player_Number].Yaw_State, Index, Pending[Index], Context_Pending[Index], Context_Total);
 		if (Score > Best_Score + 1e-4f)
 		{
 			Best_Score = Score;
@@ -415,13 +450,16 @@ __int32 Bruteforce_Next_Angle(__int32 Player_Number, __int32 Current, __int8 Inc
 }
 
 // r12: separate extrapolated resolver learner (Resolver_Extrapolated 2), using record rates as a weak prior
+// and stratifying feedback by target pitch class for 180-220 ms RTT bursts.
 float Bruteforce_Extrapolated_Mean(__int32 Player_Number, __int32 Index)
 {
 	if (Player_Number <= 0 || Player_Number >= 65 || Index < 0 || Index >= Bruteforce_Maximum_Angles) return 0.5f;
-	const float Record_Prior = (Bruteforce_Angle_Head_Hits[Player_Number][Index] + 1.f)
-		/ (Bruteforce_Angle_Shots[Player_Number][Index] + 2.f);
-	return (Bruteforce_Extrap_Hits[Player_Number][Index] + 2.f * Record_Prior)
-		/ (Bruteforce_Extrap_Shots[Player_Number][Index] + 2.f);
+    const float Global_Mean = Extrapolated_Resolver_Mean(Bruteforce_Extrap_Shots[Player_Number][Index],
+        Bruteforce_Extrap_Hits[Player_Number][Index], Bruteforce_Angle_Shots[Player_Number][Index],
+        Bruteforce_Angle_Head_Hits[Player_Number][Index], Bruteforce_Angle_Prior(Index));
+    const int Pitch_Class = Bruteforce_Extrap_Pitch_Class(Players_Data[Player_Number].Network_Pitch);
+    return (Bruteforce_Extrap_Pitch_Hits[Player_Number][Pitch_Class][Index] + 4.f * Global_Mean)
+        / (Bruteforce_Extrap_Pitch_Shots[Player_Number][Pitch_Class][Index] + 4.f);
 }
 
 __int32 Bruteforce_Next_Extrapolated(__int32 Player_Number, __int32 Current, __int8 Include_Current = 0)
@@ -430,17 +468,24 @@ __int32 Bruteforce_Next_Extrapolated(__int32 Player_Number, __int32 Current, __i
 	__int32 Next = (Current + 1) % Bruteforce_Angles_Count;
 	if (Interface_Bruteforce_Adaptive.Integer == 0 || Bruteforce_Angles_Count < 3 || Bruteforce_Angles_Count > Bruteforce_Maximum_Angles)
 		return Next;
+	float Pending_Extrap[Bruteforce_Maximum_Angles]{};
+	Bruteforce_Pending_Extrap_Counts(Player_Number, Pending_Extrap, Bruteforce_Angles_Count);
+	const int Pitch_Class = Bruteforce_Extrap_Pitch_Class(Players_Data[Player_Number].Network_Pitch);
 	float Total = 0.f;
 	for (__int32 Index = 0; Index != Bruteforce_Angles_Count; ++Index)
-		Total += Bruteforce_Extrap_Shots[Player_Number][Index];
+		Total += Bruteforce_Extrap_Attempts[Player_Number][Index] + Pending_Extrap[Index];
 	float Best_Score = -1.f;
 	for (__int32 Step = 1; Step != Bruteforce_Angles_Count + Include_Current; ++Step)
 	{
 		const __int32 Index = (Current + Step) % Bruteforce_Angles_Count;
-		const float Shots = Bruteforce_Extrap_Shots[Player_Number][Index];
-		const float Mean = Bruteforce_Extrapolated_Mean(Player_Number, Index);
-		const float Explore = 0.16f * std::sqrt(std::log(Total + 2.f) / (Shots + 1.f));
-		const float Score = Mean + Explore;
+        const float Global_Score = Extrapolated_Resolver_Score(
+            Bruteforce_Extrap_Shots[Player_Number][Index] + Pending_Extrap[Index],
+            Bruteforce_Extrap_Hits[Player_Number][Index], Bruteforce_Angle_Shots[Player_Number][Index],
+            Bruteforce_Angle_Head_Hits[Player_Number][Index], Bruteforce_Angle_Prior(Index),
+            Bruteforce_Extrap_Attempts[Player_Number][Index] + Pending_Extrap[Index], Total);
+        const float Pitch_Mean = (Bruteforce_Extrap_Pitch_Hits[Player_Number][Pitch_Class][Index] + 3.f * Global_Score)
+            / (Bruteforce_Extrap_Pitch_Shots[Player_Number][Pitch_Class][Index] + Pending_Extrap[Index] + 3.f);
+        const float Score = 0.5f * Global_Score + 0.5f * Pitch_Mean;
 		if (Score > Best_Score + 1e-4f)
 		{
 			Best_Score = Score;
@@ -450,20 +495,24 @@ __int32 Bruteforce_Next_Extrapolated(__int32 Player_Number, __int32 Current, __i
 	return Next;
 }
 
-void Bruteforce_Learn_Extrapolated(__int32 Player_Number, float Angle, __int8 Head_Hit)
+void Bruteforce_Learn_Extrapolated(__int32 Player_Number, float Angle, __int8 Head_Hit, float Pitch = 0.f)
 {
 	if (Player_Number <= 0 || Player_Number >= 65 || Bruteforce_Angles_Count <= 0) return;
 	const __int32 Count = min(Bruteforce_Angles_Count, Bruteforce_Maximum_Angles);
-	float Total = 0.f;
+	const int Pitch_Class = Bruteforce_Extrap_Pitch_Class(Pitch);
+	float Total = 0.f, Pitch_Total = 0.f;
 	for (__int32 Index = 0; Index != Count; ++Index)
 	{
 		if (Bruteforce_Angles[Index] == Angle)
 		{
 			Bruteforce_Extrap_Shots[Player_Number][Index] += 1.f;
 			Bruteforce_Extrap_Hits[Player_Number][Index] += Head_Hit;
+			Bruteforce_Extrap_Pitch_Shots[Player_Number][Pitch_Class][Index] += 1.f;
+			Bruteforce_Extrap_Pitch_Hits[Player_Number][Pitch_Class][Index] += Head_Hit;
 			if (Head_Hit == 1) Bruteforce_Extrap_Index[Player_Number] = Index;
 		}
 		Total += Bruteforce_Extrap_Shots[Player_Number][Index];
+		Pitch_Total += Bruteforce_Extrap_Pitch_Shots[Player_Number][Pitch_Class][Index];
 	}
 	if (Total > 40.f)
 	{
@@ -471,6 +520,14 @@ void Bruteforce_Learn_Extrapolated(__int32 Player_Number, float Angle, __int8 He
 		{
 			Bruteforce_Extrap_Shots[Player_Number][Index] *= 0.5f;
 			Bruteforce_Extrap_Hits[Player_Number][Index] *= 0.5f;
+		}
+	}
+	if (Pitch_Total > 32.f)
+	{
+		for (__int32 Index = 0; Index != Count; ++Index)
+		{
+			Bruteforce_Extrap_Pitch_Shots[Player_Number][Pitch_Class][Index] *= 0.5f;
+			Bruteforce_Extrap_Pitch_Hits[Player_Number][Pitch_Class][Index] *= 0.5f;
 		}
 	}
 	if (Head_Hit == 0)
@@ -481,7 +538,9 @@ __int32 Bruteforce_Active_Extrapolated_Index(__int32 Player_Number)
 {
 	if (Player_Number <= 0 || Player_Number >= 65 || Bruteforce_Angles_Count <= 0) return 0;
 	if (Interface_Resolver_Extrapolated.Integer >= 2)
-		return Bruteforce_Extrap_Index[Player_Number] % Bruteforce_Angles_Count;
+		return Interface_Bruteforce_Adaptive.Integer == 1 && Bruteforce_Angles_Count >= 3 && Bruteforce_Angles_Count <= Bruteforce_Maximum_Angles
+            ? Bruteforce_Next_Extrapolated(Player_Number, Bruteforce_Extrap_Index[Player_Number], 1)
+            : Bruteforce_Extrap_Index[Player_Number] % Bruteforce_Angles_Count;
 	return Players_Data[Player_Number].Shots_Fired % Bruteforce_Angles_Count;
 }
 // A registered head-aim shot at this enemy has its result (Statistics_Finalize_Shot, right after Bruteforce_Learn).
@@ -648,14 +707,18 @@ void Bruteforce_Memory_Store_All()
 	}
 }
 
-void Bruteforce_Reset_Player_History(int Number)
+// Forget_Memory: the player taking the slot is the one who had it (same name), so his remembered counters start fresh.
+// Otherwise the slot still holds a different, departed player: his counters are kept under his own name, as
+// Bruteforce_Bind_Name does when a slot changes hands. Clearing them here erased the memory of whoever left.
+void Bruteforce_Reset_Player_History(int Number, bool Forget_Memory)
 {
 	if (Number <= 0 || Number >= 65) return;
+	if (!Forget_Memory) Bruteforce_Memory_Store(Number);
 	__builtin_memset(Bruteforce_Context_Failures[Number], 0, sizeof(Bruteforce_Context_Failures[Number]));
     __builtin_memset(Bruteforce_Yaw_Shots[Number], 0, sizeof(Bruteforce_Yaw_Shots[Number]));
     __builtin_memset(Bruteforce_Yaw_Hits[Number], 0, sizeof(Bruteforce_Yaw_Hits[Number]));
     __builtin_memset(Bruteforce_Yaw_Failures[Number], 0, sizeof(Bruteforce_Yaw_Failures[Number]));
-	auto* Entry = Bruteforce_Memory_Find(Bruteforce_Slot_Name[Number], 0);
+	auto* Entry = Forget_Memory ? Bruteforce_Memory_Find(Bruteforce_Slot_Name[Number], 0) : nullptr;
 	if (Entry != nullptr)
 	{
 		__builtin_memset(Entry->Angle_Shots, 0, sizeof(Entry->Angle_Shots));
@@ -668,10 +731,15 @@ void Bruteforce_Reset_Player_History(int Number)
 	__builtin_memset(Bruteforce_Context_Shots[Number], 0, sizeof(Bruteforce_Context_Shots[Number]));
 	__builtin_memset(Bruteforce_Context_Head_Hits[Number], 0, sizeof(Bruteforce_Context_Head_Hits[Number]));
 	__builtin_memset(Bruteforce_Extrap_Shots[Number], 0, sizeof(Bruteforce_Extrap_Shots[Number]));
+    __builtin_memset(Bruteforce_Extrap_Attempts[Number], 0, sizeof(Bruteforce_Extrap_Attempts[Number]));
+    Bruteforce_Extrap_Last_Trial[Number] = 0; Bruteforce_Extrap_Trial_Seen[Number] = false;
 	__builtin_memset(Bruteforce_Extrap_Hits[Number], 0, sizeof(Bruteforce_Extrap_Hits[Number]));
+	__builtin_memset(Bruteforce_Extrap_Pitch_Shots[Number], 0, sizeof(Bruteforce_Extrap_Pitch_Shots[Number]));
+	__builtin_memset(Bruteforce_Extrap_Pitch_Hits[Number], 0, sizeof(Bruteforce_Extrap_Pitch_Hits[Number]));
 	Bruteforce_Extrap_Index[Number] = 0;
 	Bruteforce_Slot_Name[Number][0] = 0;
 	Bruteforce_Shot_Index[Number] = 0;
+	Aim_Height_Learner.Reset(Number);
 }
 
 void Pitch_Memory_Restore(__int32 Player_Number, const char* Name);
@@ -1069,7 +1137,7 @@ void Pitch_Memory_Restore(__int32 Player_Number, const char* Name)
 
 	for (__int32 Index = 0; Index != 4; Index += 1)
 	{
-		if (Player_Data->Pitch_Slot_Seen[Index] != 0 && Pitch_Key_Matches(Player_Data->Pitch_Slot_Key[Index], Entry->Key))
+		if (Player_Data->Pitch_Slot_Seen[Index] != 0 && Pitch_Family_Matches(Player_Data->Pitch_Slot_Key[Index], Entry->Key))
 		{
 			Slot = Index;
 		}
@@ -1088,11 +1156,10 @@ void Pitch_Memory_Restore(__int32 Player_Number, const char* Name)
 
 	float Restored_Heads = Entry->Heads;
 	float Restored_Bodies = Entry->Bodies;
-	if (Interface_Pitch_Arm_Decay.Integer == 1 && (Restored_Heads + Restored_Bodies) > 8.f)
+	if (Pitch_Evidence_Bound(Restored_Heads, Restored_Bodies))
 	{
-		const float Scale = 8.f / (Restored_Heads + Restored_Bodies);
-		Restored_Heads *= Scale;
-		Restored_Bodies *= Scale;
+        Statistics_Log("PITCH PRIOR -> #%d | stored %.2f head / %.2f body | effective %.2f head / %.2f body | eight-result budget, remembered arm retained",
+            Player_Number, Entry->Heads, Entry->Bodies, Restored_Heads, Restored_Bodies);
 	}
 
 	Player_Data->Pitch_Slot_Heads[Slot] = Restored_Heads;

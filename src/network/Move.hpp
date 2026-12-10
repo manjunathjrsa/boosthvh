@@ -43,6 +43,7 @@ float Perf_Parts_Window_Real_Time;
 __int32 Perf_Parts_Window_Frame_Count;
 
 float Perf_Parts_Last_Slow_Real_Time;
+bool Perf_Parts_Window_Ready = false;
 
 // Packet reading split (Statistics.hpp) per PERF PARTS window: snapshots per read, reads with 2+ snapshots (they
 // came bunched), and the time in my hooks inside the reads
@@ -100,9 +101,24 @@ __int8 Perf_Parts_Game_In_Front()
 	return Foreground_Process == GetCurrentProcessId();
 }
 
+void Perf_Parts_Reset_Window()
+{
+    std::fill(std::begin(Perf_Parts_Total), std::end(Perf_Parts_Total), 0.);
+    std::fill(std::begin(Perf_Parts_Maximum), std::end(Perf_Parts_Maximum), 0.);
+    std::fill(std::begin(Perf_Parts_Last), std::end(Perf_Parts_Last), 0.);
+    std::fill(std::begin(Perf_Parts_Calls), std::end(Perf_Parts_Calls), 0);
+    Perf_Parts_Focused_Ticks = Perf_Parts_Snapshots_Total = Perf_Parts_Snapshots_Maximum = Perf_Parts_Bunched_Reads = 0;
+    Perf_Parts_Hook_Total = Perf_Parts_Hook_Maximum = 0.;
+    Perf_Parts_Window_Real_Time = Perf_Parts_Last_Slow_Real_Time = 0.f;
+    Perf_Parts_Window_Frame_Count = 0;
+    Perf_Parts_Window_Ready = false;
+}
+
 void Perf_Parts_Tick(double Move_Time, __int8 In_Front)
 {
 	Global_Variables_Structure* Global_Variables = *(Global_Variables_Structure**)607726732;
+    if (Perf_Parts_Window_Ready && (Global_Variables->Real_Time < Perf_Parts_Window_Real_Time
+        || Global_Variables->Frame_Count < Perf_Parts_Window_Frame_Count)) Perf_Parts_Reset_Window();
 
 	Perf_Parts_Focused_Ticks += In_Front;
 
@@ -118,8 +134,9 @@ void Perf_Parts_Tick(double Move_Time, __int8 In_Front)
 		}
 	}
 
-	if (Perf_Parts_Window_Real_Time == 0.f || Global_Variables->Real_Time < Perf_Parts_Window_Real_Time)
+	if (!Perf_Parts_Window_Ready)
 	{
+        Perf_Parts_Window_Ready = true;
 		Perf_Parts_Window_Real_Time = Global_Variables->Real_Time;
 
 		Perf_Parts_Window_Frame_Count = Global_Variables->Frame_Count;
@@ -136,7 +153,7 @@ void Perf_Parts_Tick(double Move_Time, __int8 In_Front)
 
 		__int32 Frames = Global_Variables->Frame_Count - Perf_Parts_Window_Frame_Count;
 
-		Statistics_Log("PERF PARTS -> Move avg/max ms: packets %.2f/%.2f, prediction %.2f/%.2f, animations %.2f/%.2f, events %.2f/%.2f, animations (one tick) %.2f/%.2f, chams %.2f/%.2f | command and send %.2f/%.2f | HUD and menu paint %.2f/%.2f (%d calls) | %.2f ticks per frame | game window in front %.0f%% of ticks | packet reads: %d snapshots in %d reads, at most %d in one, %d reads with 2+, my hooks inside avg/max %.2f/%.2f ms | own threads: log write max %.2f ms, commentator sound max %.2f ms", Average(Perf_Parts_Packets), Perf_Parts_Maximum[Perf_Parts_Packets], Average(Perf_Parts_Prediction), Perf_Parts_Maximum[Perf_Parts_Prediction], Average(Perf_Parts_Animations), Perf_Parts_Maximum[Perf_Parts_Animations], Average(Perf_Parts_Events), Perf_Parts_Maximum[Perf_Parts_Events], Average(Perf_Parts_Animations_Tick), Perf_Parts_Maximum[Perf_Parts_Animations_Tick], Average(Perf_Parts_Chams), Perf_Parts_Maximum[Perf_Parts_Chams], Average(Perf_Parts_Command), Perf_Parts_Maximum[Perf_Parts_Command], Average(Perf_Parts_Paint), Perf_Parts_Maximum[Perf_Parts_Paint], Perf_Parts_Calls[Perf_Parts_Paint], Frames <= 0 ? 0.f : (float)Ticks / Frames, Ticks == 0 ? 0.f : Perf_Parts_Focused_Ticks * 100.f / Ticks, Perf_Parts_Snapshots_Total, Ticks, Perf_Parts_Snapshots_Maximum, Perf_Parts_Bunched_Reads, Ticks == 0 ? 0.0 : Perf_Parts_Hook_Total / Ticks, Perf_Parts_Hook_Maximum, InterlockedExchange(&Statistics_Log_Write_Maximum_Us, 0) / 1000.0, InterlockedExchange(&Commentator_Sound_Maximum_Us, 0) / 1000.0);
+		Statistics_Log("PERF PARTS -> Move avg/max ms: packets %.2f/%.2f, prediction %.2f/%.2f, animations %.2f/%.2f, events %.2f/%.2f, animations (one tick) %.2f/%.2f, chams %.2f/%.2f | command and send %.2f/%.2f | HUD and menu paint %.2f/%.2f (%d calls) | %.2f ticks per frame | game window in front %.0f%% of ticks | packet-read polls: %d snapshots in %d polls, at most %d in one, %d polls with 2+, my hooks inside avg/max %.2f/%.2f ms | own threads: log write max %.2f ms, commentator sound max %.2f ms", Average(Perf_Parts_Packets), Perf_Parts_Maximum[Perf_Parts_Packets], Average(Perf_Parts_Prediction), Perf_Parts_Maximum[Perf_Parts_Prediction], Average(Perf_Parts_Animations), Perf_Parts_Maximum[Perf_Parts_Animations], Average(Perf_Parts_Events), Perf_Parts_Maximum[Perf_Parts_Events], Average(Perf_Parts_Animations_Tick), Perf_Parts_Maximum[Perf_Parts_Animations_Tick], Average(Perf_Parts_Chams), Perf_Parts_Maximum[Perf_Parts_Chams], Average(Perf_Parts_Command), Perf_Parts_Maximum[Perf_Parts_Command], Average(Perf_Parts_Paint), Perf_Parts_Maximum[Perf_Parts_Paint], Perf_Parts_Calls[Perf_Parts_Paint], Frames <= 0 ? 0.f : (float)Ticks / Frames, Ticks == 0 ? 0.f : Perf_Parts_Focused_Ticks * 100.f / Ticks, Perf_Parts_Snapshots_Total, Ticks, Perf_Parts_Snapshots_Maximum, Perf_Parts_Bunched_Reads, Ticks == 0 ? 0.0 : Perf_Parts_Hook_Total / Ticks, Perf_Parts_Hook_Maximum, InterlockedExchange(&Statistics_Log_Write_Maximum_Us, 0) / 1000.0, InterlockedExchange(&Commentator_Sound_Maximum_Us, 0) / 1000.0);
 
 		Perf_Parts_Snapshots_Total = 0;
 
@@ -294,6 +311,7 @@ void Redirected_Move(float Unknown_Parameter, __int8 Final)
 	{
 		Perf_Parts_Add(Perf_Parts_Command, Command_Start);
 	}
+    Runtime_Diagnostics_Report();
 
 	__int32 Player_Number = 0;
 

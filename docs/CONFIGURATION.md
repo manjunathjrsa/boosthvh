@@ -2,7 +2,84 @@
 
 Builds as `Release/Compitator_Ware.cpl` from `Compitator_Ware.vcxproj`. Based on Segregation by qwertyuiop3; its original branches are listed below.
 
-Current release: **v7.6.1-r7.1** (see the [README](../README.md) for what r1-r7.1 changed). Space bhop uses
+r12.9.12: the classic anti-aim is r11's again: one side and one pitch per shooter, changed only after his head hits, and full choke groups. The shared global defense, short ground groups, ping budget, pitch defense and native AA planner are retired; their settings still load but do nothing, and their menu rows are gone. [Evidence](AA_R12_9_12.md).
+
+r12.9.11: the circle fits no longer replace the live extrapolation forecast, so `Extrapolate_Recent_Curve` only feeds the shadow selector; its menu row is gone. The menu is redrawn in a Midnight glass style with embedded Montserrat. [Prediction evidence](PREDICTION_R12_9_11.md), [menu](MIDNIGHT_UI.md).
+
+r12.9.10 adds identity-safe forecast feedback and bounded focused head-ray capture. The three new controls `Prediction_Model_Mode`, `AA_Model_Prefix_Mode` and `AA_Adaptation_Mode` default to 0 (baseline). Values 1 and 2 are shadow and control; the candidates did not earn promotion. [Results and limitations](OFFLINE_POLICY_R12_9_10.md).
+
+## Recommended current defaults
+
+The fresh-start defaults retain the settings established in r12.9.8; r12.9.9 corrects
+the underlying pitch and height learners without changing those setting values. The bundled
+`Release/Profiles/default.ini` has now been aligned with those defaults: 13 old
+values were corrected and 26 missing menu settings were added. This is a
+configuration refresh; it did not change the source or CPL. It does not establish
+that these settings outperform every alternative in live play.
+
+| Area | Recommended baseline |
+| --- | --- |
+| Classic AA | Enabled, r11 logic (r12.9.12): classic side mode 2 and pitch learned per shooter. The global defense settings are retired. |
+| Native AA model | Mode 0 (r12.9.12); it only steered the retired global defense. |
+| Resolver | Adaptive resolver and backtracking enabled; extrapolated learning mode 2; adaptive head height and verified head-point search enabled. |
+| Prediction | Recent-curve validation enabled; pose-aware prediction disabled; extra wait ticks 0; predicted head score threshold 0.04. This score is an internal estimate, not a measured hit percentage. |
+| Networking | Adaptive timing enabled; hide shots enabled; classic latency budget retired (r12.9.12); experimental shift and lag exploit disabled. |
+| Manual fake duck | Enabled only while Left Ctrl is held (`Fake_Duck 1`, `Fake_Duck_Key 162`). |
+
+The maximum choke setting of 21 is a ceiling; each group sends once it is 64 units
+from the last sent origin (plus 0-2 commands), or at 21. Ground jitter, legacy pitch mix, peek-send, pitch-arm decay
+and the on-shot resolver hint retain their existing disabled defaults. Visuals,
+movement controls, existing keybinds, weapon overrides and named custom profiles
+were preserved.
+
+To restore this baseline in an already running game, open **Profiles**, choose
+the name **default**, and use **Load profile**. Loading is manual; changing the INI
+does not change settings in a running game by itself. A fresh process already uses
+the compiled defaults. Missing INI entries leave the current value unchanged.
+
+The menu includes alternative and legacy pipelines. An enabled legacy control
+does not imply that its pipeline runs alongside classic AA; for example,
+`Defense_Controller` belongs to the older r4 path. Head-only targeting is enforced
+by the current source. The normalized `Headshot_Only=1` INI entry records that
+intent, but is not a loadable menu control in this version.
+
+Verification checked the profile against constructor defaults and menu bounds,
+read it through the Windows INI API, and checked preservation of preferences and
+unrelated files. No build or live match was run for this configuration-only change.
+The previous profile and change manifest are saved under
+`logs/rollback/20261206-before-default-profile-refresh/`.
+
+r12.9.9 bounds pitch evidence to eight effective results during restore and learning,
+independently of `Pitch_Arm_Decay`. That optional control retains its additional
+0.85 decay and original thresholds. Height learning prevents a one-result jump
+from one untested height to another, while allowing return to a tested better
+height. See [log review and verification](LOG_REVIEW_R12_9_9.md).
+
+r12.9.8 adds `Classic_Global_Command_Exposure 1` and `Classic_Global_Pitch_Recovery 1` (defaults). Set either to 0 to disable that feature. The non-weakening side-recovery guard remains active; use the saved r12.9.7 binary for an exact rollback. No firing angles, send decisions or movement rules change. See [measured percentages and recovery behavior](AA_RECOVERY_R12_9_8.md).
+
+r12.9.7 adds `Head_Point_Search 1` and `Classic_Global_Joint 1` (both default on). The first searches verified interior head points and records actual height/pose attribution; the second learns global side/pitch combinations without changing existing marginals. Setting either to 0 restores its prior selection behavior. Movement, packet rules and the air model ceiling remain unchanged. See [implementation and limits](HEAD_POINT_JOINT_AA_R12_9_7.md).
+
+r12.9.6 adds `Runtime_Diagnostics 1` (default) for passive ten-second latency/cadence/movement/CPU reports and corrects unique-frame and prediction-field reporting. Set it to 0 to disable these new observers. Corrected frame/prediction statistics remain in the existing statistics path. No gameplay policies change. See [the engineering audit](ENGINEERING_AUDIT_2026-12-06.md).
+
+r12.9.5 keeps every target and fallback head only, credits only confirmed head results, and defaults `AA_Model_Air_Mode` to 1 (shadow). Claude's conservative height-learning changes are included. See [the review](../logs/analysis/20261206-r12_9_5-head-objective-review.md).
+
+r12.9.4 bounds record-memory influence in extrapolated resolver mode 2 and adds `Extrapolate_Recent_Curve 1` (default, 0 restores previous motion inputs). Capture now defaults to the comma-separated focus list `Opponent_Capture_Name "Maxpro,Kaise"`. See [offensive changes and validation](OFFENSIVE_PREDICTION.md).
+
+r12.9.3 corrects the six-byte hook boundary in `AA_Model_Mode` activation and adds native-adapter status codes to `AA MODEL` logs. Defaults are unchanged. See [activation correction](AA_NATIVE_MODEL.md#r1293-activation-correction).
+
+Opponent diagnostics added in **v7.6.1-r12.9.2**: `Opponent_Capture 1` (default) captures the player initially matching `Opponent_Capture_Name Maxpro` (default, case-insensitive substring), then follows renames for that connection. `Statistics_Log 1` must be enabled. These controls only add observations; no combat decisions use the capture state. See [capture fields, limits and report command](OPPONENT_CAPTURE.md).
+
+AA controls added in **v7.6.1-r12.9.1** (see [native model verification](AA_NATIVE_MODEL.md)):
+
+| Setting | Default | Behavior |
+| --- | --- | --- |
+| `AA_Model_Mode` | 2 | 0: r12.9 classic sequence; 1: shadow evaluation; 2: verified-profile control in the shared global classic branch. Invalid model, unknown submission, no conservative improvement or a 0.25 ms budget overrun retains the existing sequence. |
+| `AA_Model_Air_Mode` | 1 | Air ceiling for the global model: 0 keeps legacy yaw; 1 evaluates proposals while retaining legacy yaw; 2 permits control when global mode is also 2. It never raises the global mode. Other movement rows use the global mode. |
+| `AA_Model_Probe` | 0 | 1 captures fresh cached native client head boxes twice per second for `tools/aa_rig_probe.py`; no pose writes or forced bone builds. |
+
+The model also supports standing still. Firing, use/manual view actions, movement and packet-send rules retain their existing priority. The legacy `Defense_Controller` setting controls the older r4 path; the new model has its own setting.
+
+Current release: **v7.6.1-r12.9.10** (see the [README](../README.md) for current and historical changes). Space bhop uses
 the v6.2 autostrafer, restored on request in place of the v7.6 velocity-relative controller: the mouse turn since
 the last command picks the strafe side, and a slow turn strafes towards the view at the speed-optimal angle
 (standing still, the view is the heading). WASD does not steer while Space is held. Jump keeps priority over
@@ -66,7 +143,7 @@ bind space +conditional_jump
 |`Anti_Bruteforce_Distance`|Distance (units) from an enemy bullet path to my head within which the shot counts as aimed at me (mode 3 and the `SHOT AT ME` statistic).|[0.0, 3.4028235e38]|
 |`Desync`|Controlled desync: the choked angle is computed from `ComputePoseParam_BodyYaw`/`ConvergeAngles` so that the server's `m_flCurrentFeetYaw` after the sent command (the last in the tick, before the lag compensation record is written) is exactly the current `Anti_Bruteforce_Angles` value away from the sent angle (in this mode that value is the desync amount, [-90, 90]).<br>0 - the old behaviour (`First_Choked_Angle_Y`, `Second_Choked_Angle_Y` plus the offset).|[0, 1]|
 |`Micro_Move`|Tiny movement on the spot (against the current velocity, with no displacement) that keeps the speed above the 0.5 u/s threshold. The server then stays in the moving branch, where the feet follow each command's angle; standing still, the feet only turn in 90° jumps and snap back to the view after `mp_facefronttime` (3 s). 0 - off.|[0.0, 450.0]|
-|`Anti_Aim_Classic`|1 (default since r5) - the anti-aim and fakelag of the old Segregation source: pitch `Angle_X`; from the direction to the highest-priority, then nearest, enemy, choked commands add `First_Choked_Angle_Y` (even command numbers) or `Second_Choked_Angle_Y` (odd), and the sent command adds `Angle_Y` (all three mirrored while `Anti_Aim_Classic_Flip` has flipped the side). With no enemy sent, `Anti_Aim_Always` decides: 1 the last enemy faced (10 s), then the view (r6); 0 no anti-aim, as in the old source and r5. Fakelag chokes at least `Minimum_Choked_Commands`, then sends past 64 units from the last sent spot or at `Maximum_Choked_Commands`. `Desync`, `Anti_Bruteforce`, `Pose_Break`, the patterns, learners, `Freestanding`, `Fake_Pitch`, `Anti_Aim_Roll`, `Micro_Move`, `Fake_Duck`, `Defense_Controller` and the choke caps/jitter/`Cover_Lag`/`Lag_Exploit` don't run. The aimbot's send rules (`Alternative`, `Hide_Shot`) still apply.<br>0 - the r4 pipeline (set its values of the shared settings too: `Angle_X 180`, the three yaws `180`, choke `1`-`14`).|[0, 1]|
+|`Anti_Aim_Classic`|1 (default since r5) - the anti-aim and fakelag of the old Segregation source: pitch `Angle_X`; from the direction to the highest-priority, then nearest, enemy, choked commands add `First_Choked_Angle_Y` (even command numbers) or `Second_Choked_Angle_Y` (odd), and the sent command adds `Angle_Y` (all three mirrored while `Anti_Aim_Classic_Flip` has flipped the side). With no enemy sent, `Anti_Aim_Always` decides: 1 the last enemy faced (10 s), then the view (r6); 0 no anti-aim, as in the old source and r5. Fakelag chokes at least `Minimum_Choked_Commands`, then sends past 64 units from the last sent spot or at `Maximum_Choked_Commands` (r12.9.17: on the command whose own predicted end is past 64 units plus a margin, sooner than the old source; r12.9.18: the margin is 1.5 times the largest recent correction of my origin by the server, halving every second, 0.5 to 16 units). `Desync`, `Anti_Bruteforce`, `Pose_Break`, the patterns, learners, `Freestanding`, `Fake_Pitch`, `Anti_Aim_Roll`, `Micro_Move`, `Fake_Duck`, `Defense_Controller` and the choke caps/jitter/`Cover_Lag`/`Lag_Exploit` don't run. The aimbot's send rules (`Alternative`, `Hide_Shot`) still apply.<br>0 - the r4 pipeline (set its values of the shared settings too: `Angle_X 180`, the three yaws `180`, choke `1`-`14`).|[0, 1]|
 |`Anti_Aim_Classic_Flip`|Classic mode only. Which side the classic offsets are on after a head or fatal hit on me (`AA CLASSIC FLIP` / `AA CLASSIC KEEP` in the log). Side +1 is the old source (sent `-135`, choked `+46`/`+136`); side -1 mirrors it (sent `+135`, choked `-46`/`-136`).<br>2 (default since r7) - each shooter's head hits per shot are kept per side; after his head hit the side changes only if his rate on the other side is no higher. Starts on -1. In r6, Kaise/maxpro hit my head on 10.6% of his shots on +1 and 3.2% on -1, while everyone else hit both 3.6%.<br>1 (r6) - mirror after every head hit, starting on -1.<br>0 - the old source's fixed offsets (+1).|[0, 2]|
 |`Hide_Shot`|With `Alternative 1`, the shot is choked and sent together with the next command (which has anti-aim angles): the networked view angles don't reveal the aim angles, and the pose at the end of the tick is the anti-aim one. Default `1` again since r5 (it was `0` from 24 Nov): without it every shot goes out on its own with the aim angles, followed by a forced extra send.|[0, 1]|
 |`Anti_Bruteforce_Interval`|For `Anti_Bruteforce` 2 and 3: the anti-aim state is redrawn every N seconds (each time 0.5 to 1.5 times the value) without waiting for an enemy shot. 0 - off.|[0.0, 10.0]|
@@ -92,10 +169,11 @@ bind space +conditional_jump
 |`Circle_Strafe`|Hold the configured key for the Insomnia-style accumulated-yaw circle and timed jumps. Uses a speed-based turn step, fixed sidemove and bounded obstacle correction. Pauses for menus, console/chat or focus loss. See [v7.2 details](V7_2_INSOMNIA_CIRCLE.md).|[0, 1]|
 |`Circle_Strafe_Key`|Virtual key code, default `67` (C); `0` clears it. The input hook reserves the key during gameplay without rewriting the saved game binding.|[0, 254]|
 |`Minimum_Choked_Commands`|Minimum choked commands.<br>From 1 upward, the following can be spoofed: `m_fFlags`, `m_vecOrigin`, `m_vecVelocity`, `m_vecAngles`, `m_flGoalFeetYaw`; and animation cycles lag behind after a [reset](https://github.com/rom4s/hl2sdk-ep1c/blob/game-cstrike-1/game/shared/sdk/sdk_playeranimstate.cpp#L519-L534).|[0, 21]|
-|`Maximum_Choked_Commands`|Maximum choked commands. Default `21` again since r5, the old Segregation source's value for `Anti_Aim_Classic 1` (`Minimum_Choked_Commands` `2`, `Angle_X` `91`, `First_Choked_Angle_Y` `46`, `Second_Choked_Angle_Y` `136`, `Angle_Y` `-135` came with it). Before r5 it was `14` since the forty-fifth round (was `21`): up to 14 choked, every command fits in one packet as a new command; from 15 the rest go in backup slots with faked packet drops, and from 22 they are lost, which rubber-bands (`COMMANDS LOST` in the log).<br>Cut short when the [teleport condition](https://github.com/rom4s/hl2sdk-ep1c/blob/game-cstrike-1/game/server/player_lagcompensation.cpp#L431-L436) is reached, which is what breaks RTT lag compensation.|[0, 21]|
+|`Maximum_Choked_Commands`|Maximum choked commands. Default `21` again since r5, the old Segregation source's value for `Anti_Aim_Classic 1` (`Minimum_Choked_Commands` `2`, `Angle_X` `91`, `First_Choked_Angle_Y` `46`, `Second_Choked_Angle_Y` `136`, `Angle_Y` `-135` came with it; r12.9.17 tested `180`, backwards, and r12.9.18 went back to `-135`). Before r5 it was `14` since the forty-fifth round (was `21`): up to 14 choked, every command fits in one packet as a new command; from 15 the rest go in backup slots with faked packet drops, and from 22 they are lost, which rubber-bands (`COMMANDS LOST` in the log).<br>Cut short when the [teleport condition](https://github.com/rom4s/hl2sdk-ep1c/blob/game-cstrike-1/game/server/player_lagcompensation.cpp#L431-L436) is reached, which is what breaks RTT lag compensation.|[0, 21]|
 |`Break_Lag_Maximum`|The longest packet group (in commands) still worth using to break lag compensation. If reaching 64 units needs more commands, no break is attempted: short groups of 4-7 commands, lag compensation intact. `7` breaks from about 940 u/s at 100 tick, `14` from about 470 u/s. Default `0` (since 20 Nov): learn between 7 and 14 per session from enemy hits on me at 450-940 u/s, where the two differ. Values over 14 are not recommended: a 21-command group fills a whole packet (15 new + 7 backup commands), and in testing it rubber-banded. The best value changes with the opponent: against BY Insomnia, whose cheat predicts my packets, 8+ command breaks were hit 20.7% against 13.4% intact; against noctorix intact lag compensation under 940 u/s took 11 head hits in 60 of his shots (18%), broken at 940+ u/s 4 in 290 (1.4%). The log shows `BREAK LAG` lines every 10 booked shots. Since the forty-fourth round it also learns per opponent: the arm is drawn for the enemy who shot at me in the last 3 s, from his own hits on me (starting from the pooled numbers); `BREAK LAG -> against #N` lines. The default really is `0` now (the code had still created it as `7`).|[0, 21]|
 |`Lag_Exploit`|Only with `Alternative 1`. Each packet group is choked to a random length between `Lag_Exploit_Minimum` and `Maximum_Choked_Commands` (a new length per group), with no send at 64 units and no `Cover_Lag`. While moving, every packet carries the player far past 64 units: the server can't move him back to an old record, the enemy can only predict, and the random length stops him from working out the packet rhythm. No more than 21: the engine sends at most 15 new and 7 backup commands per packet, and extra ones would be lost. A shot still goes out at once and starts a new group. In the menu (Presets page).<br>Off by default: not tested in the game. At equal speed, breaking with 14+ commands got fewer head hits than intact lag compensation (8.7% vs 20.1% at 300-600 u/s, see `Break_Lag_Maximum`), but the sample is small (23 shots); long groups while standing were never tested. Compare in the log (`LAG EXPLOIT -> on/off`).|[0, 1]|
 |`Lag_Exploit_Minimum`|The shortest packet group with `Lag_Exploit 1` (in commands).|[1, 21]|
+|`Lag_Exploit_Desync`|Only with `Alternative 1` (NIGHT1717 technique, `Packet_Start.hpp`). 0 off. `N` jumps the outgoing sequence number the server sees on the wire forward by `N * 150` (MULTIPLAYER_BACKUP) command slots, so the server's record of my command timeline is offset from the real one; my own prediction (which reads `lastoutgoingcommand` directly) is untouched. Unlike the original, which accumulates the shift every command, this is a constant forward bias, so the server still sees a monotonic sequence and is less likely to drop packets outright. Experimental and server-dependent: some servers rubber-band or drop packets. Off by default, not tested in the game. The r12.9.20 jump fix (the choke breaks on the grounded takeoff and landing ticks) keeps jumps and bhops working with it on. Watch `LAG DESYNC -> on/off` in the log.|[0, 8]|
 |`Body_Aim`|**r12.2: ignored (head only).** Aim at the body (stomach, otherwise chest), which doesn't depend on the target's desync. Never on a headshot-only server (`Headshot_Only`).<br>0 (default) - head first; the body only through `Body_Aim_Lethal` when no head point can be hit;<br>1 - body only (also while the menu's body override key is active).<br>2 and 3 (body after misses, learned damage per enemy) were retired on 24 Nov 2026 for head priority and now act like 0; their per-weapon statistics are still collected for the log.<br>Body misses don't advance the bruteforce.|[0, 1]|
 |`Body_Aim_Misses`|Retired with `Body_Aim 2`: still accepted, no effect.|[0, 2147483647]|
 |`Body_Aim_Lethal`|**r12.2: ignored (head only), and no longer in the menu.** Aim at the body (stomach or chest, whichever does the most damage) if the predicted damage (`Autowall` with armor, as for `Autowall_Minimum_Damage`) is at least the target's remaining health.<br>Health and armor come from `player_hurt` and reset on `player_spawn`; unknown health counts as 100.|[0, 1]|
@@ -121,7 +199,7 @@ bind space +conditional_jump
 |`Classic_Pitch_Learner`|r11. With `Classic_Fake_Up`, the classic anti-aim picks up (-180.0055, server head -90) or down (+179.9945, server head +90) per enemy it faces; both arrive as 179.91 on every client. Everyone starts up. Two head hits in a shooter's last 10 shots on the pitch used against him switch it while facing him, and back the same way (`PITCH SIDE` in the log). `0` is r10 (always up).|[0, 1]|
 |`Classic_Mid_Choke`|r12. When 64 units can't be reached within `Maximum_Choked_Commands` (standing, walking, slow air), each group chokes 4-7 commands, drawn per group, instead of the maximum. Fast movement keeps the 64-unit break. 0: r11. Default 1 (r12.1's test).|[0, 1]|
 |`Classic_Peek_Send`|r12.1. With `Cover_Lag` 1, after 4 choked commands at 130 u/s or more behind cover, send early when 3 ticks ahead puts my head in the nearest enemy's view, so the peek starts with a fresh group. Default 0 (on in r12 without a setting).|[0, 1]|
-|`Classic_Ground_Jitter`|r12. Sent yaw jittered per group (up to 30 with lagcomp intact, 18 broken); choked commands converge to a desync of 72-90 on a side drawn per group (learned per shooter with `Anti_Aim_Classic_Flip 2` and lagcomp intact, mirrored after my shot); micro-move on. Replaces the +46/+136 choked yaws. Shots at me count for the drawn side. Default 0.|[0, 1]|
+|`Classic_Ground_Jitter`|**Retired on 9 December 2026: still loads from old profiles, does nothing, and has no menu row** (head hits per shot at me were 14.9% with it on against 6.0% off in the r12.9.26 sessions). r12. Sent yaw jittered per group (up to 30 with lagcomp intact, 18 broken); choked commands converge to a desync of 72-90 on a side drawn per group (learned per shooter with `Anti_Aim_Classic_Flip 2` and lagcomp intact, mirrored after my shot); micro-move on. Replaces the +46/+136 choked yaws. Shots at me count for the drawn side. Default 0.|[0, 1]|
 |`Classic_Pitch_Mix`|r12. With `Classic_Pitch_Learner`, up or down drawn per group behind 179.91 (30-70% down from a shooter's first shot, or once anyone hit my head), toggled after my shot; one head hit can switch the learned pitch. Default 0.|[0, 1]|
 |`Pitch_Arm_Decay`|r12. The resolver's pitch-arm counts fade (0.85 per result) and switch on 2.5 body hits; memory keeps 88.99 slots and restores at most 8 results. Default 0.|[0, 1]|
 |`Takeoff_Guard`|r10. 1: no jump from the ground under 100 u/s while one of the three nearest enemies has a clear line to my head. 2: the same under 290 u/s. A bhop chain lands at 290 or more and is never held. Logged as `TAKEOFF GUARD`. Each takeoff under 290 u/s gets a `TAKEOFF` line with the commands it took to reach 290 next to the fastest possible. 0: off. r12.3 set the default to 2 from slow-air head rates that were mostly fatal hits logged after my death; r12.5 put it back to 1. Default 1.|[0, 2]|
@@ -131,6 +209,7 @@ bind space +conditional_jump
 |`Resolver_Angle_Prior`|r12.5. Untried resolver angles start at their logged head-hit rate on record shots (0 and 45 about 21%, 90 about 14.5%, 135 about 11.6%) instead of 50%, so after a miss the resolver tries the likelier angles first. 0: flat 50% (r12.4). Default 1.|[0, 1]|
 |`Aim_Intersection`|**r12.2: ignored for aiming; the bullet's first box on him must be the head.** Allows aiming at where the target boxes overlap: damage is dealt, but the `CTakeDamageInfo` of the boxes isn't summed.|[0, 1]|
 |`Aim_Height`|Aim point between the lowest corner of the box and the highest.<br>For a tilted box the aim point (the center) can fall outside the box.|[0.0, 1.0]|
+|`Aim_Height_Adaptive`|Learn the head aim height per enemy. The head point on records starts at `Aim_Height` and moves to 0.15 or 0.35 lower for an enemy whose relevant head-aimed shots do better there (scored on the same evidence as the resolver angles, per pitch class: level head or looking down). 0 - always `Aim_Height`.|0, 1 (default 1)|
 |`Angle_X`|Vertical head pitch.<br>Clamped to [-90.0, 90.0] in the server's [`FinishMove`](https://github.com/rom4s/hl2sdk-ep1c/blob/game-cstrike-1/game/server/player_command.cpp#L208-L222), but what others receive is the pre-clamp value, which gets distorted by normalisation and the client's interpolation afterwards.<br>Number compression differs on `Windows`, turning `179.91206` into `180.08794` when the client receives it.|[-180.0, 180.0]|
 |`First_Choked_Angle_Y`|First choked yaw of the body relative to the target.<br>While moving, the resulting difference is limited to [`m_flMaxBodyYawDegrees`](https://github.com/rom4s/hl2sdk-ep1c/blob/game-cstrike-1/game/shared/sdk/sdk_playeranimstate.cpp#L146); while standing, with no [updates](https://github.com/rom4s/hl2sdk-ep1c/blob/game-cstrike-1/game/shared/base_playeranimstate.cpp#L816-L817) from `m_flEyeYaw`, it is limited by how far [`ConvergeAngles`](https://github.com/rom4s/hl2sdk-ep1c/blob/game-cstrike-1/game/shared/base_playeranimstate.cpp#L775-L785) can accumulate, up to the working range.|[-180.0, 180.0]|
 |`Second_Choked_Angle_Y`|Second choked yaw of the body relative to the target, used to keep up the [standing difference](https://github.com/rom4s/hl2sdk-ep1c/blob/game-cstrike-1/game/shared/base_playeranimstate.cpp#L840-L849) ([`m_flLastTurnTime`](https://github.com/rom4s/hl2sdk-ep1c/blob/game-cstrike-1/game/shared/base_playeranimstate.cpp#L833-L837)) while choking.|[-180.0, 180.0]|
@@ -142,6 +221,21 @@ bind space +conditional_jump
 |`Wall_Tint`|Color of world textures `"R G B"` (was `1 0.5 0.5`). Applied immediately.|[0.0, 1.0][3]|
 |`Hit_Marker`|A hit marker at the crosshair: a cross (white - body, yellow - head, red and larger - kill) and the damage to the right of the crosshair: `-93 head  KILL` or `-35 chest  65 hp` (remaining health from `player_hurt`). Pellets of one shot are summed; new lines appear below and older ones move up.<br>0 - off; 1 - my hits; 2 - also damage I take (in red, below the crosshair).|[0, 2]|
 |`Hit_Marker_Time`|How long the damage is shown, in seconds (the cross: half of that).|[0.1, 3.4028235e38]|
+|`ESP_Box`|r12.8. Box around enemies: 0 off, 1 corner brackets (default), 2 full outlined box. Needs `ESP 1`.|[0, 2]|
+|`ESP_Health`|r12.8. Health bar beside the box, graded red - amber - green: 0 off, 1 bar (default), 2 bar with the number on it.|[0, 2]|
+|`ESP_Name`|r12.8. Player name above the box.|[0, 1]|
+|`ESP_Weapon`|r12.8. Weapon badge under the box.|[0, 1]|
+|`ESP_Info`|r12.8. The "HP - distance" line under the box.|[0, 1]|
+|`ESP_Skeleton`|r12.8. Bone lines for enemies within 1400 units.|[0, 1]|
+|`ESP_Head_Dot`|r12.8. The dot where the head is modeled.|[0, 1]|
+|`ESP_Flags`|r12.8. Text beside the box: `LC` (he broke lag compensation), `CHK` (choking), `DUCK`, `LOCK` / `PITCH` (resolver state).|[0, 1]|
+|`ESP_Offscreen`|r12.8. Arrows around the crosshair pointing at enemies who are off screen or behind you.|[0, 1]|
+|`ESP_Snaplines`|r12.8. A line from the bottom centre of the screen to each enemy's feet. Default 0.|[0, 1]|
+|`Bullet_Tracers`|r12.8. Lines for my shots (blue) and for enemy shots near me (red), fading in about a second.|[0, 1]|
+|`Event_Log`|r12.8. Top-left feed of what just happened: my hits (head in yellow), kills, damage taken, my death, and why a shot missed (prediction error, resolver, lag record timing, wall penetration, spread). Pellets of one shot are one line; a kill replaces the hit that caused it. Independent of `ESP`.|[0, 1]|
+|`Event_Log_Time`|r12.8. Seconds each line stays on screen (the last half second fades).|[1, 20]|
+|`Indicators`|r12.8. Left panel: lag compensation (`BROKEN` when my last sent packet moved more than 64 units), choke with a bar, ping, speed with a bar, fake duck and double-tap charge. Replaces the old `FD` / `DT` text lines. Independent of `ESP`.|[0, 1]|
+|`Hit_Sound`|r12.8. A short synthesized tone when my shot hurts someone: 800 Hz for the body, 1800 Hz for the head. Kills are left to `Commentator`. Default 0.|[0, 1]|
 
 |Command|Description|Arguments|
 |:-:|:-:|:-:|

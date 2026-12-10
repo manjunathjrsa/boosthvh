@@ -4,6 +4,7 @@ void Lag_Records_Clear();
 void Bhop_Strafe_Reset();
 void Snapshot_Clock_Reset();
 void Anti_Aim_Classic_Reset_Last_Target();
+void Perf_Parts_Reset_Window();
 
 void* Original_Write_Events_Caller;
 
@@ -15,6 +16,10 @@ void __thiscall Redirected_Write_Events(void* Unknown_Parameter_1, void* Unknown
 	Snapshot_Clock_Reset();
 	Anti_Aim_Classic_Reset_Last_Target();
     ++V7_Session;
+    Runtime_Diagnostics_Reset();
+    Statistics_Perf_Reset_Window();
+    Prediction_Error_Reset_Window();
+    Perf_Parts_Reset_Window();
     V7_Shift.Reset(); V7_Network.Reset(); V7_Sequences.Reset(); V7_Peek.Reset();
     V7_Command = {}; V7_Last_Incoming = V7_Last_Shot = -100.f;
     V7_Last_Target = 0;
@@ -64,13 +69,18 @@ void __thiscall Redirected_Write_Events(void* Unknown_Parameter_1, void* Unknown
     Adaptive_Pattern_Learner.Reset();
     Defense_Packet_History.Reset();
     Defense_Submissions.Reset();
-    Defense_Animation.Reset(); Defense_Packets.Reset();
+    Defense_Animation.Reset(); Defense_Packets.Reset(); AA_Model.Reset();
+    Fake_Clone_State.Reset_All(); Fake_Clone_Visual.Reset();
     Defense_Control_Calls = 0; Defense_Control_Time = Defense_Control_Max = 0.;
     Defense_Submitted_Known = Defense_Submitted_Unknown = 0;
     Defense_Side_Results.Reset();
     Defense_Configuration_State = {};
     Classic_Defense_Results.Reset();
     Anti_Aim_Classic_Pitch_Defense.Reset();
+    Anti_Aim_Global_Defense.Reset();
+    Anti_Aim_Hybrid.Reset(); Classic_Active_Enemies=0; Classic_Hybrid_Weight=0.f;
+    for(auto& generation:V7_Combat_Generation) ++generation;
+    Classic_Input_Packet.Reset(); Classic_Planned_Packet = 0;
     Classic_Group_Pitch_Defended = false;
     __builtin_memset(Shots_At_Me, 0, sizeof(Shots_At_Me));
     Circle_Strafe_Was_Down = 0;

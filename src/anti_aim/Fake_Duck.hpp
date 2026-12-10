@@ -123,3 +123,16 @@ const char* Fake_Duck_Tag_At(float Time)
 
 	return Fake_Duck_On_Ground == 1 ? ", fake duck ground" : ", fake duck air";
 }
+
+// Standalone airborne crouch desync decoupled from Left Ctrl: in CS:S v34 air ducking is instant and shifts
+// hitbox Z +18u without slowing horizontal speed, breaking enemy Z extrapolation on broken-LC hops.
+inline __int8 Air_Crouch_Desync_Decide(bool Enabled, __int8 Move_Type, bool On_Ground,
+    __int32 Choked_Commands, __int8& Flip_State, unsigned int Random_U32)
+{
+    if (!Enabled || Move_Type != 2 || On_Ground) return -1;
+    if (Choked_Commands == 0)
+    {
+        Flip_State = (Random_U32 & 1u) ? 1 : 0;
+    }
+    return Flip_State;
+}

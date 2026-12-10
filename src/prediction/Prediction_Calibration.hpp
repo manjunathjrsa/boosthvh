@@ -77,7 +77,7 @@ struct Prediction_Calibration
     {
         // Require repeated feedback and reject a calibration whose samples are
         // too inconsistent to distinguish timing from movement changes.
-        return Samples >= 6 && Error_Ticks <= 2.f
-            ? std::clamp(Bias_Ticks, -2.5f, 2.5f) : 0.f;
+        return Samples >= 3 && Error_Ticks <= 2.5f
+            ? std::clamp(Bias_Ticks, -3.5f, 3.5f) : 0.f;
     }
 };

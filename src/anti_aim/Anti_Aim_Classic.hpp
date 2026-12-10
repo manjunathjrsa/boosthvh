@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <cstring>
 
 // Classic anti-aim (Anti_Aim_Classic 1, default since v7.6.1-r5), ported from the old Segregation source
 // (Segregation-master old, Copy_User_Command.hpp). Everything here is engine-free so tests/anti_aim_classic.cpp can
@@ -36,14 +38,25 @@ struct Classic_Choke_Result
 // given speed every packet group has the same length (9 commands at 730 u/s, 5 at 1280 u/s, 100 tick): a rhythm an
 // enemy's packet predictor times exactly. tiktok in r7.1: 17 hits in 19 shots at me while I was fast, 10 in the head
 // (52.6% of shots; 22.5% against the jittered pipeline). Never past Maximum.
+//
+// r12.9.17 Break_Margin (negative = the old source's rule): the old rule sends on the command after the one that
+// passed 64 units (it tests the origin before this command's prediction), so every broken group froze me on the
+// server one command longer than the break needs. Break_Margin >= 0 sends on the command whose own predicted end is
+// more than 64 + Break_Margin units from the last sent origin. Log (13,564 classic shots): in the air at 800-1200 u/s
+// a broken packet one command past the break took 3.1% head hits per shot, two commands past 8.6%.
 inline Classic_Choke_Result Classic_Choke_Decide(int Choked, int Minimum, int Maximum, const float* Previous_Origin,
-    const float* Origin, float* Networked, int* Extra_Left = nullptr)
+    const float* Origin, float* Networked, int* Extra_Left = nullptr, float Break_Margin = -1.f)
 {
+    const bool Exact = Break_Margin >= 0.f;
+    const float Limit = Exact ? (64.f + Break_Margin) * (64.f + Break_Margin) : 4096.f;
     auto Far = [&](const float* At) -> bool
     {
         const float X = Networked[0] - At[0], Y = Networked[1] - At[1], Z = Networked[2] - At[2];
-        return X * X + Y * Y + Z * Z > 4096.f;
+        return X * X + Y * Y + Z * Z > Limit;
     };
+    // Exact: where the next command will end, at this command's displacement
+    float Next[3];
+    for (int Axis = 0; Axis != 3; ++Axis) Next[Axis] = Origin[Axis] + (Origin[Axis] - Previous_Origin[Axis]);
 
     auto Store = [&]() -> void
     {
@@ -54,13 +67,13 @@ inline Classic_Choke_Result Classic_Choke_Decide(int Choked, int Minimum, int Ma
 
     if (Choked < Minimum)
     {
-        if (Choked + 1 == Minimum) Result.Predicted_Send = Choked + 1 < Maximum ? Far(Origin) : true;
+        if (Choked + 1 == Minimum) Result.Predicted_Send = Choked + 1 < Maximum ? Far(Exact ? Next : Origin) : true;
         return Result;
     }
 
     if (Choked < Maximum)
     {
-        Result.Send = Far(Previous_Origin);
+        Result.Send = Far(Exact ? Origin : Previous_Origin);
         if (Result.Send && Extra_Left != nullptr && *Extra_Left > 0 && Choked + 1 < Maximum)
         {
             // Past the break, but this group chokes a little longer
@@ -69,7 +82,9 @@ inline Classic_Choke_Result Classic_Choke_Decide(int Choked, int Minimum, int Ma
         }
         if (Result.Send) Store();
         const bool Extra_Pending = Extra_Left != nullptr && *Extra_Left > 0;
-        Result.Predicted_Send = Choked + 1 == Maximum ? true : Far(Origin) && !Extra_Pending;
+        Result.Predicted_Send = Choked + 1 == Maximum ? true : Far(Exact ? Next : Origin) && !Extra_Pending;
+        // Exact can break on the last command before the cap: the next command starts a new group
+        if (Exact && Result.Send) Result.Predicted_Send = Far(Next);
         return Result;
     }
 
@@ -91,6 +106,64 @@ inline int Classic_Mid_Choke_Cap(float Speed, float Interval, int Minimum, int M
     const int High = (std::min)(Maximum, (std::max)(Minimum, 7));
     const int Low = (std::min)(High, (std::max)(Minimum, 4));
     return Low + static_cast<int>(Random_U32 % static_cast<unsigned int>(High - Low + 1));
+}
+
+// 100-tick speed-gated choke cap: when current speed can break >64u cleanly inside Effective_Break
+// (allowing up to 11 ticks from ~480 u/s up, instead of starving 500-928 u/s bhops intact at 58u),
+// grant break + jitter headroom; hold truly slow speeds (<480 u/s) on 3-6 tick randomized cycles.
+inline int Classic_Adaptive_Group_Cap(float Speed, float Interval, int Minimum, int Maximum, int Break_Limit, unsigned int Random_U32)
+{
+    const int Cap = std::clamp(Maximum, 1, 21);
+    const int Min_Choke = std::clamp(Minimum, 1, Cap);
+    if (Interval <= 0.f || Interval > 0.1f) return (std::min)(Cap, (std::max)(Min_Choke, 6));
+    const int Needed = Speed > 1.f
+        ? static_cast<int>(std::ceil(65.0f / (Speed * Interval)))
+        : Cap + 1;
+    const int Effective_Break = Speed >= 480.f
+        ? std::clamp(Break_Limit, (std::min)(14, Cap), Cap)
+        : std::clamp(Break_Limit, (std::min)(4, Cap), Cap);
+    if (Needed <= Effective_Break)
+    {
+        return std::clamp(Needed + 2, Min_Choke, Cap);
+    }
+    const int High = (std::min)(Cap, (std::max)(Min_Choke, 6));
+    const int Low = (std::min)(High, (std::max)(Min_Choke, 3));
+    return Low + static_cast<int>(Random_U32 % static_cast<unsigned int>(High - Low + 1));
+}
+
+// Asymmetric wall-tucking & learned-side Sent_Yaw selector (relative to Classic_Base_Yaw):
+// avoids random >180-deg Sent_Yaw swings that spoil FeetYaw convergence on short groups, while
+// keeping back-diagonal shoulder angles and tucking behind walls when Anti_Aim_Hidden_Cover_Side triggers.
+inline float Classic_Sent_Yaw_Choice(unsigned int Group_Index, int Cover_Side, bool Pitch_Down,
+    float Configured_Sent, bool Adaptive_Yaw, bool Intact_Lagcomp, float Learned_Side, unsigned int Random_U32)
+{
+    const float Safe_Side = Learned_Side < 0.f ? -1.f : 1.f;
+    if (!Adaptive_Yaw)
+    {
+        return Safe_Side * Configured_Sent;
+    }
+    if (Cover_Side != 0)
+    {
+        const float Sign = Cover_Side > 0 ? 1.f : -1.f;
+        return Pitch_Down ? Sign * 115.f : Sign * -90.f;
+    }
+    if (Intact_Lagcomp)
+    {
+        static constexpr float Intact_Diagonals[4] = { 122.f, 130.f, 138.f, 146.f };
+        return Safe_Side * Intact_Diagonals[(Group_Index + (Random_U32 >> 4)) & 3u];
+    }
+    static constexpr float Broken_Diagonals[4] = { 124.f, 134.f, 142.f, 150.f };
+    return Safe_Side * Broken_Diagonals[(Group_Index + (Random_U32 >> 3)) & 3u];
+}
+
+// Retired on 9 December 2026. In the r12.9.26 sessions of 8-9 December it was switched on and off in the menu: head hits per shot
+// at me were 14.9% with it on (545 shots) against 6.0% off (3,728 shots); 14.0% against 7.9% on 8 December, 15.3% against
+// 6.5% on 9 December, and 16.2% against 7.5% for darkniger alone. (AA_Model_Mode 2 was also on in those sessions and only
+// acts inside this branch, so the two are not separated.) The setting still loads from old profiles and does nothing, as
+// Classic_Global_Defense_Enabled does; every caller takes the plain classic path.
+inline bool Classic_Ground_Jitter_Enabled()
+{
+    return false;
 }
 
 // r12.1: the side a shot at me is counted for. With Classic_Ground_Jitter the sent yaw stays on the learned side and the
@@ -215,6 +288,9 @@ struct Classic_Side_Learner
 // before). A shooter whose resolver learns the pitch, as ours learned wd40's and Kaise's, starts hitting the head on
 // the pitch I keep: Needed head hits in his last Window shots on it switch the pitch I use while facing him. The switch
 // can't be seen on the network, so a learner chasing it stays one step behind.
+// r12.9.27: only shots at me while I was slow are observed (Classic_Defense_Feedback::Pitch_Known,
+// Classic_Pitch_Evidence_Speed): fast, the pitch made no difference in the logs, and its head hits were switching the
+// pitch used while slow.
 // r12 (Classic_Pitch_Mix): once a shooter lands a headshot on us, decay-weighted rates drive per-group mixing between
 // up and down behind the identical 179.91 network value so pitch learners cannot camp either pitch.
 struct Classic_Pitch_Learner
@@ -374,4 +450,27 @@ inline bool Classic_Target_Before(int Priority, float Distance, int Best_Priorit
 {
     if (Priority != Best_Priority) return Priority > Best_Priority;
     return Distance < Best_Distance;
+}
+
+// Keep Classic fake pitch strictly inside the 179.91 (11-bit bucket 1023) window so neither Up (-180.0055 -> -90)
+// nor Down (+179.9945 -> +90) leaks true server pitch over the wire.
+inline float Classic_Fake_Pitch_Value(bool Down, unsigned int /*Random_U32*/, bool /*Jitter*/)
+{
+    return Down ? 179.9945f : -180.0055f;
+}
+
+// Phase 3: cap origin-error break-LC safety margin so fast air breaks at ~65-70 units instead of ~78-85 units.
+// Exponent-bit test: a NaN comparison is not reliable under /fp:fast (finite math may be assumed)
+inline bool Classic_Margin_Finite(float Value)
+{
+    std::uint32_t Bits;
+    std::memcpy(&Bits, &Value, sizeof(Bits));
+    volatile std::uint32_t Observed = Bits;
+    return (Observed & 0x7f800000u) != 0x7f800000u;
+}
+
+inline float Classic_Break_Margin(float Origin_Margin)
+{
+    if (!Classic_Margin_Finite(Origin_Margin) || Origin_Margin < 0.f) return 0.5f;
+    return std::clamp(Origin_Margin * 0.55f, 0.5f, 5.5f);
 }

@@ -1,6 +1,7 @@
 #include "../src/core/Write_Binary_Snapshot.hpp"
 #include <cassert>
 #include <cstdio>
+#include <string>
 
 void Check_Snapshot(const wchar_t* Path, int Expected_Header, int Expected_Data)
 {
@@ -25,6 +26,13 @@ int main()
     const int Header = 1;
     const int Old_Data = 42;
     const int New_Data = 43;
+    assert(!Write_Binary_Snapshot(nullptr, &Header, sizeof(Header), &Old_Data, sizeof(Old_Data)));
+    assert(!Write_Binary_Snapshot(L"", &Header, sizeof(Header), &Old_Data, sizeof(Old_Data)));
+    assert(!Write_Binary_Snapshot(L"relative.bin", &Header, sizeof(Header), &Old_Data, sizeof(Old_Data)));
+    const std::wstring long_path = L"C:\\" + std::wstring(MAX_PATH, L'a') + L"\\snapshot.bin";
+    assert(!Write_Binary_Snapshot(long_path.c_str(), &Header, sizeof(Header), &Old_Data, sizeof(Old_Data)));
+    assert(!Write_Binary_Snapshot(Path, nullptr, sizeof(Header), &Old_Data, sizeof(Old_Data)));
+    assert(!Write_Binary_Snapshot(Path, &Header, sizeof(Header), nullptr, sizeof(Old_Data)));
     assert(Write_Binary_Snapshot(Path, &Header, sizeof(Header), &Old_Data, sizeof(Old_Data)));
     Check_Snapshot(Path, Header, Old_Data);
 

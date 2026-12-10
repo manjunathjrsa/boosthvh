@@ -9,6 +9,7 @@ struct Classic_Pitch_Defense_Learner
     struct Row
     {
         float Shots[2]{}, Heads[2]{};
+        float Recent_Shots[2]{}, Recent_Heads[2]{};
         bool Armed = false;
     };
     Row Rows[65][4]{}; // standing, moving, ducking, air
@@ -36,6 +37,8 @@ struct Classic_Pitch_Defense_Learner
         {
             row.Shots[arm] = row.Shots[arm] * .97f + feedback.Pitch_Weight[arm];
             row.Heads[arm] = row.Heads[arm] * .97f + (head ? feedback.Pitch_Weight[arm] : 0.f);
+            row.Recent_Shots[arm] = row.Recent_Shots[arm] * .85f + feedback.Pitch_Weight[arm];
+            row.Recent_Heads[arm] = row.Recent_Heads[arm] * .85f + (head ? feedback.Pitch_Weight[arm] : 0.f);
         }
         row.Armed |= head;
         return true;
@@ -46,7 +49,9 @@ struct Classic_Pitch_Defense_Learner
         const auto& row = Rows[enemy][movement];
         const float up = (row.Heads[0] + .25f) / (row.Shots[0] + 5.f);
         const float down = (row.Heads[1] + .25f) / (row.Shots[1] + 5.f);
-        return std::clamp(.5f + (up - down) * 2.5f, .30f, .70f);
+        const float recent_up = (row.Recent_Heads[0] + .25f) / (row.Recent_Shots[0] + 5.f);
+        const float recent_down = (row.Recent_Heads[1] + .25f) / (row.Recent_Shots[1] + 5.f);
+        return std::clamp(.5f + (up - down) * 1.25f + (recent_up - recent_down) * 2.5f, .30f, .70f);
     }
     bool Choose(int enemy, int movement, bool fallback, unsigned int random) const
     {

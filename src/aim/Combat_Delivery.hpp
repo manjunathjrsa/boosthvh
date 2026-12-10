@@ -13,19 +13,71 @@ struct Combat_Command_Timing
     float Observed_RTT = 0.f;
     bool Valid = false;
     bool Server_Clock = false;
+    unsigned Input = 0, Session = 0;
+    float Base_Execution_Time = 0.f;
+    float Max_Unlag = 1.f;
+    int Planned_Delay_Ticks = 0;
+
+    float Effective_RTT() const
+    {
+        const float out = Prediction_Time_Finite(Outgoing) && Outgoing > 0.f ? Outgoing : 0.f;
+        const float in = Prediction_Time_Finite(Incoming) && Incoming > 0.f ? Incoming : 0.f;
+        const float net = out + in;
+        const float obs = Prediction_Time_Finite(Observed_RTT) && Observed_RTT > 0.f ? Observed_RTT : 0.f;
+        // Only recover missing FLOW_INCOMING when Outgoing looks like half-RTT (<110 ms), never inflate full RTT with event delay.
+        const float combined = (out < 0.11f && in <= 0.001f && obs > out * 1.6f + 0.04f)
+            ? (std::min)(obs, out * 2.1f + 0.03f) : net;
+        return std::clamp(combined, 0.f, 1.f);
+    }
+
+    bool Time_Tick(float time, int& tick) const
+    {
+        if (!Prediction_Time_Finite(time) || time < 0.f || !Prediction_Time_Finite(Interval)
+            || Interval <= 0.f || Interval > .1f) return false;
+        const float rounded = .5f + time / Interval;
+        if (!Prediction_Time_Finite(rounded) || static_cast<double>(rounded) > INT_MAX) return false;
+        tick = static_cast<int>(rounded);
+        return true;
+    }
+    int Record_Tick(float simulation) const
+    {
+        int simulation_tick, interpolation_tick;
+        if (!Time_Tick(simulation, simulation_tick) || !Time_Tick(Interpolation, interpolation_tick)
+            || simulation_tick > INT_MAX - interpolation_tick) return INT_MIN;
+        // The server subtracts TIME_TO_TICKS(lerp) from cmd.tick_count.
+        return simulation_tick + interpolation_tick;
+    }
+    float Correction() const
+    {
+        int interpolation_tick;
+        if (!Prediction_Time_Finite(Outgoing) || Outgoing < 0.f || !Time_Tick(Interpolation, interpolation_tick)) return -1.f;
+        const float in = Prediction_Time_Finite(Incoming) && Incoming > 0.f ? Incoming : 0.f;
+        const float cap = Prediction_Time_Finite(Max_Unlag) && Max_Unlag > 0.f ? std::clamp(Max_Unlag, 0.05f, 1.f) : 1.f;
+        return std::clamp(Outgoing + in + interpolation_tick * Interval, 0.f, cap);
+    }
+    float Ideal_Record_Time() const
+    {
+        const float correction = Correction();
+        return Valid && Prediction_Time_Finite(Execution_Time) && correction >= 0.f ? Execution_Time - correction : -1.f;
+    }
 
     bool Record_Valid(float simulation) const
     {
-        if (!Valid || !Prediction_Time_Finite(simulation)) return false;
+        if (!Valid || !Prediction_Time_Finite(simulation) || !Prediction_Time_Finite(Execution_Time)
+            || Record_Tick(simulation) == INT_MIN) return false;
+        int target_tick;
+        if (!Time_Tick(simulation, target_tick)) return false;
         const float age = Execution_Time - simulation;
-        const float correction = std::clamp(Outgoing + Interpolation, 0.f, 1.f);
-        return age >= -Interval && age < 1.f && std::fabs(correction - age) <= .2f;
+        const float correction = Correction();
+        const float cap = Prediction_Time_Finite(Max_Unlag) && Max_Unlag > 0.f ? std::clamp(Max_Unlag, 0.05f, 1.f) : 1.f;
+        const float requested_age = Execution_Time - target_tick * Interval;
+        return correction >= 0.f && age >= -Interval && age <= cap + Interval && std::fabs(correction - requested_age) <= .2f;
     }
 
     float Confirmation_Timeout() const
     {
         if (!Valid) return .5f;
-        return std::clamp((std::max)(Outgoing + Incoming, Observed_RTT) + 4.f * Jitter + 2.f * Interval, .05f, .75f);
+        return std::clamp(Effective_RTT() + 4.f * Jitter + 2.f * Interval, .05f, .75f);
     }
 };
 
@@ -100,4 +152,11 @@ inline bool Combat_Command_In_Packet(int command, int first, int end)
 {
     return static_cast<unsigned int>(command) - static_cast<unsigned int>(first)
         < static_cast<unsigned int>(end) - static_cast<unsigned int>(first);
+}
+
+// Global defense must not postpone an otherwise ready aim scan for a
+// speculative future lag-compensation break, including saved legacy configs.
+inline bool Combat_Defensive_Hold_Enabled(bool global_defense, int configured)
+{
+    return !global_defense && configured > 0;
 }

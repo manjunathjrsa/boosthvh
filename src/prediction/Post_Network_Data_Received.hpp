@@ -103,12 +103,10 @@ __int32 Compute_Flat_Offset(__int32* Offset, Prediction_Descriptor_Structure* De
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// Prediction errors (forty-fifth round, rubber-banding). Every snapshot the copy below compares the server's values
-// for my player with what the client predicted for the same acknowledged command (FN_FIELD_COMPARE: class, field,
-// type, networked, no error check, differs, within tolerance, value). A field that differs by more than its tolerance
-// is a prediction error: the client snaps to the server's value, which is what rubber-banding is. Up to now they were
-// not counted anywhere. Now each one is: a PREDICTION ERROR line (at most one a second) with the fields and my
-// state, and a PREDICTION line every 10 s with the totals per field. Logging only, no behaviour change.
+// Acknowledged prediction-field comparisons. Differences outside field tolerance
+// include position/velocity and also HUD, inventory, clock and gameplay transitions.
+// They do not alone prove a visible movement correction. Classify snapshots and
+// keep overlapping per-field totals without changing the native transfer behavior.
 // ---------------------------------------------------------------------------------------------------------------
 
 struct Prediction_Error_Field_Structure
@@ -137,9 +135,24 @@ float Prediction_Error_Last_Line_Real_Time;
 char Prediction_Error_Names[192];
 
 __int32 Prediction_Error_Names_Size;
+unsigned int Prediction_Error_Classes;
+unsigned int Prediction_Error_Class_Snapshots[4]{};
+bool Prediction_Error_Window_Ready = false;
+
+void Prediction_Error_Reset_Window()
+{
+    Prediction_Error_Field_Count = Prediction_Error_Checked = Prediction_Error_Snapshots = 0;
+    Prediction_Error_Names_Size = 0;
+    Prediction_Error_Names[0] = 0;
+    Prediction_Error_Classes = 0;
+    std::fill(std::begin(Prediction_Error_Class_Snapshots), std::end(Prediction_Error_Class_Snapshots), 0u);
+    Prediction_Error_Window_Ready = false;
+    Prediction_Error_Window_Real_Time = Prediction_Error_Last_Line_Real_Time = 0.f;
+}
 
 void Prediction_Error_Note(const char* Name)
 {
+    Prediction_Error_Classes |= Diagnostic_Prediction_Field(Name);
 	if (Name == nullptr)
 	{
 		Name = "?";
@@ -170,6 +183,44 @@ void Prediction_Error_Note(const char* Name)
 
 // After each snapshot's compare (Redirected_Post_Network_Data_Received)
 
+float Prediction_Origin_Error_Real_Time = -1000.f;
+
+// r12.9.18: how far the server put me from my prediction (units) at each origin correction, and the fakelag break
+// margin from it (Fakelag.hpp). r12.9.17 used the old one-command margin for 1 s after any correction: corrections
+// come about once a second (5-16 per 10 s, mostly mid-air), so that fallback made 96% of sends. The size decides:
+// margin = 1.5 x the largest recent correction, halving every second, at least 0.5 and at most 16 units. A flagged
+// correction whose size cannot be read counts as 16; over 32 units (respawn, teleport) is not movement and is skipped.
+float Prediction_Origin_Error_Size;
+float Prediction_Origin_Error_Snapshot_Size = -1.f;
+unsigned int Prediction_Origin_Error_Measured, Prediction_Origin_Error_Unmeasured;
+float Prediction_Origin_Error_Sum, Prediction_Origin_Error_Maximum;
+
+// After each comparable snapshot compare, logging on or off: the server corrected my origin by this much
+inline void Prediction_Origin_Note(float Real_Time, bool Corrected)
+{
+    if (Corrected)
+    {
+        float Size = Prediction_Origin_Error_Snapshot_Size;
+        if (Size < 0.f) { Size = 16.f; Prediction_Origin_Error_Unmeasured += 1; }
+        if (Size <= 32.f)
+        {
+            const float Age = Real_Time - Prediction_Origin_Error_Real_Time;
+            const float Recent = Age >= 0.f && Age <= 8.f ? Prediction_Origin_Error_Size * __builtin_powf(.5f, Age) : 0.f;
+            Prediction_Origin_Error_Size = (std::max)(Recent, Size);
+            Prediction_Origin_Error_Real_Time = Real_Time;
+        }
+    }
+    Prediction_Origin_Error_Snapshot_Size = -1.f;
+}
+
+inline float Prediction_Origin_Margin(float Now)
+{
+    const float Age = Now - Prediction_Origin_Error_Real_Time;
+    if (!(Age >= 0.f) || Age > 8.f) return .5f;
+    const float Recent = Prediction_Origin_Error_Size * __builtin_powf(.5f, Age);
+    return std::clamp(Recent * 1.5f, .5f, 16.f);
+}
+
 void Prediction_Error_Snapshot_Done(__int32 Commands_Acknowledged, __int32 Packet_Acknowledged, __int32 Pending_Acknowledged)
 {
 	Global_Variables_Structure* Global_Variables = *(Global_Variables_Structure**)607726732;
@@ -177,6 +228,10 @@ void Prediction_Error_Snapshot_Done(__int32 Commands_Acknowledged, __int32 Packe
 	float Real_Time = Global_Variables->Real_Time;
 
 	Prediction_Error_Checked += 1;
+    for (unsigned int bit = 0; bit < 4; ++bit)
+    {
+        Prediction_Error_Class_Snapshots[bit] += (Prediction_Error_Classes & (1u << bit)) != 0;
+    }
 
 	if (Prediction_Error_Names_Size != 0)
 	{
@@ -198,9 +253,11 @@ void Prediction_Error_Snapshot_Done(__int32 Commands_Acknowledged, __int32 Packe
 
 		Prediction_Error_Names[0] = 0;
 	}
+    Prediction_Error_Classes = 0;
 
-	if (Prediction_Error_Window_Real_Time == 0.f || Real_Time < Prediction_Error_Window_Real_Time)
+	if (!Prediction_Error_Window_Ready)
 	{
+        Prediction_Error_Window_Ready = true;
 		Prediction_Error_Window_Real_Time = Real_Time;
 	}
 
@@ -215,14 +272,21 @@ void Prediction_Error_Snapshot_Done(__int32 Commands_Acknowledged, __int32 Packe
 			Size += snprintf(Fields + Size, sizeof(Fields) - Size, Index == 0 ? "%s %d" : ", %s %d", Prediction_Error_Fields[Index].Name, Prediction_Error_Fields[Index].Count);
 		}
 
-		Statistics_Log("PREDICTION -> %d of %d snapshots in 10 s had prediction errors (rubber-banding) | fields: %s | acknowledged history comparisons",
-            Prediction_Error_Snapshots, Prediction_Error_Checked, Fields);
+		Statistics_Log("PREDICTION -> %d of %d snapshots in 10 s had acknowledged field differences | origin %u velocity %u tickbase %u other %u (overlapping snapshot counts) | origin correction size avg %.2f max %.2f units (%u measured, %u unreadable) | fields: %s | field differences do not alone establish visible rubber-banding",
+            Prediction_Error_Snapshots, Prediction_Error_Checked,
+            Prediction_Error_Class_Snapshots[0], Prediction_Error_Class_Snapshots[1],
+            Prediction_Error_Class_Snapshots[2], Prediction_Error_Class_Snapshots[3],
+            Prediction_Origin_Error_Measured ? Prediction_Origin_Error_Sum / Prediction_Origin_Error_Measured : 0.f,
+            Prediction_Origin_Error_Maximum, Prediction_Origin_Error_Measured, Prediction_Origin_Error_Unmeasured, Fields);
+        Prediction_Origin_Error_Measured = Prediction_Origin_Error_Unmeasured = 0;
+        Prediction_Origin_Error_Sum = Prediction_Origin_Error_Maximum = 0.f;
 
 		Prediction_Error_Checked = 0;
 
 		Prediction_Error_Snapshots = 0;
 
 		Prediction_Error_Field_Count = 0;
+        std::fill(std::begin(Prediction_Error_Class_Snapshots), std::end(Prediction_Error_Class_Snapshots), 0u);
 
 		Prediction_Error_Window_Real_Time = Real_Time;
 	}
@@ -233,6 +297,24 @@ void Predicton_Copy_Compare(const char* Class_Name, const char* Field_Name, cons
 	if (Prediction_Compare_Acknowledged && Differs == 1 && Within_Tolerance == 0 && No_Error_Check == 0)
 	{
 		Prediction_Error_Note(Field_Name);
+        // r12.9.18: the size of an origin correction: the networked value now in the entity against the predicted
+        // value in the frame (the same two the engine just compared)
+        if (Field_Name && Diagnostic_Prediction_Field(Field_Name) == 1u && Predicton_Copy.Field && Predicton_Copy.Field->Bytes == 12)
+        {
+            Prediction_Field_Structure* Field = Predicton_Copy.Field;
+            static std::unordered_map<void*, __int32> Origin_Offsets;
+            const float* Networked = (const float*)(*(unsigned __int32*)607867332 + Compute_Flat_Offset(&Origin_Offsets[Field], Predicton_Copy.Descriptor, Field, 0));
+            const float* Predicted = (const float*)((unsigned __int32)Predicton_Copy.Source + Field->Offset[1]);
+            const float X = Networked[0] - Predicted[0], Y = Networked[1] - Predicted[1], Z = Networked[2] - Predicted[2];
+            const float Size = __builtin_sqrtf(X * X + Y * Y + Z * Z);
+            if (Prediction_Time_Finite(Size))
+            {
+                Prediction_Origin_Error_Snapshot_Size = (std::max)(Prediction_Origin_Error_Snapshot_Size, Size);
+                Prediction_Origin_Error_Measured += 1;
+                Prediction_Origin_Error_Sum += Size;
+                Prediction_Origin_Error_Maximum = (std::max)(Prediction_Origin_Error_Maximum, Size);
+            }
+        }
         if (V7_Shift.Checking_Prediction && Field_Name
             && (strstr(Field_Name, "m_vecOrigin") || strstr(Field_Name, "m_vecVelocity")))
             V7_Shift.Fail("acknowledged shift had a movement prediction correction");
@@ -253,6 +335,15 @@ void* Original_Post_Network_Data_Received_Caller;
 void __thiscall Redirected_Post_Network_Data_Received(void* Unknown_Parameter, __int32 Commands_Acknowledged)
 {
 	double Hook_Start = Packet_Read_Hook_Start();
+    if (Interface_Runtime_Diagnostics.Integer != 0)
+    {
+        Runtime_Diagnostics.Snapshots.Observe(V7_Now_Ms());
+    }
+    const auto* Diagnostic_Globals = *reinterpret_cast<Global_Variables_Structure**>(607726732);
+    if (Diagnostic_Globals && Prediction_Error_Window_Ready
+        && Diagnostic_Globals->Real_Time < Prediction_Error_Window_Real_Time) Prediction_Error_Reset_Window();
+    Prediction_Error_Classes = 0;
+    Prediction_Origin_Error_Snapshot_Size = -1.f;
 
 	void* Local_Player = *(void**)607867332;
     if (!Local_Player)
@@ -287,6 +378,8 @@ void __thiscall Redirected_Post_Network_Data_Received(void* Unknown_Parameter, _
 
 		Transfer_Data_Type(605218912)(&Predicton_Copy, nullptr, -1, (Prediction_Descriptor_Structure*)607768164);
         Prediction_Compare_Acknowledged = false;
+        if (Frame_Choice.Comparable)
+            Prediction_Origin_Note((*(Global_Variables_Structure**)607726732)->Real_Time, (Prediction_Error_Classes & 1u) != 0);
 
 		if (Interface_Statistics_Log.Integer == 1 && Frame_Choice.Comparable)
 		{
@@ -295,6 +388,7 @@ void __thiscall Redirected_Post_Network_Data_Received(void* Unknown_Parameter, _
 		else
 		{
 			Prediction_Error_Names_Size = 0;
+            Prediction_Error_Classes = 0;
 		}
 	}
 

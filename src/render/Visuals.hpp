@@ -6,6 +6,8 @@
 #include "Visuals_Math.hpp"
 #include "Menu_Theme.hpp"
 
+bool V7_Utility_Camera_State(bool& third);
+
 struct Visuals_Sound_Info_Structure
 {
 	__int32 Guid;
@@ -195,6 +197,86 @@ void Visuals_Draw_Player_Corners(const Midnight::Canvas& Ui, int Left, int Top, 
 	Ui.Draw_Fills(Corners, _countof(Corners));
 }
 
+// Full outlined box (ESP_Box 2): one accent pixel with a dark halo either side, in one batched fill.
+void Visuals_Draw_Player_Box(const Midnight::Canvas& Ui, int Left, int Top, int Right, int Bottom, Midnight::Color Accent)
+{
+	if (Right - Left < 4 || Bottom - Top < 4) return;
+	Midnight::Canvas::Int_Rect Shadows[] = {
+		{Left - 1, Top - 1, Right + 1, Top + 2}, {Left - 1, Bottom - 2, Right + 1, Bottom + 1},
+		{Left - 1, Top + 2, Left + 2, Bottom - 2}, {Right - 2, Top + 2, Right + 1, Bottom - 2}
+	};
+	Midnight::Canvas::Int_Rect Lines[] = {
+		{Left, Top, Right, Top + 1}, {Left, Bottom - 1, Right, Bottom},
+		{Left, Top + 1, Left + 1, Bottom - 1}, {Right - 1, Top + 1, Right, Bottom - 1}
+	};
+	Ui.Set_Fill_Color({9, 12, 18, Accent.A * 180 / 255});
+	Ui.Draw_Fills(Shadows, _countof(Shadows));
+	Ui.Set_Fill_Color(Accent);
+	Ui.Draw_Fills(Lines, _countof(Lines));
+}
+
+// UTF-8 player name to wide text, cut to what fits (a name longer than the buffer would otherwise fail whole).
+void Visuals_Log_Name(__int32 Player, wchar_t (&Out)[40])
+{
+	Out[0] = 0;
+	if (Player <= 0 || Player >= 65) return;
+	char Name[132]{};
+	Statistics_Get_Name(Player, Name);
+	Name[131] = 0;
+	int Bytes = static_cast<int>(strlen(Name));
+	while (Bytes > 0)
+	{
+		const int Written = MultiByteToWideChar(CP_UTF8, 0, Name, Bytes, Out, 39);
+		if (Written > 0) { Out[Written] = 0; return; }
+		--Bytes;
+	}
+	Out[0] = 0;
+}
+
+// Feeders for the on-screen event log (declared in Extended_Interface.hpp). Each one is a no-op with Event_Log 0, and
+// none of them touches the game: they only copy what the event handlers already read.
+static float Visuals_Log_Now()
+{
+	Global_Variables_Structure* Globals = *(Global_Variables_Structure**)607726732;
+	return Globals ? Globals->Real_Time : 0.f;
+}
+
+void Visuals_Log_Hit(__int8 Taken, __int32 Player, __int32 Damage, __int32 Hitgroup, __int32 Health)
+{
+	if (Interface_Event_Log.Integer == 0) return;
+	wchar_t Name[40];
+	Visuals_Log_Name(Player, Name);
+	Visuals_Log.Hit(Taken != 0, Player, Name, Damage, Hitgroup, Health, Visuals_Log_Now());
+}
+
+void Visuals_Log_Kill(__int32 Player)
+{
+	if (Interface_Event_Log.Integer == 0) return;
+	wchar_t Name[40];
+	Visuals_Log_Name(Player, Name);
+	Visuals_Log.Kill_By_Me(Player, Name, Visuals_Log_Now());
+}
+
+void Visuals_Log_Death(__int32 Player, __int8 Headshot)
+{
+	if (Interface_Event_Log.Integer == 0) return;
+	wchar_t Name[40];
+	Visuals_Log_Name(Player, Name);
+	Visuals_Log.Death(Player, Name, Headshot != 0, Visuals_Log_Now());
+}
+
+// Only misses are logged from the shot result: a hit is already on screen from its own player_hurt event, and an
+// UNKNOWN result (no feedback, or I died first) says nothing the player could act on.
+void Visuals_Log_Shot_Result(__int32 Target, const char* Result)
+{
+	if (Interface_Event_Log.Integer == 0) return;
+	char Reason[32];
+	if (!Visuals_Parse_Miss(Result, Reason)) return;
+	wchar_t Name[40];
+	Visuals_Log_Name(Target, Name);
+	Visuals_Log.Miss(Target, Name, Reason, Visuals_Log_Now());
+}
+
 inline __int32 Visuals_Highest_Entity(__int32 Fallback_Minimum)
 {
 	static void* Entity_List = nullptr;
@@ -271,6 +353,7 @@ void Visuals_Reset_All()
 	++Visuals_Global_Epoch;
 	__builtin_memset(Visuals_Bullet_Tracers, 0, sizeof(Visuals_Bullet_Tracers));
 	Visuals_Bullet_Tracer_Next = 0;
+	Visuals_Log.Reset();
 }
 
 inline __int32 Visuals_Grenade_Kind(__int32 Model_Index)
@@ -742,22 +825,46 @@ void Visuals_Draw_ESP_All()
 			if (Box_On_Screen)
 			{
 				const Midnight::Color Accent{Red, Green, Blue, Alpha};
-				Visuals_Draw_Player_Corners(Ui, X0, Y0, X1, Y1, Accent);
+				const int Box_Style = Visuals_Choice(Interface_ESP_Box.Integer, 2);
+				if (Box_Style == 1) Visuals_Draw_Player_Corners(Ui, X0, Y0, X1, Y1, Accent);
+				else if (Box_Style == 2) Visuals_Draw_Player_Box(Ui, X0, Y0, X1, Y1, Accent);
+
+				if (Interface_ESP_Snaplines.Integer != 0 && Bottom_Ok == 1)
+				{
+					// From the bottom centre of the screen to the player's feet
+					const __int32 From_X = Width / 2, From_Y = Height - 1;
+					(*Set_Color_Type(Method(0x2C)))(Surface, 0, 0, 0, Alpha * 150 / 255);
+					(*Draw_Line_Type(Method(0x3C)))(Surface, From_X + 1, From_Y + 1, Center_X + 1, Y1 + 1);
+					(*Set_Color_Type(Method(0x2C)))(Surface, Red, Green, Blue, Alpha * 170 / 255);
+					(*Draw_Line_Type(Method(0x3C)))(Surface, From_X, From_Y, Center_X, Y1);
+				}
 
 				const int Health = std::clamp(Player_Data->Health, 0, 100);
-				if (Health > 0)
+				const int Health_Style = Visuals_Choice(Interface_ESP_Health.Integer, 2);
+				if (Health > 0 && Health_Style != 0)
 				{
 					const int Bar_Height = (std::max)(1, Box_Height * Health / 100);
-					const auto Health_Color = Health > 55 ? Midnight::Color{119, 223, 171, Alpha}
-						: Health > 25 ? Midnight::Color{248, 204, 123, Alpha} : Midnight::Color{255, 129, 136, Alpha};
+					const Visuals_Rgb Tone = Visuals_Health_Color(Health);
+					const Midnight::Color Health_Color{Tone.R, Tone.G, Tone.B, Alpha};
 					Ui.Rect(X0 - 6, Y0 - 1, X0 - 1, Y1 + 1, {10, 14, 22, Alpha * 210 / 255});
 					Ui.Rect(X0 - 5, Y1 - Bar_Height, X0 - 2, Y1, Health_Color);
+
+					// The number rides the top of the bar, as in most CS:GO cheats, once the box is tall enough to hold it
+					if (Health_Style == 2 && Box_Height >= 22)
+					{
+						wchar_t Number_Text[8];
+						swprintf_s(Number_Text, L"%d", Health);
+						const int Number_Width = Ui.Width(Number_Text, 1);
+						const int Number_Y = std::clamp(Y1 - Bar_Height - 6, Y0, Y1 - 12);
+						Ui.Label(Number_Text, X0 - 9 - Number_Width, Number_Y + 1, {10, 14, 22, Alpha}, 1);
+						Ui.Label(Number_Text, X0 - 10 - Number_Width, Number_Y, {Tone.R, Tone.G, Tone.B, Alpha}, 1);
+					}
 				}
 
 				if (Has_Head == 1)
 				{
 					// Distance-gated Skeleton ESP reusing the already-computed Bones matrix (0 extra Setup_Bones).
-					if (Model.Header != 0)
+					if (Model.Header != 0 && Interface_ESP_Skeleton.Integer != 0)
 					{
 						const __int32 Num_Bones = *reinterpret_cast<const __int32*>(Model.Header + 0x9C);
 						const __int32 Bone_Offset = *reinterpret_cast<const __int32*>(Model.Header + 0xA0);
@@ -786,7 +893,7 @@ void Visuals_Draw_ESP_All()
 					}
 
 					float Head_Screen[2]{};
-					if (Visuals_World_To_Screen(Matrix, Head, Width, Height, Head_Screen) == 1)
+					if (Interface_ESP_Head_Dot.Integer != 0 && Visuals_World_To_Screen(Matrix, Head, Width, Height, Head_Screen) == 1)
 					{
 						(*Set_Color_Type(Method(0x2C)))(Surface, 0, 0, 0, 255);
 						(*Rectangle_Type(Method(0x30)))(Surface, (__int32)Head_Screen[0] - 2, (__int32)Head_Screen[1] - 2, (__int32)Head_Screen[0] + 3, (__int32)Head_Screen[1] + 3);
@@ -796,7 +903,7 @@ void Visuals_Draw_ESP_All()
 				}
 
 				// Enemy Status Flags (right of box)
-				if (Box_Height >= 18)
+				if (Box_Height >= 18 && Interface_ESP_Flags.Integer != 0)
 				{
 					__int32 Flag_Y = Y0;
 					const __int32 Flag_X = X1 + 4;
@@ -835,7 +942,7 @@ void Visuals_Draw_ESP_All()
 				Wide_Name[63] = 0;
 
 				const int Label_Center = std::clamp(Center_X, 0, Width);
-				if (Wide_Name[0] && Width >= 50 && Height >= 24 && Box_Height >= 12)
+				if (Interface_ESP_Name.Integer != 0 && Wide_Name[0] && Width >= 50 && Height >= 24 && Box_Height >= 12)
 				{
 					const int Name_Width = (std::min)({Ui.Width(Wide_Name), 146, Width - 24});
 					const int Name_X = std::clamp(Label_Center - (Name_Width + 16) / 2, 4, Width - Name_Width - 20);
@@ -845,7 +952,7 @@ void Visuals_Draw_ESP_All()
 					Ui.Label(Wide_Name, Name_X + 10, Name_Y + 1, {244, 247, 255, Alpha}, 0, Name_Width);
 				}
 
-				const bool Has_Weapon = Cache->Weapon.Name[0] != 0 && Box_Height >= 12;
+				const bool Has_Weapon = Interface_ESP_Weapon.Integer != 0 && Cache->Weapon.Name[0] != 0 && Box_Height >= 12;
 				const int Label_Y = std::clamp(Y1 + 4, 4, (std::max)(4, Height - (Has_Weapon ? 40 : 18)));
 				if (Has_Weapon) Visuals_Draw_Weapon_Badge(Ui, Cache->Weapon, Label_Center, Label_Y, Width, Alpha);
 
@@ -854,7 +961,7 @@ void Visuals_Draw_ESP_All()
 				if (Health > 0) swprintf_s(Info, L"%d HP  ·  %.0f m%ls", Health, Distance_Meters, Status);
 				else swprintf_s(Info, L"%.0f m%ls", Distance_Meters, Status);
 				const int Info_Width = (std::min)(Ui.Width(Info, 1), (std::max)(1, Width - 8));
-				if (Width >= 32 && Box_Height >= 10)
+				if (Interface_ESP_Info.Integer != 0 && Width >= 32 && Box_Height >= 10)
 				{
 					const int Info_X = std::clamp(Label_Center - Info_Width / 2, 4, Width - Info_Width - 4);
 					Ui.Label(Info, Info_X + 1, Label_Y + (Has_Weapon ? 22 : 1), {10, 14, 22, Alpha}, 1, Info_Width);
@@ -867,7 +974,7 @@ void Visuals_Draw_ESP_All()
 			}
 		}
 
-		if (!Center_On_Screen)
+		if (!Center_On_Screen && Interface_ESP_Offscreen.Integer != 0)
 		{
 			wchar_t Arrow_Label[24];
 			swprintf_s(Arrow_Label, L"%.0fm", Distance_Meters);
@@ -1056,7 +1163,7 @@ void Visuals_Draw_ESP_All()
 	// Bullet Tracers (2D DrawLine, clipped cleanly near eye)
 	for (const auto& Tracer : Visuals_Bullet_Tracers)
 	{
-		if (Tracer.Valid == 0) continue;
+		if (Tracer.Valid == 0 || Interface_Bullet_Tracers.Integer == 0) continue;
 		const float Age = Real_Time - Tracer.Time;
 		if (Age < 0.f || Age >= 1.1f) continue;
 		float S0[2]{}, S1[2]{};
@@ -1112,17 +1219,227 @@ void Visuals_Draw_ESP_All()
 
 		__int32 Ind_Y = (Height * 2) / 3 - 20;
 		const __int32 Ind_X = 20;
-		if (Fake_Duck_Last <= Real_Time && Real_Time - Fake_Duck_Last <= 2.f * Global_Variables->Interval_Per_Tick)
+		if (Interface_Indicators.Integer == 0 && Fake_Duck_Last <= Real_Time && Real_Time - Fake_Duck_Last <= 2.f * Global_Variables->Interval_Per_Tick)
 		{
 			Draw_Text_Left(L"FD", Ind_X, Ind_Y, 235, 165, 255, 255);
 			Ind_Y += 15;
 		}
-		if (V7_Shift.Mode > 0 && V7_Shift.Local_Ready)
+		if (Interface_Indicators.Integer == 0 && V7_Shift.Mode > 0 && V7_Shift.Local_Ready)
 		{
 			wchar_t Shift_Buf[24];
 			if (V7_Shift.Armed) swprintf_s(Shift_Buf, L"DT %d", V7_Shift.Charge);
 			else swprintf_s(Shift_Buf, L"DT %d/%d", V7_Shift.Charge, V7_Shift.Target());
 			Draw_Text_Left(Shift_Buf, Ind_X, Ind_Y, V7_Shift.Armed ? 115 : 200, V7_Shift.Armed ? 245 : 210, V7_Shift.Armed ? 145 : 225, 255);
 		}
+	}
+}
+
+// ---- r12.8 overlays: the event log (top left) and the local indicators (left, below centre) ----------------------------
+// Both are drawn from Paint_Traverse with their own switches, so they work with ESP off, while dead (the log) and in the
+// main menu. Everything they show comes from Visuals_Overlay.hpp, which the offline tests cover.
+
+static void Visuals_Draw_Event_Log(const Midnight::Canvas& Ui, int Width, float Real_Time)
+{
+	if (Width < 240) return;
+	const float Duration = std::clamp(Interface_Event_Log_Time.Floating_Point, 1.f, 20.f);
+	const Visuals_Log_Entry* Shown[Visuals_Event_Log::Capacity];
+	const int Count = Visuals_Log.Collect(Real_Time, Duration, 8, Shown);
+	int Y = 14;
+	for (int Index = 0; Index < Count; ++Index)
+	{
+		const Visuals_Log_Entry& Entry = *Shown[Index];
+		const float Age = Real_Time - Entry.Time;
+		const int Alpha = Visuals_Event_Log::Alpha(Age, Duration);
+		if (Alpha <= 0) continue;
+		const int Slide = Age < .18f ? static_cast<int>((1.f - Age / .18f) * 28.f) : 0;
+		const Visuals_Rgb Tone = Visuals_Log_Color(Entry.Kind);
+		const int Text_Width = (std::min)(Ui.Width(Entry.Text, 0), Width / 2);
+		const int X = 12 - Slide;
+		Ui.Round(X, Y, X + Text_Width + 26, Y + 22, 5, {13, 17, 26, Alpha * 226 / 255});
+		Ui.Rect(X + 5, Y + 5, X + 7, Y + 17, {Tone.R, Tone.G, Tone.B, Alpha});
+		Ui.Label(Entry.Text, X + 14, Y + 3, {244, 247, 255, Alpha}, 0, Text_Width);
+		Y += 26;
+	}
+}
+
+static void Visuals_Draw_Indicators(const Midnight::Canvas& Ui, int Width, int Height, void* Local_Player,
+	const Global_Variables_Structure& Globals)
+{
+	if (Width < 240 || Height < 240) return;
+	const unsigned __int32 Base = reinterpret_cast<unsigned __int32>(Local_Player);
+
+	Visuals_Indicator_Input Input;
+	Input.Alive = *reinterpret_cast<const __int8*>(Base + 135) == 0;
+	if (!Input.Alive) return;
+
+	const float* Velocity = reinterpret_cast<const float*>(Base + 224);
+	Input.Speed = __builtin_hypotf(Velocity[0], Velocity[1]);
+	Input.Choked = Statistics_Last_Send_Choked;
+	Input.Maximum_Choke = Interface_Maximum_Choked_Commands.Integer;
+	Input.Send_Distance = Statistics_Last_Send_Distance;
+
+	void* Network_Channel = *(void**)540608912;
+	if (Network_Channel != nullptr)
+	{
+		using Get_Latency_Type = float(__thiscall*)(void* Network_Channel, __int32 Type);
+		Input.Ping_Milliseconds = Get_Latency_Type(537919008)(Network_Channel, 0) * 1000.f;
+	}
+
+	Input.Fake_Duck = Fake_Duck_Last <= Globals.Real_Time && Globals.Real_Time - Fake_Duck_Last <= 2.f * Globals.Interval_Per_Tick;
+	Input.Shift_Active = V7_Shift.Mode > 0 && V7_Shift.Local_Ready;
+	Input.Shift_Charge = V7_Shift.Charge;
+	Input.Shift_Target = V7_Shift.Armed ? V7_Shift.Charge : V7_Shift.Target();
+	Input.Clone_Active = Interface_Fake_Clone.Integer != 0 && Fake_Clone_Visual.Valid;
+	Input.Clone_Desync_Gap = Fake_Clone_Visual.Desync_Gap;
+	Input.Clone_Origin_Separation = Fake_Clone_Visual.Origin_Separation;
+	Input.Clone_Pitch_Up = Fake_Clone_Visual.Real_Pitch < -45.f;
+
+	const Visuals_Indicator_List List = Visuals_Build_Indicators(Input);
+	constexpr int Row_Width = 132, Row_Height = 24, Row_Gap = 4;
+	const int X = 16;
+	int Y = Height / 2 + Height / 10;
+	for (int Index = 0; Index < List.Count; ++Index)
+	{
+		const Visuals_Indicator_Row& Row = List.Rows[Index];
+		const Visuals_Rgb Tone = Visuals_Tone_Color(Row.Tone);
+		Ui.Round(X, Y, X + Row_Width, Y + Row_Height, 5, {13, 17, 26, 224});
+		Ui.Rect(X + 5, Y + 5, X + 7, Y + Row_Height - 5, {Tone.R, Tone.G, Tone.B, 255});
+		Ui.Label(Row.Label, X + 13, Y + 5, Midnight::Muted, 1);
+		const int Value_Width = (std::min)(Ui.Width(Row.Value, 0), Row_Width - 60);
+		Ui.Label(Row.Value, X + Row_Width - 9 - Value_Width, Y + 3, {Tone.R, Tone.G, Tone.B, 255}, 0, Value_Width);
+		if (Row.Fraction >= 0.f)
+		{
+			const int Fill = static_cast<int>((Row_Width - 16) * std::clamp(Row.Fraction, 0.f, 1.f));
+			Ui.Rect(X + 8, Y + Row_Height - 4, X + Row_Width - 8, Y + Row_Height - 2, {49, 56, 77, 200});
+			if (Fill > 0) Ui.Rect(X + 8, Y + Row_Height - 4, X + 8 + Fill, Y + Row_Height - 2, {Tone.R, Tone.G, Tone.B, 255});
+		}
+		Y += Row_Height + Row_Gap;
+	}
+}
+
+static void Visuals_Draw_Fake_Clone(const Midnight::Canvas& Ui, int Width, int Height, void* Local_Player)
+{
+	if (Interface_Fake_Clone_Visual.Integer == 0 || !Local_Player || !Fake_Clone_Visual.Valid) return;
+	if (*reinterpret_cast<const __int8*>(reinterpret_cast<unsigned __int32>(Local_Player) + 135) != 0) return;
+
+	bool Third_Person = false;
+	if (!V7_Utility_Camera_State(Third_Person) || !Third_Person) return;
+
+	void* Engine = (void*)540435380;
+	using World_To_Screen_Matrix_Type = float*(__thiscall**)(void* Engine);
+	float* Matrix = (*World_To_Screen_Matrix_Type(*(unsigned __int32*)Engine + 38 * 4))(Engine);
+	if (Matrix == nullptr) return;
+
+	void* Surface = Ui.Surface;
+	auto Method = [&](unsigned __int32 Offset) -> unsigned __int32 { return *(unsigned __int32*)Surface + Offset; };
+	using Set_Color_Type = void(__thiscall**)(void* Surface, __int32 R, __int32 G, __int32 B, __int32 A);
+	using Draw_Line_Type = void(__thiscall**)(void* Surface, __int32 X0, __int32 Y0, __int32 X1, __int32 Y1);
+
+	auto Draw_Segment_3D = [&](const float* A, const float* B, __int32 R, __int32 G, __int32 B_Col, __int32 Alpha)
+	{
+		float S0[2]{}, S1[2]{};
+		if (!Visuals_Clip_Segment_Screen(Matrix, A, B, Width, Height, S0, S1)) return;
+		(*Set_Color_Type(Method(0x2C)))(Surface, 8, 12, 20, Alpha * 170 / 255);
+		(*Draw_Line_Type(Method(0x3C)))(Surface, (__int32)S0[0] + 1, (__int32)S0[1] + 1, (__int32)S1[0] + 1, (__int32)S1[1] + 1);
+		(*Set_Color_Type(Method(0x2C)))(Surface, R, G, B_Col, Alpha);
+		(*Draw_Line_Type(Method(0x3C)))(Surface, (__int32)S0[0], (__int32)S0[1], (__int32)S1[0], (__int32)S1[1]);
+	};
+
+	Fake_Clone_Skeleton_3D Clone_Skel;
+	Fake_Clone_Skeleton_3D::Build(Fake_Clone_Visual.Clone_Origin, Fake_Clone_Visual.Clone_Feet_Yaw,
+		Fake_Clone_Visual.Clone_Eye_Yaw, Fake_Clone_Visual.Clone_Pitch, Fake_Clone_Visual.Clone_Duck, Clone_Skel);
+
+	for (const auto& Seg : Fake_Clone_Segments)
+		Draw_Segment_3D(Clone_Skel.Joints[Seg[0]], Clone_Skel.Joints[Seg[1]], 85, 215, 255, 230);
+	for (const auto& Edge : Fake_Clone_Box_Edges)
+		Draw_Segment_3D(Clone_Skel.Head_Box[Edge[0]], Clone_Skel.Head_Box[Edge[1]], 195, 130, 255, 245);
+
+	if (Fake_Clone_Visual.Origin_Separation >= 4.f)
+	{
+		const float Clone_Center[3] = { Fake_Clone_Visual.Clone_Origin[0], Fake_Clone_Visual.Clone_Origin[1], Fake_Clone_Visual.Clone_Origin[2] + 32.f };
+		const float Real_Center[3] = { Fake_Clone_Visual.Real_Origin[0], Fake_Clone_Visual.Real_Origin[1], Fake_Clone_Visual.Real_Origin[2] + 32.f };
+		Draw_Segment_3D(Clone_Center, Real_Center, 90, 215, 255, 145);
+	}
+
+	float Clone_Head_Screen[2]{};
+	const float Clone_Tag_World[3] = { Clone_Skel.Joints[3][0], Clone_Skel.Joints[3][1], Clone_Skel.Joints[3][2] + 10.f };
+	if (Visuals_World_To_Screen(Matrix, Clone_Tag_World, Width, Height, Clone_Head_Screen) == 1)
+	{
+		wchar_t Clone_Tag[32];
+		if (Fake_Clone_Visual.Origin_Separation > 64.f)
+			swprintf_s(Clone_Tag, L"CLONE +%.0fu", Fake_Clone_Visual.Origin_Separation);
+		else
+			swprintf_s(Clone_Tag, L"CLONE %.0f\u00B0", Fake_Clone_Visual.Desync_Gap);
+		const int Tag_W = Ui.Width(Clone_Tag, 1);
+		const int Tx = std::clamp(static_cast<int>(Clone_Head_Screen[0]) - Tag_W / 2, 4, Width - Tag_W - 12);
+		const int Ty = std::clamp(static_cast<int>(Clone_Head_Screen[1]) - 14, 4, Height - 20);
+		Ui.Round(Tx - 4, Ty - 1, Tx + Tag_W + 4, Ty + 15, 4, {13, 17, 26, 220});
+		Ui.Label(Clone_Tag, Tx, Ty, {115, 225, 255, 255}, 1);
+	}
+
+	if (Interface_Fake_Clone_Visual.Integer >= 2)
+	{
+		Fake_Clone_Skeleton_3D Real_Skel;
+		Fake_Clone_Skeleton_3D::Build(Fake_Clone_Visual.Real_Origin, Fake_Clone_Visual.Real_Feet_Yaw,
+			Fake_Clone_Visual.Real_Eye_Yaw, Fake_Clone_Visual.Real_Pitch, Fake_Clone_Visual.Real_Duck, Real_Skel);
+		Draw_Segment_3D(Real_Skel.Joints[2], Real_Skel.Joints[3], 120, 245, 155, 235);
+		for (const auto& Edge : Fake_Clone_Box_Edges)
+			Draw_Segment_3D(Real_Skel.Head_Box[Edge[0]], Real_Skel.Head_Box[Edge[1]], 120, 245, 155, 250);
+
+		float Real_Head_Screen[2]{};
+		const float Real_Tag_World[3] = { Real_Skel.Joints[3][0], Real_Skel.Joints[3][1], Real_Skel.Joints[3][2] + 9.f };
+		if (Visuals_World_To_Screen(Matrix, Real_Tag_World, Width, Height, Real_Head_Screen) == 1)
+		{
+			const wchar_t* Real_Tag = Fake_Clone_Visual.Real_Pitch < -45.f ? L"REAL UP" : (Fake_Clone_Visual.Real_Pitch > 45.f ? L"REAL DN" : L"REAL");
+			const int Tag_W = Ui.Width(Real_Tag, 1);
+			const int Tx = std::clamp(static_cast<int>(Real_Head_Screen[0]) - Tag_W / 2, 4, Width - Tag_W - 12);
+			const int Ty = std::clamp(static_cast<int>(Real_Head_Screen[1]) - 14, 4, Height - 20);
+			Ui.Label(Real_Tag, Tx + 1, Ty + 1, {8, 12, 20, 220}, 1);
+			Ui.Label(Real_Tag, Tx, Ty, {120, 245, 155, 255}, 1);
+		}
+	}
+}
+
+void Visuals_Draw_Overlays()
+{
+	if (Interface_Event_Log.Integer == 0 && Interface_Indicators.Integer == 0 && Interface_Fake_Clone_Visual.Integer == 0)
+	{
+		return;
+	}
+
+	Global_Variables_Structure* Global_Variables = *(Global_Variables_Structure**)607726732;
+	if (Global_Variables == nullptr)
+	{
+		return;
+	}
+
+	using Get_Screen_Size_Type = __int32(__cdecl*)(__int32* Width, __int32* Height);
+	__int32 Width = 0;
+	__int32 Height = 0;
+	Get_Screen_Size_Type(605442480)(&Width, &Height);
+	if (Width <= 0 || Height <= 0)
+	{
+		return;
+	}
+
+	const Midnight::Canvas Ui;
+	if (!Ui.Surface)
+	{
+		return;
+	}
+
+	if (Interface_Event_Log.Integer != 0)
+	{
+		Visuals_Draw_Event_Log(Ui, Width, Global_Variables->Real_Time);
+	}
+
+	void* Local_Player = *(void**)607867332;
+	if (Interface_Fake_Clone_Visual.Integer != 0 && Local_Player != nullptr)
+	{
+		Visuals_Draw_Fake_Clone(Ui, Width, Height, Local_Player);
+	}
+	if (Interface_Indicators.Integer != 0 && Local_Player != nullptr)
+	{
+		Visuals_Draw_Indicators(Ui, Width, Height, Local_Player, *Global_Variables);
 	}
 }

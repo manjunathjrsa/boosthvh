@@ -1,4 +1,6 @@
 #pragma once
+#include <cmath>
+#include "../aim/Combat_Angles.hpp"
 
 // r12.4 (Shot_Break_Hold): engine-free decision whether to hold the trigger for a few commands so that the packet that
 // carries my shot also breaks lag compensation (Copy_Command.hpp; tests/shot_break_hold.cpp).
@@ -13,7 +15,7 @@
 // origin before this command. Origin and Velocity: after this command ran in prediction. The forced send after a shot
 // fired on this command carries my origin one command later.
 inline int Shot_Break_Hold_Ticks(const float* Reference, const float* Origin, const float* Velocity, float Interval,
-    int Choked, int Planned_Choke, int Maximum_Hold)
+    int Choked, int Planned_Choke, int Maximum_Hold, float Turn = 0.f)
 {
     if (Maximum_Hold <= 0 || Interval <= 0.f) return 0;
 
@@ -21,11 +23,24 @@ inline int Shot_Break_Hold_Ticks(const float* Reference, const float* Origin, co
     {
         const float Ahead = Interval * static_cast<float>(Hold + 1);
 
+        float Predicted[3] = {Origin[0] + Velocity[0]*Ahead, Origin[1] + Velocity[1]*Ahead, Origin[2] + Velocity[2]*Ahead};
+        if (Combat_Angle_Finite(Turn) && std::fabs(Turn) > .0001f)
+        {
+            Predicted[0] = Origin[0]; Predicted[1] = Origin[1];
+            float x = Velocity[0], y = Velocity[1];
+            const float cosine = std::cos(Turn*Interval), sine = std::sin(Turn*Interval);
+            for (int tick = 0; tick <= Hold; ++tick)
+            {
+                const float next_x = x*cosine-y*sine;
+                y = x*sine+y*cosine; x = next_x;
+                Predicted[0] += x*Interval; Predicted[1] += y*Interval;
+            }
+        }
         float Squared = 0.f;
 
         for (int Axis = 0; Axis != 3; ++Axis)
         {
-            const float Delta = Origin[Axis] + Velocity[Axis] * Ahead - Reference[Axis];
+            const float Delta = Predicted[Axis] - Reference[Axis];
 
             Squared += Delta * Delta;
         }

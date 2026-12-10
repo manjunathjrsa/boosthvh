@@ -106,5 +106,29 @@ int main()
         assert(Resolver_Freestand_Cold_Prior(Cand_Left, Enemy_Center, Left_Dir, 1, 0.f) > 0.f);
         assert(Resolver_Freestand_Cold_Prior(Cand_Right, Enemy_Center, Left_Dir, 1, 0.f) == 0.f);
     }
+    // Phase 2 Fake-Pitch families: keep real pitches (<= 90.5) strict while bucketing jittered fake pitches
+    {
+        assert(Pitch_Fake_Family(89.f) == 0 && Pitch_Fake_Family(271.f) == 0);
+        assert(!Pitch_Family_Matches(88.99f, 89.60f));
+        assert(Pitch_Fake_Family(91.f) == 1 && Pitch_Fake_Family(175.f) == 1);
+        assert(Pitch_Family_Matches(91.f, 175.f));
+        assert(Pitch_Fake_Family(179.91f) == 2 && Pitch_Fake_Family(180.09f) == 2);
+        assert(Pitch_Family_Matches(179.91f, 180.09f));
+        assert(!Pitch_Family_Matches(179.91f, 181.14f));
+        assert(Pitch_Fake_Family(181.14f) == 3 && Pitch_Fake_Family(189.76f) == 3);
+        assert(Pitch_Family_Matches(181.14f, 189.76f));
+        assert(!Pitch_Family_Matches(std::nanf(""), 181.14f));
+    }
+    // Phase 4 / Audit: Anti_Aim_Roll_Value finite check and bounds under /fp:fast
+    {
+        unsigned int inf_bits = 0x7f800000u;
+        float inf_value = 0.f;
+        std::memcpy(&inf_value, &inf_bits, sizeof(inf_value));
+        assert(Anti_Aim_Roll_Value(std::nanf("")) == 0.f);
+        assert(Anti_Aim_Roll_Value(inf_value) == 0.f);
+        assert(Anti_Aim_Roll_Value(60.f) == 45.f);
+        assert(Anti_Aim_Roll_Value(-60.f) == -45.f);
+        assert(Anti_Aim_Roll_Value(25.f) == 25.f);
+    }
     std::puts("Combat angle regressions passed");
 }

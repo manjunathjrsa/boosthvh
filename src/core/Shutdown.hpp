@@ -18,6 +18,9 @@ void __thiscall Redirected_Shutdown(void* Unknown_Parameter, char* Reason)
 	// Disconnect (also on quit): the log is flushed once a second, write out the rest
 
 	Statistics_Flush();
+    Runtime_Diagnostics_Reset();
+    Statistics_Perf_Reset_Window();
+    Prediction_Error_Reset_Window();
 
 	// Resolver memory by player name, for the next session (Bruteforce.hpp)
 

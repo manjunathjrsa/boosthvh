@@ -74,6 +74,7 @@ struct Motion_Arc
     int Count = 0;
     bool Ready = false;
     bool Dirty = false;
+    int Fit_Count = 0;
     float Velocity[2]{}, Turn = 0.f, Radius = 0.f;
     float Radial_Error = 0.f, Phase_Error = 0.f;
 
@@ -82,12 +83,33 @@ struct Motion_Arc
         Count = 0;
         Ready = false;
         Dirty = false;
+        Fit_Count = 0;
     }
 
     void Prepare()
     {
         if (!Dirty) return;
         Ready = Fit();
+        Fit_Count = Ready ? Count : 0;
+        // Preserve a valid full-window fit exactly. After a turn change, try
+        // progressively shorter recent windows with the same physical gates.
+        if (!Ready)
+            for (int samples = Count - 1; samples >= 5; --samples)
+            {
+                Motion_Arc recent = *this;
+                recent.Count = samples;
+                for (int i = 0; i < samples; ++i)
+                {
+                    recent.Times[i] = Times[Count - samples + i];
+                    for (int axis = 0; axis < 2; ++axis)
+                        recent.Positions[i][axis] = Positions[Count - samples + i][axis];
+                }
+                if (!recent.Fit()) continue;
+                Velocity[0] = recent.Velocity[0]; Velocity[1] = recent.Velocity[1];
+                Turn = recent.Turn; Radius = recent.Radius;
+                Radial_Error = recent.Radial_Error; Phase_Error = recent.Phase_Error;
+                Ready = true; Fit_Count = samples; break;
+            }
         Dirty = false;
     }
 

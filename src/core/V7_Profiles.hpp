@@ -19,8 +19,11 @@ bool V7_Profile_Path(wchar_t* path, size_t capacity)
     return swprintf_s(path, capacity, L"%ls\\%hs.ini", profiles, V7_Profile_Name) >= 0;
 }
 
+void Menu_Update_Bindings();
+
 void V7_Save_Profile()
 {
+    Menu_Update_Bindings();
     wchar_t path[MAX_PATH];
     if (!V7_Profile_Path(path, MAX_PATH)) { strcpy_s(V7_Profile_Status, "Invalid profile name or folder"); return; }
 
@@ -67,6 +70,7 @@ void V7_Save_Profile()
 
 void V7_Load_Profile()
 {
+    Menu_Update_Bindings();
     wchar_t path[MAX_PATH];
     if (!V7_Profile_Path(path, MAX_PATH) || GetPrivateProfileIntW(L"Metadata", L"Version", 0, path) != 1)
     { strcpy_s(V7_Profile_Status, "Profile missing or unsupported version"); return; }

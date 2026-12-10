@@ -1,6 +1,8 @@
 #include "Defense_History.hpp"
 #include "Anti_Aim_Classic.hpp"
 #include "Classic_Pitch_Defense.hpp"
+#include "Classic_Global_Defense.hpp"
+#include "Hybrid_Defense.hpp"
 
 __int32 Anti_Bruteforce_Angles_Count;
 
@@ -110,33 +112,39 @@ unsigned __int32 Choke_Random_U32()
 	return (unsigned __int32)((State * 2685821657736338717ull) >> 32);
 }
 
+// At most 32 angles: with Fake_Pitch that is 64 states, the most the learner holds (Anti_Aim_Maximum_States). Fixed storage,
+// so a long list can't fail an allocation or leave the pointer null, and a reader never sees a block being resized.
+
+constexpr __int32 Anti_Bruteforce_Maximum_Angles = 32;
+
+float Anti_Bruteforce_Angle_Storage[Anti_Bruteforce_Maximum_Angles] = { 90.f };
+
 void Anti_Bruteforce_Set_Angles(Interface_Structure* Interface)
 {
-	Anti_Bruteforce_Angles_Count = 1;
+	float Parsed[Anti_Bruteforce_Maximum_Angles];
 
-	Anti_Bruteforce_Angles = (float*)__builtin_realloc(Anti_Bruteforce_Angles, Anti_Bruteforce_Angles_Count * sizeof(float));
+	__int32 Parsed_Count = 1;
 
-	Anti_Bruteforce_Angles[Anti_Bruteforce_Angles_Count - 1] = atof(Interface->String);
+	Parsed[0] = (float)atof(Interface->String);
 
-	char* String = __builtin_strchr(Interface->String, ',');
+	const char* String = __builtin_strchr(Interface->String, ',');
 
-	Set_Anti_Bruteforce_Angles_Label:
+	while (String != nullptr && Parsed_Count < Anti_Bruteforce_Maximum_Angles)
 	{
-		if (String != nullptr)
-		{
-			Anti_Bruteforce_Angles_Count += 1;
+		String += 1;
 
-			Anti_Bruteforce_Angles = (float*)__builtin_realloc(Anti_Bruteforce_Angles, Anti_Bruteforce_Angles_Count * sizeof(float));
+		Parsed[Parsed_Count] = (float)atof(String);
 
-			String = (char*)((unsigned __int32)String + 1);
+		Parsed_Count += 1;
 
-			Anti_Bruteforce_Angles[Anti_Bruteforce_Angles_Count - 1] = atof(String);
-
-			String = __builtin_strchr(String, ',');
-
-			goto Set_Anti_Bruteforce_Angles_Label;
-		}
+		String = __builtin_strchr(String, ',');
 	}
+
+	__builtin_memcpy(Anti_Bruteforce_Angle_Storage, Parsed, Parsed_Count * sizeof(float));
+
+	Anti_Bruteforce_Angles = Anti_Bruteforce_Angle_Storage;
+
+	Anti_Bruteforce_Angles_Count = Parsed_Count;
 
 	Anti_Bruteforce_Index = 0;
 
@@ -164,6 +172,11 @@ __int8 Anti_Bruteforce_Real_Pitch_Up()
 
 void Anti_Bruteforce_Switch()
 {
+	if (Anti_Bruteforce_Angles == nullptr || Anti_Bruteforce_Angles_Count <= 0)
+	{
+		return;
+	}
+
 	Anti_Bruteforce_Index = (Anti_Bruteforce_Index + 1) % Anti_Bruteforce_Angles_Count;
 
 	if (Anti_Bruteforce_Index == 0)
@@ -581,6 +594,119 @@ __int32 Anti_Aim_Classic_Flips;
 
 Classic_Side_Learner Anti_Aim_Classic_Sides;
 
+// r12.9.16: the side used against each shooter (Anti_Aim_Classic_Flip 2). Up to r12.9.15 the learner kept head rates per
+// shooter but applied one shared side, so any shooter's head hit moved it for everyone: on 7 December (15:33) petryk's
+// kills kept putting me back on the side NIGHT1717 had just killed me on (15:39:36 NIGHT -> -1, 15:40:06 petryk -> +1,
+// 15:40:40 NIGHT -> -1), and 101 of NIGHT1717's 109 shots met +1. Now a head hit changes only the shooter's own side,
+// and the side faced is the faced enemy's. 0: no head hit from him yet, the start side.
+
+float Anti_Aim_Classic_Shooter_Side[65];
+
+inline float Anti_Aim_Classic_Side_For(__int32 Shooter)
+{
+	if (Shooter <= 0 || Shooter >= 65)
+	{
+		return Anti_Aim_Classic_Side;
+	}
+
+	return Anti_Aim_Classic_Shooter_Side[Shooter] != 0.f ? Anti_Aim_Classic_Shooter_Side[Shooter] : -1.f;
+}
+
+// r12.9.16: the classic fakelag's extra commands past the 64-unit break, learned per shooter (Fakelag.hpp).
+// Every extra command is more time the server keeps me on one spot: of 7,373 enemy shots at me in the air with lag
+// compensation broken, groups sent on the first command past 64 units were hit on 15.3% and in the head on 3.1%,
+// groups with extra commands 17.9-19.2% and 4.0%. But a fixed send on the first command past 64 units gives every
+// group the same length at a given speed, and a cheat that learns that rhythm (tiktok, r8: 10 head hits in 19 shots)
+// beats it. So each shooter starts at 0 extra; a head hit from him while my lag compensation was broken (he found
+// my spot between packets) raises his level by one, up to Anti_Aim_Classic_Jitter, and each group facing him draws
+// 0..level extra commands. 40 of his shots in a row without a head hit lower it by one again.
+
+unsigned __int8 Anti_Aim_Classic_Shooter_Jitter[65];
+
+unsigned __int16 Anti_Aim_Classic_Jitter_Quiet[65];
+
+inline __int32 Anti_Aim_Classic_Jitter_For(__int32 Shooter)
+{
+	const __int32 Cap = std::clamp(Interface_Anti_Aim_Classic_Jitter.Integer, 0, 6);
+
+	if (Shooter <= 0 || Shooter >= 65)
+	{
+		return 0;
+	}
+
+	return (std::min)((__int32)Anti_Aim_Classic_Shooter_Jitter[Shooter], Cap);
+}
+
+void Statistics_Log(const char* Format, ...);
+
+inline void Anti_Aim_Classic_Jitter_Observe(__int32 Shooter, bool Head, bool Broken)
+{
+	if (Shooter <= 0 || Shooter >= 65)
+	{
+		return;
+	}
+
+	const __int32 Cap = std::clamp(Interface_Anti_Aim_Classic_Jitter.Integer, 0, 6);
+
+	unsigned __int8& Level = Anti_Aim_Classic_Shooter_Jitter[Shooter];
+
+	unsigned __int16& Quiet = Anti_Aim_Classic_Jitter_Quiet[Shooter];
+
+	if (Head)
+	{
+		Quiet = 0;
+
+		if (Broken && Level < Cap)
+		{
+			Level += 1;
+
+			Statistics_Log("AA CLASSIC JITTER -> #%d head hit on me between my packets | his extra commands now 0-%d", Shooter, (__int32)Level);
+		}
+
+		return;
+	}
+
+	Quiet += 1;
+
+	if (Quiet >= 40 && Level > 0)
+	{
+		Level -= 1;
+
+		Quiet = 0;
+
+		Statistics_Log("AA CLASSIC JITTER -> #%d 40 shots without a head hit | his extra commands now 0-%d", Shooter, (__int32)Level);
+	}
+}
+
+inline void Anti_Aim_Classic_Reset_Shooter_Side(__int32 Shooter)
+{
+	if (Shooter > 0 && Shooter < 65)
+	{
+		Anti_Aim_Classic_Shooter_Side[Shooter] = 0.f;
+
+		Anti_Aim_Classic_Shooter_Jitter[Shooter] = 0;
+
+		Anti_Aim_Classic_Jitter_Quiet[Shooter] = 0;
+	}
+}
+Classic_Global_Defense_Policy Anti_Aim_Global_Defense;
+Hybrid_Defense_Policy Anti_Aim_Hybrid;
+int Classic_Active_Enemies = 0;
+float Classic_Hybrid_Weight = 0.f;
+Classic_Global_Packet Classic_Input_Packet;
+unsigned Classic_Planned_Packet = 0, Classic_Group_Phase = 0;
+// r12.9.12: the shared global defense (r12.7.1-r12.9.11) is retired and the classic anti-aim is r11's again: one side
+// per shooter, changed only after he hits my head and only if his record on the other side is no worse
+// (Classic_Side_Learner), and fake-up pitch per shooter, switched to down after 2 head hits in his last 10 shots on it
+// (Classic_Pitch_Learner). The global layer redrew side and pitch at random every packet group. Against the same
+// opponent (darkniger) r10-r11 took a head hit on 29 of his 1,043 logged shots (2.8%) and r12.8-r12.9.10 on 52 of 628
+// (8.3%); over all opponents the head share of hits went from 25.6% to 41.0% (docs/AA_R12_9_12.md). The settings
+// (Classic_Global_*) still load from old profiles and do nothing; this returns false so every caller takes the r11 path.
+bool Classic_Global_Defense_Enabled()
+{
+    return false;
+}
+
 // r11 (Classic_Pitch_Learner): up or down per shooter (Anti_Aim_Classic.hpp); the enemy the classic anti-aim faces
 // (Copy_Command.hpp, 0 when it faces the view) and whether the last anti-aim command sent the down pitch
 
@@ -595,18 +721,20 @@ __int32 Classic_Pitch_Switches;
 
 // r12: per-packet-group latched classic state (drawn once at Choked_Commands == 0 so choked & sent commands match)
 float Classic_Group_Side = -1.f;
+float Classic_Group_Sent_Offset = -135.f;
 float Classic_Group_Yaw_Jitter = 0.f;
 float Classic_Choked_Desync_Side = -1.f;
 float Classic_Choked_Desync_Mag = 90.f;
 bool Classic_Post_Shot_Flip = false;
 bool Classic_Group_Pitch_Down = false;
+float Classic_Group_Pitch_Value = -180.0055f;
 bool Classic_Group_Pitch_Defended = false;
 bool Classic_Group_Intact = false;
 __int32 Classic_Group_Choked_Commands = 0;
 
 inline float Anti_Aim_Classic_Effective_Side();
 
-void Classic_Group_Begin(__int32 Target, float Speed, float Interval, __int32 Maximum_Choke, bool Force_New, int Movement)
+void Classic_Group_Begin(__int32 Target, float Speed, float Interval, __int32 Maximum_Choke, bool Force_New, int Movement, int Cover_Side = 0)
 {
 	const int Max_Cap = std::clamp(Maximum_Choke, 0, 21);
 	const bool Intact = Interval <= 0.f || Interval > 0.1f || Speed * Interval * static_cast<float>(Max_Cap + 1) <= 64.f;
@@ -616,69 +744,127 @@ void Classic_Group_Begin(__int32 Target, float Speed, float Interval, __int32 Ma
 	{
 		Classic_Group_Pitch_Defended = false;
 		Classic_Group_Choked_Commands = 0;
+        if (Classic_Global_Defense_Enabled() && Interface_Classic_Global_Joint.Integer != 0
+            && Interface_Anti_Aim_Classic_Flip.Integer != 0 && Interface_Classic_Fake_Up.Integer >= 1)
+        {
+            float shared[4],personal[4]{};
+            Anti_Aim_Global_Defense.Joint_Probabilities(Movement,shared,Interface_Classic_Global_Pitch_Recovery.Integer!=0);
+            const float now=(*(Global_Variables_Structure**)607726732)->Real_Time;
+            Classic_Hybrid_Weight=Interface_AA_Adaptation_Mode.Integer!=0
+                ? Anti_Aim_Hybrid.Probabilities(Target,Target>0 && Target<65 ? V7_Combat_Generation[Target]:0,
+                    Movement,Classic_Active_Enemies,now,shared,personal):0.f;
+            const auto choice=Hybrid_Defense_Policy::Draw(
+                Interface_AA_Adaptation_Mode.Integer==2 && Classic_Hybrid_Weight>0.f ? personal:shared,Anti_Aim_Random_U32());
+            Anti_Aim_Global_Defense.Consume_Recovery(Movement);
+            Anti_Aim_Random_U32(); // Preserve the old side/pitch/phase RNG cadence.
+            Classic_Group_Side = choice.Side;
+            Classic_Group_Pitch_Down = choice.Down;
+            Classic_Group_Pitch_Defended = true;
+            Classic_Group_Phase = Anti_Aim_Random_U32() & 1u;
+            Classic_Post_Shot_Flip = false;
+            return;
+        }
 
 		// Keep Sent_Yaw steady on the learned slow side so random group flips never leak over m_angEyeAngles.y.
-		Classic_Group_Side = Interface_Anti_Aim_Classic_Flip.Integer == 0 ? 1.f : Anti_Aim_Classic_Side;
+		Classic_Group_Side = Interface_Anti_Aim_Classic_Flip.Integer == 0 ? 1.f
+            : Classic_Global_Defense_Enabled() ? Anti_Aim_Global_Defense.Choose_Side(Movement, Anti_Aim_Random_U32(), false)
+            : Interface_Anti_Aim_Classic_Flip.Integer == 2 ? Anti_Aim_Classic_Side_For(Target)
+            : Anti_Aim_Classic_Side;
+        Classic_Group_Sent_Offset = Classic_Group_Side * Interface_Angle_Y.Floating_Point;
 
-		// Randomize choked Feet_Yaw side & magnitude independently per group (both intact lagcomp and fast movement)
-		// to maximize Pose_Break spine/head/chest rotation against smart resolvers.
-		const float Prev_Choked_Side = Classic_Choked_Desync_Side;
-		const unsigned int Desync_Rng = Anti_Aim_Random_U32();
-		if (Classic_Post_Shot_Flip)
-		{
-			Classic_Choked_Desync_Side = -Prev_Choked_Side;
-		}
-		else if (Interface_Anti_Aim_Classic_Flip.Integer == 2 && Intact)
-		{
-			Classic_Choked_Desync_Side = Anti_Aim_Classic_Sides.Choose_Group(Target, Anti_Aim_Classic_Side, true, Desync_Rng);
-		}
-		else
-		{
-			Classic_Choked_Desync_Side = (Desync_Rng & 1u) ? 1.f : -1.f;
-		}
-		static constexpr float Choke_Mags[3] = { 72.f, 82.f, 90.f };
-		Classic_Choked_Desync_Mag = Choke_Mags[(Desync_Rng >> 1) % 3u];
+        if (Classic_Global_Defense_Enabled())
+        {
+            Classic_Group_Pitch_Defended = true;
+            Classic_Group_Pitch_Down = Anti_Aim_Global_Defense.Down(Movement, Anti_Aim_Random_U32(),
+                Interface_Classic_Global_Pitch_Recovery.Integer != 0);
+            Anti_Aim_Global_Defense.Consume_Recovery(Movement);
+            Classic_Group_Phase = Anti_Aim_Random_U32() & 1u;
+            Classic_Post_Shot_Flip = false;
+            return;
+        }
 
-		static unsigned int Classic_Group_Counter = 0;
-		++Classic_Group_Counter;
-		Classic_Group_Yaw_Jitter = Interface_Classic_Ground_Jitter.Integer == 1
-			? Classic_Three_Way_Jitter_Offset(Classic_Group_Counter, Anti_Aim_Random_U32(), true, Intact ? 30.f : 18.f)
-			: 0.f;
-
-		if (Interface_Classic_Pitch_Learner.Integer == 1)
+		// Determine group pitch before sent-yaw & cover orientation so head-lean cover tucks correctly.
+		if (Interface_Classic_Fake_Up.Integer == 2)
 		{
-			const bool Priority_Threat = Target > 0 && Target < 65 && Players_Data[Target].Priority >= 1;
-			if (Classic_Post_Shot_Flip && Interface_Classic_Pitch_Mix.Integer == 1)
+			Classic_Group_Pitch_Down = true;
+		}
+		else if (Interface_Classic_Fake_Up.Integer == 1 && Interface_Classic_Pitch_Learner.Integer == 1)
+		{
+			if (Interface_Classic_Pitch_Mix.Integer == 1)
 			{
-				Classic_Group_Pitch_Down = !Classic_Group_Pitch_Down;
+				const bool Priority_Threat = Target > 0 && Target < 65 && Players_Data[Target].Priority >= 1;
+				Classic_Group_Pitch_Down = Anti_Aim_Classic_Pitches.Pick_For_Group_Hardened(
+					Target, true, Priority_Threat, Anti_Aim_Random_U32());
 			}
 			else
 			{
-				Classic_Group_Pitch_Down = Anti_Aim_Classic_Pitches.Pick_For_Group_Hardened(
-					Target, Interface_Classic_Pitch_Mix.Integer == 1, Priority_Threat, Anti_Aim_Random_U32());
+				Classic_Group_Pitch_Down = Anti_Aim_Classic_Pitches.Use_Down(Target);
 			}
 		}
 		else
 		{
 			Classic_Group_Pitch_Down = false;
 		}
-        if (Interface_Classic_Pitch_Defense.Integer == 1 && Interface_Classic_Fake_Up.Integer == 1
-            && Interface_Classic_Pitch_Learner.Integer == 1 && Anti_Aim_Classic_Pitch_Defense.Active(Target, Movement))
-        {
-            Classic_Group_Pitch_Defended = true;
-            Classic_Group_Pitch_Down = Anti_Aim_Classic_Pitch_Defense.Choose(Target, Movement,
-                Anti_Aim_Classic_Pitches.Use_Down(Target), Anti_Aim_Random_U32());
-        }
+		Classic_Group_Pitch_Value = Classic_Fake_Pitch_Value(Classic_Group_Pitch_Down, Anti_Aim_Random_U32(), Interface_Classic_Pitch_Mix.Integer == 1);
+
+		const bool Adaptive_Yaw = Interface_Classic_Adaptive_Yaw.Integer == 1;
+		const float Prev_Choked_Side = Classic_Choked_Desync_Side;
+		const unsigned int Desync_Rng = Anti_Aim_Random_U32();
+		if (Cover_Side != 0)
+		{
+			Classic_Choked_Desync_Side = Cover_Side > 0 ? 1.f : -1.f;
+		}
+		else if (Classic_Post_Shot_Flip)
+		{
+			// Guarantee side flip right after firing; avoid rigid A->B->A alternating on intact groups (vulnerable at 2-group ping).
+			Classic_Choked_Desync_Side = Prev_Choked_Side != 0.f ? -Prev_Choked_Side : 1.f;
+		}
+		else if (Interface_Anti_Aim_Classic_Flip.Integer == 2)
+		{
+			Classic_Choked_Desync_Side = Anti_Aim_Classic_Sides.Choose_Group(Target, Classic_Group_Side, true, Desync_Rng);
+		}
+		else
+		{
+			Classic_Choked_Desync_Side = (Desync_Rng & 1u) ? 1.f : -1.f;
+		}
+		static constexpr float Choke_Mags[3] = { 84.f, 88.f, 90.f };
+		Classic_Choked_Desync_Mag = Choke_Mags[(Desync_Rng >> 1) % 3u];
+
+		static unsigned int Classic_Group_Counter = 0;
+		++Classic_Group_Counter;
+		Classic_Group_Sent_Offset = Classic_Sent_Yaw_Choice(Classic_Group_Counter, Cover_Side,
+			Classic_Group_Pitch_Down, Interface_Angle_Y.Floating_Point, Adaptive_Yaw, Intact,
+			Classic_Group_Side, Anti_Aim_Random_U32());
+		if (Classic_Ground_Jitter_Enabled() && Cover_Side == 0)
+		{
+			const float Jitter_Range = Adaptive_Yaw ? (Intact ? 14.f : 8.f) : (Intact ? 22.f : 10.f);
+			Classic_Group_Yaw_Jitter = Classic_Three_Way_Jitter_Offset(Classic_Group_Counter, Anti_Aim_Random_U32(), true, Jitter_Range);
+		}
+		else
+		{
+			Classic_Group_Yaw_Jitter = 0.f;
+		}
+        // r12.9.12: the r12.6.1 per-movement pitch defense (Classic_Pitch_Defense) is retired; r11 had none
+
 		Classic_Post_Shot_Flip = false;
 	}
 }
 
 bool Classic_Pitch_Down_Now()
 {
+	if (Interface_Classic_Fake_Up.Integer == 2) return true;
 	if (Interface_Classic_Pitch_Learner.Integer != 1) return false;
-	if (Interface_Classic_Pitch_Defense.Integer == 1 && Classic_Group_Pitch_Defended) return Classic_Group_Pitch_Down;
+    if (Classic_Global_Defense_Enabled()) return Classic_Group_Pitch_Down;
 	if (Interface_Classic_Pitch_Mix.Integer == 1) return Classic_Group_Pitch_Down;
 	return Anti_Aim_Classic_Pitches.Use_Down(Classic_Pitch_Target);
+}
+
+float Classic_Pitch_Value_Now()
+{
+	if (Interface_Classic_Fake_Up.Integer == 2) return Classic_Fake_Down_Pitch;
+	if (Interface_Classic_Pitch_Learner.Integer == 1 && Interface_Classic_Pitch_Mix.Integer == 1)
+		return Classic_Group_Pitch_Value;
+	return Classic_Pitch_Down_Now() ? Classic_Fake_Down_Pitch : Classic_Fake_Up_Pitch;
 }
 
 // The side Copy_Command applies: Anti_Aim_Classic_Flip 0 keeps the old source's offsets
@@ -686,7 +872,7 @@ bool Classic_Pitch_Down_Now()
 inline float Anti_Aim_Classic_Effective_Side()
 {
 	if (Interface_Anti_Aim_Classic_Flip.Integer == 0) return 1.f;
-	if (Interface_Classic_Ground_Jitter.Integer == 1 && Interface_Anti_Aim_Classic_Flip.Integer == 2) return Classic_Group_Side;
+	if (Interface_Anti_Aim_Classic_Flip.Integer == 2) return Classic_Group_Side;
 	return Anti_Aim_Classic_Side;
 }
 
@@ -694,7 +880,7 @@ inline float Anti_Aim_Classic_Effective_Side()
 
 inline float Anti_Aim_Classic_Learned_Side()
 {
-	return Classic_Feedback_Side(Interface_Classic_Ground_Jitter.Integer == 1,
+	return Classic_Feedback_Side(Classic_Ground_Jitter_Enabled(),
 		Classic_Choked_Desync_Side, Anti_Aim_Classic_Effective_Side());
 }
 

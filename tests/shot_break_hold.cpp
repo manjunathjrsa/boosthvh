@@ -61,5 +61,10 @@ int main()
         Check(Shot_Break_Hold_Ticks(Reference, At, Falling, Interval, 4, 21, 5) == 2, "falling: hold 2 commands");
     }
 
+    {
+        const float Curve[3] = {1300.f,0.f,0.f}, At[3] = {51.001f,0.f,0.f};
+        Check(Shot_Break_Hold_Ticks(Reference,At,Curve,Interval,2,21,5) == 0,"linear projection just clears 64");
+        Check(Shot_Break_Hold_Ticks(Reference,At,Curve,Interval,2,21,5,4.f) == 1,"curved next send has not cleared 64 yet");
+    }
     std::puts("Shot break hold regressions passed: fire when the send breaks, hold up to the limit, never past the fakelag cap, never standing");
 }

@@ -90,9 +90,16 @@
   </ItemGroup>
   <ItemGroup>
 	<ClInclude Include="src\aim\Boost_Combat_Policy.hpp" />
+    <ClInclude Include="src\prediction\Forecast_Selection.hpp" />
+    <ClInclude Include="src\prediction\Forecast_Runtime.hpp" />
+    <ClInclude Include="src\anti_aim\Hybrid_Defense.hpp" />
+    <ClInclude Include="src\aim\Head_Trace.hpp" />
+    <ClInclude Include="src\diagnostics\Head_Trace_Capture.hpp" />
     <ClInclude Include="src\anti_aim\Classic_Defense_Feedback.hpp" />
     <ClInclude Include="src\anti_aim\Classic_Pitch_Defense.hpp" />
     <ClInclude Include="src\aim\Record_Validation.hpp" />
+    <ClInclude Include="src\diagnostics\Runtime_Diagnostics.hpp" />
+    <ClInclude Include="src\diagnostics\Diagnostic_IO.hpp" />
     <ClInclude Include="src\core\V7_State.hpp" />
     <ClInclude Include="src\core\V7_Bind.hpp" />
     <ClInclude Include="src\core\V7_Utility_Keys.hpp" />
@@ -102,6 +109,9 @@
     <ClInclude Include="src\aim\V7_Spread.hpp" />
     <ClInclude Include="src\render\Studio_Model.hpp" />
     <ClInclude Include="src\render\Menu_Theme.hpp" />
+    <ClInclude Include="src\render\Menu_Icons.hpp" />
+    <ClInclude Include="src\render\Menu_Font_Data.hpp" />
+    <ClInclude Include="src\render\Menu_Layout.hpp" />
     <ClInclude Include="src\render\Menu_Render.hpp" />
     <ClInclude Include="src\prediction\Heading_Filter.hpp" />
     <ClInclude Include="src\prediction\Prediction_Timing.hpp" />
@@ -110,6 +120,13 @@
     <ClInclude Include="src\anti_aim\Anti_Aim_Adaptive.hpp" />
     <ClInclude Include="src\anti_aim\Defense_Side.hpp" />
     <ClInclude Include="src\anti_aim\Defense_Controller.hpp" />
+    <ClInclude Include="src\anti_aim\Native_Animation_Model.hpp" />
+    <ClInclude Include="src\anti_aim\Native_Animation_Profile.hpp" />
+    <ClInclude Include="src\anti_aim\Native_Animation_Runtime.hpp" />
+    <ClInclude Include="src\anti_aim\Native_Head_Probe.hpp" />
+    <ClInclude Include="src\diagnostics\Opponent_Capture.hpp" />
+    <ClInclude Include="src\diagnostics\Opponent_Capture_State.hpp" />
+    <ClInclude Include="src\prediction\Recent_Curve.hpp" />
 	<ClInclude Include="src\anti_aim\Pose_Break.hpp" />
 	<ClInclude Include="src\anti_aim\Fake_Duck.hpp" />
     <ClInclude Include="src\core\Build_Check.hpp" />
@@ -121,6 +138,9 @@
     <ClInclude Include="src\anti_aim\Anti_Bruteforce.hpp" />
     <ClInclude Include="src\render\Hit_Marker.hpp" />
     <ClInclude Include="src\render\Visuals_Math.hpp" />
+    <ClInclude Include="src\render\Visuals_Overlay.hpp" />
+    <ClInclude Include="src\aim\Aim_Height_Arms.hpp" />
+    <ClInclude Include="src\render\Hit_Sound_Wave.hpp" />
     <ClInclude Include="src\render\Visuals.hpp" />
     <ClInclude Include="src\render\Menu.hpp" />
     <ClInclude Include="src\render\Paint_Traverse.hpp" />

@@ -100,7 +100,9 @@ int main()
     Check(!feedback.Side_Known, "pre-history gaps stay unknown");
     feedback.Capture(history, 5.2f, 5.1f, 7);
     Check(!feedback.Side_Known && feedback.Coverage == 0.f, "reversed window rejected");
-    feedback.Capture(history, std::numeric_limits<float>::quiet_NaN(), 5.2f, 7);
+    volatile unsigned payload = 0x7fc00000u; const unsigned bits = payload; float invalid_time;
+    std::memcpy(&invalid_time,&bits,sizeof(bits));
+    feedback.Capture(history, invalid_time, 5.2f, 7);
     Check(!feedback.Side_Known && feedback.Coverage == 0.f, "invalid timing rejected under release floating point settings");
 
     history.Reset();

@@ -54,6 +54,7 @@ __int8 Anti_Aim_Classic_Base(void* Local_Player, const float* Local_Origin, floa
 	float Best_Distance = 0.f;
 
 	*Number = 0;
+    Classic_Active_Enemies=0;
 
 	for (__int32 Index = 1; Index <= Global_Variables->Maximum_Clients && Index < 65; Index += 1)
 	{
@@ -73,6 +74,8 @@ __int8 Anti_Aim_Classic_Base(void* Local_Player, const float* Local_Origin, floa
 		{
 			continue;
 		}
+
+        ++Classic_Active_Enemies;
 
 		float* Enemy_Origin = (float*)((unsigned __int32)Enemy + 668);
 

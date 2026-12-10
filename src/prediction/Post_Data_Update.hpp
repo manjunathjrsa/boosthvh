@@ -1,3 +1,17 @@
+#include "Forecast_Runtime.hpp"
+#include "Sim_Stall.hpp"
+float Strafe_Get_Air_Accelerate();
+extern __int8 Strafe_Air_Accelerate_Read;
+inline Forecast_Identity Forecast_Current_Identity(int target)
+{
+    const float interval=(*(Global_Variables_Structure**)607726732)->Interval_Per_Tick;
+    return {V7_Session,V7_Model_Epoch[target],Bruteforce_Angles_Revision,
+        Combat_Current_Timing.Server_Clock ? 1u:0u,
+        Prediction_Time_Finite(interval) && interval>0.f && interval<=.1f ? static_cast<unsigned>(interval*1000000.f+.5f):0u,
+        static_cast<unsigned>(std::clamp(Interface_Prediction_Model_Mode.Integer,0,2))
+            | (Interface_Extrapolate_Recent_Curve.Integer==1 ? 4u:0u)};
+}
+
 // Prediction check: where a target really was when my predicted shot ran on the server. At the shot (Copy_Command.hpp)
 // the predicted feet, the number of his packets the prediction counted and the server time of my command (my tickbase)
 // are kept; his packets are then followed until one is newer than that time. The last one before it is where the server
@@ -5,6 +19,9 @@
 
 struct Prediction_Check_Structure
 {
+    Forecast_Identity Identity;
+    float Interval;
+    unsigned Input;
 	__int8 Active;
 
 	float Fire_Real_Time;
@@ -48,6 +65,19 @@ struct Prediction_Check_Structure
 	// r10: the serial of the shot this check follows (Statistics.hpp), for Pitch_Close_Pass
 
 	__int32 Serial;
+
+	// r12.9.19: aimed by the rhythm lead (Boost_Combat_Policy::Rhythm_Lead_Ticks), graded on its own
+
+	bool Rhythm;
+
+	// r12.9.22: graded on my clock (Sim_Stall_Check_Uses_Real_Time): the packets that reached me by Shot_Real_Time count,
+	// Last_Real_Update is the real time of the last of them
+
+	bool Real_Domain;
+
+	float Shot_Real_Time;
+
+	float Last_Real_Update;
 };
 
 constexpr __int32 Prediction_Check_Slots = 8;
@@ -60,6 +90,7 @@ Prediction_Check_Structure Prediction_Checks[65][Prediction_Check_Slots];
 
 struct Close_Pass_Structure
 {
+    Forecast_Identity Identity;
 	__int32 Serial;
 
 	// -1 not finished, 0 the bullet missed his real spot or passed at another height, 1 a close pass
@@ -85,8 +116,13 @@ Close_Pass_Structure Close_Passes[65][Prediction_Check_Slots];
 
 void Pitch_Arm_Learn(__int32 Target, float Network_Pitch, float Used_Pitch, __int32 Hitgroup);
 
+// Defined with the snapshot clock below
+extern __int8 Snapshot_Clock_Valid;
+
 void Close_Pass_Apply(__int32 Target, Close_Pass_Structure* Pass)
 {
+    if (!Pass->Identity.Matches(Forecast_Current_Identity(Target)))
+    { Pass->Pending=0; Pass->Serial=0; return; }
 	const char* Group = Pass->Hitgroup == 2 ? "chest" : "stomach";
 
 	Statistics_Log("PITCH EVIDENCE -> #%d | close pass (bullet %.0f units from his real spot, %.0f up, aimed at %.0f) | %s hit | counted for pitch %.0f (network %.2f)",
@@ -110,7 +146,7 @@ void Close_Pass_On_Result(__int32 Target, __int32 Serial, float Network_Pitch, f
 	{
 		Close_Pass_Structure* Pass = &Close_Passes[Target][Slot];
 
-		if (Pass->Serial != Serial)
+		if (Pass->Serial != Serial || !Pass->Identity.Matches(Forecast_Current_Identity(Target)))
 		{
 			continue;
 		}
@@ -152,9 +188,13 @@ __int32 Prediction_Check_Count;
 
 __int32 Prediction_Check_Packets_Right;
 
+__int32 Prediction_Check_Rhythm_Count;
+
+__int32 Prediction_Check_Rhythm_Right;
+
 double Prediction_Check_Error_Sum;
 
-void Prediction_Check_Add(__int32 Target, float Base_Simulation_Time, const float* Base_Origin, const float* Predicted, const float* Velocity, __int32 Predicted_Packets, float Cycle, float Shot_Server_Time, float Real_Time, const float* Eye, const float* Direction, float Aimed_Height, float Applied_Correction, __int32 Serial)
+void Prediction_Check_Add(__int32 Target, float Base_Simulation_Time, const float* Base_Origin, const float* Predicted, const float* Velocity, __int32 Predicted_Packets, float Cycle, float Shot_Server_Time, float Real_Time, const float* Eye, const float* Direction, float Aimed_Height, float Applied_Correction, __int32 Serial, bool Rhythm = false)
 {
 	if (Target <= 0 || Target >= 65)
 	{
@@ -178,6 +218,9 @@ void Prediction_Check_Add(__int32 Target, float Base_Simulation_Time, const floa
 	}
 
 	Prediction_Check_Structure* Check = &Prediction_Checks[Target][Chosen];
+    Check->Identity=Forecast_Current_Identity(Target);
+    Check->Interval=Combat_Current_Timing.Interval;
+    Check->Input=static_cast<unsigned>(V7_Command.Input);
 
 	float Speed = __builtin_hypotf(Velocity[0], Velocity[1]);
 
@@ -186,6 +229,7 @@ void Prediction_Check_Add(__int32 Target, float Base_Simulation_Time, const floa
 	Check->Serial = Serial;
 
 	Close_Passes[Target][Chosen] = {};
+    Close_Passes[Target][Chosen].Identity=Check->Identity;
 
 	Close_Passes[Target][Chosen].Serial = Serial;
 
@@ -214,7 +258,21 @@ void Prediction_Check_Add(__int32 Target, float Base_Simulation_Time, const floa
 
 	Check->Predicted_Packets = Predicted_Packets;
 
+	Check->Rhythm = Rhythm;
+
 	Check->Packets = 0;
+
+	// r12.9.22: a stalled enemy timed with my own clock has no server time to grade against. His update times are
+	// my clock's ticks since his last update, so they drift from my tickbase (6-9 Dec: 1,576 checks, "my shot ran" a
+	// mean 1,468 ms before his last packet, 74% of them negative, count right 1%, along his motion -141 units). Grade
+	// by arrival instead: the packets that reached me by the time my shot's answer would (my round trip, as the
+	// aimbot's latency estimate for him). Such a check feeds neither the lead calibration nor the pitch arm.
+
+	Check->Real_Domain = Sim_Stall_Check_Uses_Real_Time(Players_Data[Target].Sim_Stalled == 1, Interface_Sim_Stall.Integer == 1, Snapshot_Clock_Valid == 1);
+
+	Check->Shot_Real_Time = Real_Time + Combat_Current_Timing.Effective_RTT() + static_cast<float>(Combat_Current_Timing.Planned_Delay_Ticks) * Check->Interval;
+
+	Check->Last_Real_Update = Players_Data[Target].Update_Real_Time;
 
 	float Length = __builtin_sqrtf(Direction[0] * Direction[0] + Direction[1] * Direction[1] + Direction[2] * Direction[2]);
 
@@ -250,6 +308,10 @@ void Prediction_Check_On_Update(__int32 Number, float Simulation_Time, const flo
 			continue;
 		}
 
+        if (!Check->Identity.Matches(Forecast_Current_Identity(Number))
+            || !Prediction_Time_Finite(Check->Interval) || Check->Interval<=0.f)
+        { Check->Active=0; Close_Passes[Number][Slot]={}; continue; }
+
 		if (Real_Time - Check->Fire_Real_Time > 1.5f || Real_Time < Check->Fire_Real_Time)
 		{
 			Check->Active = 0;
@@ -257,12 +319,26 @@ void Prediction_Check_On_Update(__int32 Number, float Simulation_Time, const flo
 			continue;
 		}
 
-		if (Simulation_Time <= Check->Last_Simulation_Time)
+		if (Check->Real_Domain)
+		{
+			if (Sim_Stall_Check_Counts_By_Arrival(Real_Time, Check->Shot_Real_Time))
+			{
+				Check->Packets += 1;
+
+				Byte_Manager::Copy_Bytes(1, Check->Last_Origin, sizeof(Check->Last_Origin), (void*)Origin);
+
+				Check->Last_Real_Update = Real_Time;
+
+				Check->Last_Ducked = Players_Data[Number].Prediction_Ducked;
+
+				continue;
+			}
+		}
+		else if (Simulation_Time <= Check->Last_Simulation_Time)
 		{
 			continue;
 		}
-
-		if (Simulation_Time <= Check->Shot_Server_Time + 0.0005f)
+		else if (Simulation_Time <= Check->Shot_Server_Time + 0.0005f)
 		{
 			// The renewal model counts accepted updates, including a packet which
 			// leaves him stationary. Grade the same quantity that it predicts.
@@ -291,15 +367,18 @@ void Prediction_Check_On_Update(__int32 Number, float Simulation_Time, const flo
 
 		Prediction_Check_Packets_Right += Check->Packets == Check->Predicted_Packets;
 
+		Prediction_Check_Rhythm_Count += Check->Rhythm;
+
+		Prediction_Check_Rhythm_Right += Check->Rhythm && Check->Packets == Check->Predicted_Packets;
+
 		Prediction_Check_Error_Sum += Size;
 
-		Global_Variables_Structure* Global_Variables = *(Global_Variables_Structure**)607726732;
 
-		// A different packet count changes the selected position. It is not a
-		// clean measurement of a small bias along the reconstructed path.
-		if (Check->Packets == Check->Predicted_Packets && Check->Predicted_Packets < 8)
+
+		// Learn timing bias along the motion path whenever packet count matched (both distribution and rhythm).
+		if (Check->Real_Domain == 0 && Check->Packets == Check->Predicted_Packets && Check->Predicted_Packets > 0 && Check->Predicted_Packets <= 12)
 			Players_Data[Number].Prediction_Lead_Calibration.Observe(Along, Side, Check->Speed,
-				Global_Variables->Interval_Per_Tick, Check->Applied_Correction);
+                Check->Interval, Check->Applied_Correction);
 
 		// Where my bullet passed his real spot: the point of the ray closest (across) to the vertical line through his real
 		// feet, how far from that line and how high above his feet, next to the head height it was aimed at.
@@ -326,7 +405,9 @@ void Prediction_Check_On_Update(__int32 Number, float Simulation_Time, const flo
 
 			Pass->Aimed_Height = Check->Aimed_Height;
 
-			Pass->Verdict = Boost_Combat_Policy::Close_Pass_Geometry(Bullet_Miss, Bullet_Height, Check->Aimed_Height) ? 1 : 0;
+			// A check graded by arrival (Real_Domain) knows his spot only to within a packet or two: no close pass
+
+			Pass->Verdict = Check->Real_Domain == 0 && Boost_Combat_Policy::Close_Pass_Geometry(Bullet_Miss, Bullet_Height, Check->Aimed_Height) ? 1 : 0;
 
 			if (Pass->Pending == 1 && Pass->Verdict == 1 && Interface_Pitch_Close_Pass.Integer == 1)
 			{
@@ -336,8 +417,8 @@ void Prediction_Check_On_Update(__int32 Number, float Simulation_Time, const flo
 			}
 		}
 
-		Statistics_Log("PREDICT CHECK -> #%d | his packets before my shot ran: predicted %d, real %d | his feet were %.0f units off (along his motion %+.0f, sideways %+.0f, up %+.0f) | my shot ran %.0f ms after his last packet before it, %.0f ms before the next | bullet passed %.0f units from his real spot, %.0f above his feet (aimed at %.0f) | ducked at aim %d, when it ran %d | lead calibration %+.2f ticks (%d samples, error %.2f) | so far %d checks, packet count right %d, mean error %.0f",
-			Number, Check->Predicted_Packets, Check->Packets, Size, Along, Side, Error[2], (Check->Shot_Server_Time - Check->Last_Simulation_Time) * 1000.f, (Simulation_Time - Check->Shot_Server_Time) * 1000.f, Bullet_Miss, Bullet_Height, Check->Aimed_Height, Check->Aim_Ducked ? 1 : 0, Check->Last_Ducked ? 1 : 0, Players_Data[Number].Prediction_Lead_Calibration.Applied_Ticks(), Players_Data[Number].Prediction_Lead_Calibration.Samples, Players_Data[Number].Prediction_Lead_Calibration.Error_Ticks, Prediction_Check_Count, Prediction_Check_Packets_Right, (float)(Prediction_Check_Error_Sum / Prediction_Check_Count));
+		Statistics_Log("PREDICT CHECK -> #%d | his packets before my shot ran: predicted %d, real %d | his feet were %.0f units off (along his motion %+.0f, sideways %+.0f, up %+.0f) | my shot ran %.0f ms after his last packet before it, %.0f ms before the next | bullet passed %.0f units from his real spot, %.0f above his feet (aimed at %.0f) | ducked at aim %d, when it ran %d | lead calibration %+.2f ticks (%d samples, error %.2f) | so far %d checks, packet count right %d, mean error %.0f | aim %s, rhythm packet count right %d of %d%s",
+			Number, Check->Predicted_Packets, Check->Packets, Size, Along, Side, Error[2], Check->Real_Domain ? (Check->Shot_Real_Time - Check->Last_Real_Update) * 1000.f : (Check->Shot_Server_Time - Check->Last_Simulation_Time) * 1000.f, Check->Real_Domain ? (Real_Time - Check->Shot_Real_Time) * 1000.f : (Simulation_Time - Check->Shot_Server_Time) * 1000.f, Bullet_Miss, Bullet_Height, Check->Aimed_Height, Check->Aim_Ducked ? 1 : 0, Check->Last_Ducked ? 1 : 0, Players_Data[Number].Prediction_Lead_Calibration.Applied_Ticks(), Players_Data[Number].Prediction_Lead_Calibration.Samples, Players_Data[Number].Prediction_Lead_Calibration.Error_Ticks, Prediction_Check_Count, Prediction_Check_Packets_Right, (float)(Prediction_Check_Error_Sum / Prediction_Check_Count), Check->Rhythm ? "rhythm" : "distribution", Prediction_Check_Rhythm_Right, Prediction_Check_Rhythm_Count, Check->Real_Domain ? " | graded by arrival on my clock (stalled, no snapshot clock): packets that reached me within my round trip, no calibration or pitch evidence" : "");
 	}
 }
 
@@ -356,6 +437,11 @@ void Lag_Records_Reset_Player(int Number);
 Snapshot_Clock_Check Snapshot_Clock;
 
 __int8 Snapshot_Clock_Valid;
+
+// r12.9.22: the accepted updates of each stalled enemy timed with my own clock, merged into longer chords for his
+// velocity and turn (Sim_Stall.hpp, Stall_Chords)
+
+Stall_Chords Stall_Chord_History[65];
 
 void Snapshot_Clock_Reset()
 {
@@ -393,6 +479,17 @@ void __thiscall Redirected_Post_Data_Update(void* Entity, void* Unknown_Paramete
 
 	const __int8 Enemy_Update = Entity_Number > 0 && Entity_Number < 65
 		&& (unsigned int)Entity != (unsigned int)*(void**)607867332 + 8;
+    // Capture networkable values before native animation/resolver processing.
+    if (Enemy_Update) Opponent_Capture_Snapshot(Entity_Number, reinterpret_cast<void*>(reinterpret_cast<unsigned>(Entity) - 8u));
+    if (Enemy_Update && Interface_Runtime_Diagnostics.Integer != 0)
+    {
+        Runtime_Diagnostics.Observe_Player(Entity_Number, reinterpret_cast<std::uintptr_t>(Entity), V7_Now_Ms(),
+            *reinterpret_cast<float*>(reinterpret_cast<unsigned>(Entity) + 96),
+            reinterpret_cast<float*>(reinterpret_cast<unsigned>(Entity) + 660),
+            reinterpret_cast<float*>(reinterpret_cast<unsigned>(Entity) + 216),
+            *reinterpret_cast<void**>(reinterpret_cast<unsigned>(Entity) + 448) != INVALID_HANDLE_VALUE,
+            Players_Data[Entity_Number].Updated == 0);
+    }
 
 	const __int8 Simulation_Changed = *(float*)((unsigned __int32)Entity + 96) != *(float*)((unsigned __int32)Entity + 100);
 
@@ -449,6 +546,12 @@ void __thiscall Redirected_Post_Data_Update(void* Entity, void* Unknown_Paramete
 		if (Stall_Data->Sim_Stalled == 1)
 		{
 			Stall_Update = Sim_Stall_Take_Update(Snapshot_Moved == 1, Stall_Now, Stall_Data->Move_Real_Time) ? 1 : 0;
+			if (!Stall_Update && Snapshot_Moved == 0
+				&& (Stall_Now - Stall_Data->Move_Real_Time >= 0.12f || Stall_Now < Stall_Data->Move_Real_Time)
+				&& __builtin_hypotf(Stall_Data->Update_Velocity[0], Stall_Data->Update_Velocity[1]) > 20.f)
+			{
+				Stall_Update = 1;
+			}
 		}
 
 		Stall_Data->Stall_Last_Origin[0] = Stall_Origin[0];
@@ -626,6 +729,36 @@ void __thiscall Redirected_Post_Data_Update(void* Entity, void* Unknown_Paramete
 
 			float New_Velocity[3] = { Delta[0] / Update_Time, Delta[1] / Update_Time, Delta[2] / Update_Time };
 
+			// r12.9.22: a stalled enemy timed with my clock gets his velocity and turn from chords of at least 50 ms
+			// (Stall_Chords). Single snapshots 26 ms apart carry tick rounding of about 20% of their length.
+
+			Stall_Chords::Result Chord = {};
+
+			bool Chord_Merged = false;
+
+			if (Stalled_Now == 1 && Snapshot_Clock_Valid != 1)
+			{
+				if (First == 1)
+				{
+					Stall_Chord_History[Entity_Number].Reset();
+				}
+
+				Stall_Chord_History[Entity_Number].Add(Simulation_Time, Origin);
+
+				Chord_Merged = Stall_Chord_History[Entity_Number].Estimate(Chord);
+
+				if (Chord_Merged)
+				{
+					Update_Time = Chord.Span;
+
+					Byte_Manager::Copy_Bytes(1, New_Velocity, sizeof(New_Velocity), Chord.Velocity);
+				}
+			}
+			else
+			{
+				Stall_Chord_History[Entity_Number].Reset();
+			}
+
 			float Horizontal_Speed = __builtin_hypotf(New_Velocity[0], New_Velocity[1]);
 
 			__int32 Flags = *(__int32*)((unsigned __int32)Entity + 684);
@@ -663,7 +796,7 @@ void __thiscall Redirected_Post_Data_Update(void* Entity, void* Unknown_Paramete
 			}
 			else
 			{
-				Byte_Manager::Copy_Bytes(1, Player_Data->Previous_Update_Velocity, sizeof(Player_Data->Previous_Update_Velocity), Player_Data->Update_Velocity);
+				Byte_Manager::Copy_Bytes(1, Player_Data->Previous_Update_Velocity, sizeof(Player_Data->Previous_Update_Velocity), Chord_Merged ? Chord.Previous_Velocity : Player_Data->Update_Velocity);
 				Player_Data->Velocity_Similarity = Boost_Combat_Policy::Velocity_Similarity(Player_Data->Previous_Update_Velocity, New_Velocity);
 				Player_Data->Velocity_Samples = min(Player_Data->Velocity_Samples + 1, 1000000);
 
@@ -672,7 +805,7 @@ void __thiscall Redirected_Post_Data_Update(void* Entity, void* Unknown_Paramete
 
 				Player_Data->Previous_Turn_Rate = Player_Data->Turn_Rate;
 
-				Player_Data->Turn_Rate = Boost_Combat_Policy::Turn_Rate(Player_Data->Previous_Update_Velocity, New_Velocity, (Player_Data->Update_Cycle_Time + Update_Time) * 0.5f);
+				Player_Data->Turn_Rate = Boost_Combat_Policy::Turn_Rate(Player_Data->Previous_Update_Velocity, New_Velocity, ((Chord_Merged ? Chord.Previous_Span : Player_Data->Update_Cycle_Time) + Update_Time) * 0.5f);
 			}
 
 			// Reset the displacement window when motion changes sharply. Never blend
@@ -683,6 +816,10 @@ void __thiscall Redirected_Post_Data_Update(void* Entity, void* Unknown_Paramete
 				Player_Data->Prediction_Motion_Arc.Reset();
 			if (Simulation_Ticks != 0 && Horizontal_Speed >= 100.f)
 				Player_Data->Prediction_Motion_Arc.Add(Origin, Simulation_Time);
+            if (First || Simulation_Ticks == 0 || Horizontal_Speed < 100.f)
+                Player_Data->Prediction_Recent_Curve.Reset();
+            if (Simulation_Ticks != 0 && Horizontal_Speed >= 100.f)
+                Player_Data->Prediction_Recent_Curve.Add(Origin, Simulation_Time, (Flags & 1) != 0);
 			if (First == 1 || Player_Data->Velocity_Samples <= 1 || Simulation_Ticks == 0 ||
 				Horizontal_Speed < 20.f || Previous_Speed < 20.f ||
 				Player_Data->Velocity_Similarity < 0.95f ||
@@ -727,7 +864,14 @@ void __thiscall Redirected_Post_Data_Update(void* Entity, void* Unknown_Paramete
 				// turn a 25-32 tick observation into a fictitious 24-tick group.
 				Player_Data->Cycle_History[Player_Data->Cycle_History_Count % 32] = (unsigned __int8)Ticks;
 
-				Player_Data->Cycle_History_Count = min(Player_Data->Cycle_History_Count + 1, 1000000);
+				// Wrap by a multiple of the ring size (32) instead of capping: a cap divisible by 32 froze
+				// Count % 32 and with it the ring. Readers only use min(Count, 32), Count >= 8 and Count % 32.
+				Player_Data->Cycle_History_Count += 1;
+
+				if (Player_Data->Cycle_History_Count > 1000000)
+				{
+					Player_Data->Cycle_History_Count -= 960000;
+				}
 			}
 
 			// His packet cycle (twenty-third round). Updates that choked 2 or more are his rhythm; the 1-2 command
@@ -784,6 +928,24 @@ void __thiscall Redirected_Post_Data_Update(void* Entity, void* Unknown_Paramete
 
 			Player_Data->Updated = 1;
 
+            const auto Forecast_Key=Forecast_Current_Identity(Entity_Number);
+            if (First || Player_Data->Velocity_Similarity<.70f)
+                Player_Data->Forecast_Selection.Reset();
+            Player_Data->Forecast_Selection.Observe(Simulation_Time,Global_Variables->Real_Time,Origin,(Flags&1)!=0,Forecast_Key);
+            if (Interface_Prediction_Model_Mode.Integer!=0 && Combat_Current_Timing.Valid && Simulation_Ticks!=0)
+            {
+                const float dt=Global_Variables->Interval_Per_Tick;
+                const auto timing=Prediction_Timing(0.f,Combat_Current_Timing.Execution_Time-Simulation_Time,
+                    Combat_Current_Timing.Effective_RTT(),Combat_Current_Timing.Server_Clock,(std::max)(dt,Combat_Current_Timing.Jitter));
+                if (timing.Valid)
+                {
+                    Forecast_Parameters alternatives[Forecast_Selector::Models]; bool arc=false,recent=false;
+                    const float acceleration=Strafe_Get_Air_Accelerate();
+                    Forecast_Build_Parameters(*Player_Data,dt,Strafe_Air_Accelerate_Read==1 ? acceleration:1000.f,alternatives,arc,recent);
+                    Player_Data->Forecast_Selection.Stage(Simulation_Time,Global_Variables->Real_Time,dt,
+                        static_cast<int>(timing.Elapsed/dt+.5f),Origin,(Flags&1)!=0,Forecast_Key,alternatives);
+                }
+            }
 			Prediction_Check_On_Update(Entity_Number, Simulation_Time, Origin, Moved, Global_Variables->Real_Time);
 
 			// Will_Break: this update can't be shot at as a record.
@@ -813,13 +975,15 @@ void __thiscall Redirected_Post_Data_Update(void* Entity, void* Unknown_Paramete
 				// well as the last break's. Log 23:01-23:51: records of enemies moving 4+ units per tick hit the head
 				// 1 of 44 times (choke 0-2: 1 of 37, choke 3+: 0 of 7); whole log 6 of 465. Slower ones: 28 of 124.
 
-				__int32 Capacity = Player_Data->Cycle_Maximum_Ticks;
+				__int32 Recent_Rhythm = Boost_Combat_Policy::Rhythm_Movement_Group_Ticks(
+					Player_Data->Cycle_History, Player_Data->Cycle_History_Count);
+				__int32 Capacity = Recent_Rhythm > 0 ? Recent_Rhythm : Player_Data->Cycle_Maximum_Ticks;
 
 				if (Player_Data->Break_Ticks != 0)
 				{
 					float Break_Age = Global_Variables->Real_Time - Player_Data->Break_Real_Time;
 
-					if (Break_Age >= 0.f && Break_Age < 1.f)
+					if (Break_Age >= 0.f && Break_Age < 0.6f)
 					{
 						Capacity = max(Capacity, Player_Data->Break_Ticks);
 					}

@@ -95,8 +95,8 @@ void V7_Utility_Press(int key)
     }
     else
     {
-        const bool queued = V7_Utility_Client_Command("cl_cmdrate 1");
-        Statistics_Log("HOTKEY P -> cl_cmdrate 1 | unrestricted command queued %d; client value will be read back", queued);
+        const bool queued = V7_Utility_Client_Command("cl_cmdrate 100");
+        Statistics_Log("HOTKEY P -> cl_cmdrate 100 | unrestricted command queued %d; client value will be read back", queued);
         V7_Utility.Rate_Pending = queued; V7_Utility.Rate_Frame = globals->Frame_Count + 2;
         V7_Utility.Rate_Deadline = globals->Real_Time + .25f;
     }
@@ -137,9 +137,9 @@ void V7_Utility_Update()
     {
         float actual = 0.f;
         const bool readable = V7_Utility_Command_Rate(actual);
-        if ((readable && actual == 1.f) || globals->Real_Time >= V7_Utility.Rate_Deadline)
+        if ((readable && actual == 100.f) || globals->Real_Time >= V7_Utility.Rate_Deadline)
         {
-            Statistics_Log("HOTKEY P RESULT -> requested cl_cmdrate 1 | client stored value %.3f | readable %d | native bounds/server policy may clamp the request",
+            Statistics_Log("HOTKEY P RESULT -> requested cl_cmdrate 100 | client stored value %.3f | readable %d | native bounds/server policy may clamp the request",
                 actual, readable);
             V7_Utility.Rate_Pending = false;
         }

@@ -52,6 +52,9 @@ float Hit_Marker_Cross_Time;
 
 void Hit_Marker_Add(__int8 Taken, __int32 Player, __int32 Damage, __int32 Hitgroup, __int32 Health)
 {
+	// The event log has its own switch and merges pellets itself
+	Visuals_Log_Hit(Taken, Player, Damage, Hitgroup, Health);
+
 	if (Interface_Hit_Marker.Integer == 0)
 	{
 		return;
@@ -113,6 +116,8 @@ void Hit_Marker_Add(__int8 Taken, __int32 Player, __int32 Damage, __int32 Hitgro
 
 void Hit_Marker_Kill(__int32 Player)
 {
+	Visuals_Log_Kill(Player);
+
 	float Time = (*(Global_Variables_Structure**)607726732)->Real_Time;
 
 	constexpr __int32 Count = sizeof(Hit_Markers) / sizeof(Hit_Markers[0]);

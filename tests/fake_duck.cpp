@@ -167,6 +167,16 @@ int main()
 
 	Check(Fake_Duck_Tag_At(9.f)[0] == 0 && Fake_Duck_Tag_At(12.2f)[0] == 0, "no tag outside it");
 
+	{
+		__int8 Flip = 0;
+		Check(Air_Crouch_Desync_Decide(false, 2, false, 0, Flip, 1u) == -1, "air crouch off when disabled");
+		Check(Air_Crouch_Desync_Decide(true, 2, true, 0, Flip, 1u) == -1, "air crouch off when grounded");
+		Check(Air_Crouch_Desync_Decide(true, 8, false, 0, Flip, 1u) == -1, "air crouch off on ladder/non-walk");
+		Check(Air_Crouch_Desync_Decide(true, 2, false, 0, Flip, 1u) == 1, "air crouch activates at group start (odd)");
+		Check(Air_Crouch_Desync_Decide(true, 2, false, 2, Flip, 0u) == 1, "air crouch holds state inside group");
+		Check(Air_Crouch_Desync_Decide(true, 2, false, 0, Flip, 2u) == 0, "air crouch switches cleanly on next group (even)");
+	}
+
 	// In the air: one state per packet group, alternating (Pose_Break off or its alternating arm), random with its
 	// random arm; mismatch for a delay of L groups
 

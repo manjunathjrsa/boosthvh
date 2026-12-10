@@ -101,14 +101,16 @@ bool V7_Can_Charge()
     auto* globals = *reinterpret_cast<Global_Variables_Structure**>(607726732);
     const float now = globals->Real_Time;
     const float* velocity = reinterpret_cast<float*>(base + 224);
-    if (std::hypot(velocity[0], velocity[1]) >= 5.f || now - V7_Last_Incoming < 1.f || now - V7_Last_Shot < 1.f) return false;
+    if (std::hypot(velocity[0], velocity[1]) >= 5.f || now - V7_Last_Incoming < .5f || now - V7_Last_Shot < .35f) return false;
     if ((GetAsyncKeyState(VK_LBUTTON) & 0x8000) || (GetAsyncKeyState(VK_RBUTTON) & 0x8000)
         || (GetAsyncKeyState('E') & 0x8000) || (GetAsyncKeyState('R') & 0x8000)) return false;
     const int movement_keys[] = {'W', 'A', 'S', 'D', VK_SPACE, VK_CONTROL};
     for (const int key : movement_keys)
         if (GetAsyncKeyState(key) & 0x8000) return false;
+    struct Charge_Enemy { float Distance; const float* Origin; bool Ducked; };
+    Charge_Enemy nearest[8]{};
+    int count = 0;
     const auto* origin = reinterpret_cast<float*>(base + 668);
-    int checked = 0;
     for (int number = 1; number <= globals->Maximum_Clients && number < 65; ++number)
     {
         auto* enemy = *reinterpret_cast<void**>(607973860u + ((number - 4097) << 4));
@@ -118,9 +120,19 @@ bool V7_Can_Charge()
             || *reinterpret_cast<int*>(at + 144) == *reinterpret_cast<int*>(base + 144)) continue;
         const float* other = reinterpret_cast<float*>(at + 668);
         const float distance = std::hypot(other[0] - origin[0], other[1] - origin[1]);
-        if (distance < 1000.f || ++checked > 2) return false;
-        float from[3] = {origin[0], origin[1], origin[2] + 64.f};
-        float to[3] = {other[0], other[1], other[2] + 64.f};
+        if (distance < 250.f) return false;
+        const Charge_Enemy candidate{distance, other, (*reinterpret_cast<int*>(at + 692) & 2) != 0};
+        if (count < 8) nearest[count++] = candidate;
+        else if (distance < nearest[7].Distance) nearest[7] = candidate;
+        else continue;
+        for (int index = count - 1; index > 0 && nearest[index].Distance < nearest[index - 1].Distance; --index)
+            std::swap(nearest[index], nearest[index - 1]);
+    }
+    float from[3] = {origin[0], origin[1], origin[2] + ((*reinterpret_cast<int*>(base + 692) & 2) ? 46.f : 64.f)};
+    for (int index = 0; index < count; ++index)
+    {
+        float to[3] = {nearest[index].Origin[0], nearest[index].Origin[1],
+            nearest[index].Origin[2] + (nearest[index].Ducked ? 46.f : 64.f)};
         Autowall_Trace_Structure trace;
         Autowall_Trace_Line_World(from, to, &trace);
         if (trace.Fraction >= .999f) return false;
@@ -135,12 +147,12 @@ bool V7_Can_Charge()
 // nearest enemies. The entity list is read fresh (no pointers kept from the last command), at most three traces.
 // r10: a clear line from my eyes to the head of one of the three nearest enemies (auto-stop, the takeoff guard). Who
 // gets that enemy's number. The entity list is read fresh, at most three traces.
-bool V7_Enemy_Sees_Me(void* player, int* who = nullptr)
+struct V7_Enemy_Candidate { void* Entity; float Distance; int Number; };
+
+int V7_Collect_Nearest_Enemies(void* player, V7_Enemy_Candidate* nearest, int limit)
 {
     auto* globals = *reinterpret_cast<Global_Variables_Structure**>(607726732);
     const auto base = reinterpret_cast<unsigned int>(player);
-    struct Candidate { void* Entity; float Distance; int Number; };
-    Candidate nearest[3]{};
     int count = 0;
     const float* origin = reinterpret_cast<float*>(base + 668);
     for (int number = 1; number <= globals->Maximum_Clients && number < 65; ++number)
@@ -154,12 +166,19 @@ bool V7_Enemy_Sees_Me(void* player, int* who = nullptr)
         const float* other = reinterpret_cast<float*>(at + 668);
         const float distance = (other[0] - origin[0]) * (other[0] - origin[0])
             + (other[1] - origin[1]) * (other[1] - origin[1]) + (other[2] - origin[2]) * (other[2] - origin[2]);
-        if (count < 3) nearest[count++] = {enemy, distance, number};
-        else if (distance < nearest[2].Distance) nearest[2] = {enemy, distance, number};
+        if (count < limit) nearest[count++] = {enemy, distance, number};
+        else if (distance < nearest[limit - 1].Distance) nearest[limit - 1] = {enemy, distance, number};
         else continue;
         for (int index = count - 1; index > 0 && nearest[index].Distance < nearest[index - 1].Distance; --index)
             std::swap(nearest[index], nearest[index - 1]);
     }
+    return count;
+}
+
+bool V7_Enemy_Sees_Me(void* player, int* who = nullptr)
+{
+    V7_Enemy_Candidate nearest[3]{};
+    const int count = V7_Collect_Nearest_Enemies(player, nearest, 3);
     if (!count) return false;
     using Get_Eye_Position = void(__thiscall*)(void*, float*);
     float eye[3];
@@ -193,7 +212,33 @@ bool V7_Auto_Stop_Wanted(void* player)
     const auto base = reinterpret_cast<unsigned int>(player);
     const float ready = (std::max)(*reinterpret_cast<float*>(base + 2544), *reinterpret_cast<float*>(gun + 1720));
     if (!(ready <= Statistics_Server_Time + 2.f * globals->Interval_Per_Tick)) return false;
-    return V7_Enemy_Sees_Me(player);
+    if (V7_Enemy_Sees_Me(player)) return true;
+    if (Interface_Autowall.Integer != 1) return false;
+    V7_Enemy_Candidate nearest[2]{};
+    const int count = V7_Collect_Nearest_Enemies(player, nearest, 2);
+    if (!count) return false;
+    using Get_Eye_Position = void(__thiscall*)(void*, float*);
+    float eye[3];
+    Get_Eye_Position(604058320)(player, eye);
+    for (int index = 0; index < count; ++index)
+    {
+        void* enemy = nearest[index].Entity;
+        const auto at = reinterpret_cast<unsigned int>(enemy);
+        const float* other = reinterpret_cast<float*>(at + 668);
+        const float height = (*reinterpret_cast<int*>(at + 692) & 2) ? 46.f : 64.f;
+        float dir[3] = {other[0] - eye[0], other[1] - eye[1], other[2] + height - eye[2]};
+        const float dist = std::sqrt(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]);
+        if (dist <= 1.f) continue;
+        const float inv = 1.f / dist;
+        dir[0] *= inv; dir[1] *= inv; dir[2] *= inv;
+        __int32 unused_group = 0;
+        __int8 penetrated = 0;
+        float damage = Autowall_Damage(eye, dir, player, weapon, enemy, &unused_group, &penetrated, dist);
+        if (damage <= 0.f) continue;
+        damage = Autowall_Apply_Armor(damage * Autowall_Hitgroup_Multiplier(1), 1, weapon, enemy);
+        if (damage >= Autowall_Required_Damage(enemy)) return true;
+    }
+    return false;
 }
 
 template <typename Command> void V7_Auto_Peek(Command* command, void* player, const float* origin, float move_yaw, bool manual_move)

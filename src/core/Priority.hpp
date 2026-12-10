@@ -1,9 +1,12 @@
 #include "../prediction/Motion_Window.hpp"
+#include "../prediction/Recent_Curve.hpp"
 #include "../prediction/Heading_Filter.hpp"
 #include "../aim/Combat_Angles.hpp"
+#include "../aim/Resolver_Animstate.hpp"
 #include <algorithm>
 #include <cmath>
 #include "../prediction/Prediction_Calibration.hpp"
+#include "../prediction/Forecast_Selection.hpp"
 
 inline void Resolver_Observe_Yaw(float yaw, bool first, float& previous, float& delta, int& state, int& observations)
 {
@@ -121,6 +124,8 @@ struct Player_Data_Structure
     __int8 Cold_Wall_Side;
     float Cold_Wall_Time;
     float Cold_Wall_Left[2];
+    Resolver_Anim_Tracker Anim_Tracker;
+    float Anim_Prior[8];
 
 	// The two fields above hold a real update (0 until the first one after connecting)
 
@@ -132,6 +137,7 @@ struct Player_Data_Structure
 
 	Motion_Window Prediction_Motion_Window;
 	Motion_Arc Prediction_Motion_Arc;
+    Recent_Curve Prediction_Recent_Curve;
 
 	Heading_Filter Movement_Heading;
 
@@ -141,6 +147,7 @@ struct Player_Data_Structure
 	// distance led along movement. It stays inactive until feedback is stable.
 
 	Prediction_Calibration Prediction_Lead_Calibration;
+    Forecast_Selector Forecast_Selection;
 
 	// Two consecutive accepted update velocities.  Extrapolation is permitted
 	// only while their horizontal directions agree; a hard bhop turn is not a

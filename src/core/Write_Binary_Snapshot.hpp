@@ -6,11 +6,18 @@
 inline bool Write_Binary_Snapshot(const wchar_t* Path, const void* Header, DWORD Header_Size,
     const void* Data, DWORD Data_Size)
 {
+    // Reject unsupported input before calling CRT routines whose invalid-parameter
+    // handler can terminate the process. Existing callers use MAX_PATH buffers.
+    if (!Path || wcsnlen_s(Path, MAX_PATH) == MAX_PATH
+        || (Header_Size && !Header) || (Data_Size && !Data)) return false;
     const wchar_t* Separator = std::wcsrchr(Path, L'\\');
     if (!Separator) return false;
 
+    const size_t Directory_Length = static_cast<size_t>(Separator - Path) + 1;
+    if (Directory_Length >= MAX_PATH) return false;
+
     wchar_t Directory[MAX_PATH];
-    if (wcsncpy_s(Directory, Path, Separator - Path + 1) != 0) return false;
+    if (wcsncpy_s(Directory, Path, Directory_Length) != 0) return false;
 
     wchar_t Pending[MAX_PATH];
     if (!GetTempFileNameW(Directory, L"cwr", 0, Pending)) return false;

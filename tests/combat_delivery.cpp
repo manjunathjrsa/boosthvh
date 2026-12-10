@@ -11,6 +11,11 @@ void Check(bool value, const char* message)
 
 int main(int argc, char** argv)
 {
+    Check(!Combat_Defensive_Hold_Enabled(true,5),"global AA ignores saved defensive hold");
+    Check(!Combat_Defensive_Hold_Enabled(true,8),"global AA cannot postpone scan at max hold");
+    Check(!Combat_Defensive_Hold_Enabled(false,0),"zero hold disables legacy wait");
+    Check(Combat_Defensive_Hold_Enabled(false,5),"explicit legacy hold remains available");
+
     struct Shot { int Target; int Serial; };
     Shot queue[] = {{1, 10}, {2, 11}, {1, 12}, {3, 13}};
     int count = 4;

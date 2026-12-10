@@ -1,3 +1,22 @@
+#include "Combat_Angles.hpp"
+
+// One instance per aim command/weapon. Candidate searches must not repeatedly
+// enter PrimaryAttack just to obtain the same conditional spread value.
+struct Weapon_Spread_Sample
+{
+    float Value = 0.f;
+    bool Known = false;
+    template <typename Read> float Get(bool cache, Read read)
+    {
+        if (!cache || !Known)
+        {
+            Value = read();
+            Known = Combat_Angle_Finite(Value) && Value >= 0.f;
+        }
+        return Value;
+    }
+};
+
 float Weapon_Spread;
 
 void* Original_Weapon_Spread_Caller;

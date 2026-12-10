@@ -3,6 +3,7 @@
 // control flow, including its jump from the minimum-choke branch into the dynamic prediction.
 #include "../src/anti_aim/Anti_Aim_Classic.hpp"
 #include <cmath>
+#include <limits>
 #include <cstdio>
 #include <cstdlib>
 #include <random>
@@ -232,6 +233,50 @@ int main()
         }
     }
 
+    // r12.9.17 exact break: at every speed the group ends on the first command whose own end is past 64 + margin
+    // units, one command shorter than the old rule whenever the break needs no cap; every send still breaks
+    for (float Step : { 3.1f, 4.4f, 7.3f, 8.3f, 9.9f, 13.f, 13.75f, 20.f })
+    {
+        auto Path = [Step](int Command, float* At) { At[0] = Step * Command; At[1] = .3f * Command; At[2] = 0.f; };
+        for (float Margin : { 0.f, .5f })
+        {
+            float Old_Networked[3] = {}, New_Networked[3] = {};
+            int Old_Choked = 0, New_Choked = 0, Old_Groups = 0, New_Groups = 0, Old_Total = 0, New_Total = 0;
+            bool Previous_Predicted = false;
+            int Predictions = 0, Predictions_Missed = 0;
+            for (int Command = 0; Command < 3000; ++Command)
+            {
+                float Before[3], After[3];
+                Path(Command, Before); Path(Command + 1, After);
+                const float Start[3] = { New_Networked[0], New_Networked[1], New_Networked[2] };
+                const Classic_Choke_Result Old = Classic_Choke_Decide(Old_Choked, 2, 21, Before, After, Old_Networked);
+                const Classic_Choke_Result New = Classic_Choke_Decide(New_Choked, 2, 21, Before, After, New_Networked, nullptr, Margin);
+                // Extrapolated from this command's displacement: float rounding exactly at the boundary may miss
+                if (Command > 0 && Previous_Predicted) { ++Predictions; Predictions_Missed += !New.Send; }
+                Previous_Predicted = New.Predicted_Send;
+                if (Old.Send) { ++Old_Groups; Old_Total += Old_Choked + 1; Old_Choked = 0; } else ++Old_Choked;
+                if (New.Send)
+                {
+                    const float X = After[0] - Start[0], Y = After[1] - Start[1];
+                    if (New_Choked < 21)
+                    {
+                        Check(X * X + Y * Y > (64.f + Margin) * (64.f + Margin), "exact: a distance send is past 64 + margin");
+                        const float Back_X = X - Step, Back_Y = Y - .3f;
+                        Check(New_Choked < 2 || Back_X * Back_X + Back_Y * Back_Y <= (64.f + Margin) * (64.f + Margin),
+                            "exact: the command before had not passed it");
+                    }
+                    ++New_Groups; New_Total += New_Choked + 1; New_Choked = 0;
+                }
+                else ++New_Choked;
+            }
+            Check(Predictions_Missed * 50 <= Predictions, "exact: predicted sends are the next command's send");
+            const float Old_Length = static_cast<float>(Old_Total) / Old_Groups, New_Length = static_cast<float>(New_Total) / New_Groups;
+            if (Step * 22.f > 64.f + Margin + Step && Step * 3.f < 64.f)
+                Check(New_Length <= Old_Length - .99f, "exact: one command shorter than the old rule");
+            else Check(New_Length <= Old_Length, "exact: never longer");
+        }
+    }
+
     // Yaw: the same angles as the old source for both parities, sent and choked, negative command numbers too
     for (int Command = -5; Command < 6; ++Command)
         for (int Send = 0; Send < 2; ++Send)
@@ -442,6 +487,44 @@ int main()
         int Plus = 0;
         for (int Group = 0; Group < 1000; ++Group) Plus += Learner.Choose_Group(3, -1.f, true, Rng()) > 0.f;
         Check(Plus < 400, "learned from the drawn side, groups lean to the side he misses");
+    }
+
+    // Phase 3 / Pitch hardening: fake pitches must stay strictly inside the 179.91 (bucket 1023) mask
+    {
+        Check(Classic_Fake_Pitch_Value(false, 0u, false) == -180.0055f, "non-jitter fake-up stays -180.0055");
+        Check(Classic_Fake_Pitch_Value(true, 0u, false) == 179.9945f, "non-jitter fake-down stays +179.9945");
+        std::mt19937 Rng(777);
+        for (int i = 0; i < 200; ++i)
+        {
+            const unsigned int Draw = Rng();
+            const float Up = Classic_Fake_Pitch_Value(false, Draw, true);
+            const float Down = Classic_Fake_Pitch_Value(true, Draw, true);
+            Check(Up == -180.0055f, "fake-up stays inside negative 179.91 bucket without wire leak");
+            Check(Down == 179.9945f, "fake-down stays inside positive 179.91 bucket without wire leak");
+        }
+
+        Check(Classic_Break_Margin(-1.f) == 0.5f, "negative origin margin clamps to 0.5");
+        Check(Classic_Break_Margin(0.5f) == 0.5f, "small origin margin keeps 0.5 floor");
+        Check(std::fabs(Classic_Break_Margin(4.f) - 2.2f) < 1e-4f, "moderate margin scales 0.55x");
+        Check(Classic_Break_Margin(16.f) == 5.5f, "large origin margin capped at 5.5 units");
+        // Non-finite margins (/fp:fast can fold NaN comparisons away) fall back to the floor
+        Check(Classic_Break_Margin(std::numeric_limits<float>::quiet_NaN()) == 0.5f, "NaN origin margin falls back to 0.5");
+        Check(Classic_Break_Margin(std::numeric_limits<float>::infinity()) == 0.5f, "infinite origin margin falls back to 0.5");
+    }
+
+    // Maximum_Choked_Commands 1-3 with slow movement used std::clamp(Break_Limit, 4, Cap) with 4 > Cap
+    {
+        for (int Cap = 1; Cap <= 21; ++Cap)
+        {
+            for (float Speed : { 0.f, 100.f, 400.f, 479.f, 480.f, 900.f })
+            {
+                for (int Limit : { 1, 4, 14, 21 })
+                {
+                    const int Group = Classic_Adaptive_Group_Cap(Speed, 0.01f, 1, Cap, Limit, 12345u);
+                    Check(Group >= 1 && Group <= Cap, "adaptive group cap stays within 1..Maximum for every Maximum");
+                }
+            }
+        }
     }
 
     std::puts("Classic anti-aim regressions passed: old-source parity on 90,000+ commands, standing/moving/slow/minimum groups, mirrored side, direction fallback, r12 mid-choke & mixing, r12.1 feedback side");

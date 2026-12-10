@@ -77,6 +77,8 @@ void Redirected_Draw_Crosshair()
 	{
 		Visuals_Draw_ESP();
 
+		Visuals_Draw_Overlays();
+
 		Menu_Draw_Hud();
 
 		Menu_Draw();

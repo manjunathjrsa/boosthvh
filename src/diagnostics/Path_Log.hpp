@@ -15,10 +15,11 @@
 //     Y: his networked eye yaw (v2, r10), D: that yaw against the direction from him to me (0 facing me, +-180 his
 //     back to me, + to his left)
 //   PATH SHOT   -> #N | serial S | server T | real R | interval I | latency L | eye X Y Z | dir X Y Z | aim X Y Z |
-//                  feet X Y Z | lead L | mode M | chance C
+//                  feet X Y Z | lead L | mode M | chance C | rhythm K / group G
 //     server: my shot's tickbase time (when the server runs it), aim: the point aimed at, feet: the feet under it as
 //     predicted, lead: seconds of his movement the lead assumed, mode: Extrapolate_Mode used (1 or 2), chance: the
-//     predictor's own confidence (0-1)
+//     predictor's own confidence (0-1), rhythm (r12.9.19): the tick the rhythm lead aimed at (-1 = distribution aim)
+//     and his median group length in ticks
 
 constexpr __int32 Path_Log_Ring_Size = 32;
 
@@ -142,7 +143,7 @@ void Path_Log_Update(__int32 Number, float Simulation_Time, float Real_Time, __i
 	}
 }
 
-void Path_Log_Shot(__int32 Number, __int32 Serial, float Server_Time, float Real_Time, float Interval, float Latency, const float* Eye, const float* Direction, const float* Aim, const float* Feet, float Lead, __int32 Mode, float Chance)
+void Path_Log_Shot(__int32 Number, __int32 Serial, float Server_Time, float Real_Time, float Interval, float Latency, const float* Eye, const float* Direction, const float* Aim, const float* Feet, float Lead, __int32 Mode, float Chance, __int32 Rhythm_Tick = -1, __int32 Rhythm_Group = 0, float Rhythm_Phase = -1.f, float Held_Ms = -1.f, float Turn_Change_Degrees = -1.f)
 {
 	if (Interface_Path_Log.Integer == 0 || Number <= 0 || Number >= 65)
 	{
@@ -153,7 +154,7 @@ void Path_Log_Shot(__int32 Number, __int32 Serial, float Server_Time, float Real
 	{
 		Path_Log_Format_Written = 1;
 
-		Statistics_Log("PATH FORMAT -> v2 | PATH UPDATE: #N seq sim real ticks pos(x y z) ground break yaw to-me | MY PATH: seq time real ticks pos(x y z) ground speed | PATH SHOT: #N serial server real interval latency eye dir aim feet lead mode chance (see Path_Log.hpp)");
+		Statistics_Log("PATH FORMAT -> v2 | PATH UPDATE: #N seq sim real ticks pos(x y z) ground break yaw to-me | MY PATH: seq time real ticks pos(x y z) ground speed | PATH SHOT: #N serial server real interval latency eye dir aim feet lead mode chance rhythm(tick, -1 off)/group (see Path_Log.hpp)");
 	}
 
 	Path_Log_Write_Pending(Number);
@@ -165,7 +166,7 @@ void Path_Log_Shot(__int32 Number, __int32 Serial, float Server_Time, float Real
 		Length = 1.f;
 	}
 
-	Statistics_Log("PATH SHOT   -> #%d | serial %d | server %.4f | real %.4f | interval %.4f | latency %.4f | eye %.2f %.2f %.2f | dir %.5f %.5f %.5f | aim %.2f %.2f %.2f | feet %.2f %.2f %.2f | lead %.4f | mode %d | chance %.4f", Number, Serial, Server_Time, Real_Time, Interval, Latency, Eye[0], Eye[1], Eye[2], Direction[0] / Length, Direction[1] / Length, Direction[2] / Length, Aim[0], Aim[1], Aim[2], Feet[0], Feet[1], Feet[2], Lead, Mode, Chance);
+	Statistics_Log("PATH SHOT   -> #%d | serial %d | server %.4f | real %.4f | interval %.4f | latency %.4f | eye %.2f %.2f %.2f | dir %.5f %.5f %.5f | aim %.2f %.2f %.2f | feet %.2f %.2f %.2f | lead %.4f | mode %d | chance %.4f | rhythm %d / group %d | phase %.3f | held %.0f ms | turn change %.1f deg/s", Number, Serial, Server_Time, Real_Time, Interval, Latency, Eye[0], Eye[1], Eye[2], Direction[0] / Length, Direction[1] / Length, Direction[2] / Length, Aim[0], Aim[1], Aim[2], Feet[0], Feet[1], Feet[2], Lead, Mode, Chance, Rhythm_Tick, Rhythm_Group, Rhythm_Phase, Held_Ms, Turn_Change_Degrees);
 
 	Path_Log_Follow_Until[Number] = Real_Time + Path_Log_Follow;
 }

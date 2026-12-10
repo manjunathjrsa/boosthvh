@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include "../prediction/Prediction_Timing.hpp"
 #include "V7_Bind.hpp"
+#include "../diagnostics/Runtime_Diagnostics.hpp"
 
 void Statistics_Log(const char* format, ...);
 bool V7_Can_Charge();
@@ -23,6 +24,7 @@ int V7_Current_Weapon = 0;
 int V7_Last_Target = 0;
 double V7_Command_Start = 0.;
 unsigned int V7_Model_Epoch[65]{};
+unsigned int V7_Combat_Generation[65]{};
 unsigned int V7_Model_Headers[65]{}, V7_Model_Sets[65]{};
 
 inline double V7_Now_Ms()
@@ -83,6 +85,7 @@ struct V7_Network_Monitor
     }
 };
 V7_Network_Monitor V7_Network;
+Runtime_Diagnostic_State Runtime_Diagnostics;
 
 struct V7_Command_Context
 {
@@ -154,12 +157,24 @@ struct V7_Shift_Controller
         Reason = trial ? "automatic idle trial" : "experimental combat burst";
         Statistics_Log("SHIFT ATTEMPT -> session %u shift %d | %s | extra %d | previously observed cap %d", V7_Session, Id, Reason, Extra, Verified);
     }
-    bool Request_Shot(int input, int tick, int choked, int second_ready_ticks)
+    bool Compute_Shot_Window(int choked, int second_ready_ticks, int& extra, int& shots) const
     {
         if (In_Burst || Waiting || Faulted || !Local_Ready || !Mode || !Armed || Maximum <= 0) return false;
-        const int extra = (std::min)({Charge, Verified, Maximum, 14 - choked});
+        extra = (std::min)({Charge, Verified, Maximum, 14 - choked});
         if (extra <= 0) return false;
-        const int shots = Mode != 2 && second_ready_ticks > 0 && second_ready_ticks <= extra ? 2 : 1;
+        shots = Mode != 2 && second_ready_ticks > 0 && second_ready_ticks <= extra ? 2 : 1;
+        return true;
+    }
+    bool Ready_For_Shot(int choked, int second_ready_ticks) const
+    {
+        int extra = 0, shots = 0;
+        if (!Compute_Shot_Window(choked, second_ready_ticks, extra, shots)) return false;
+        return Mode != 1 || shots >= 2;
+    }
+    bool Request_Shot(int input, int tick, int choked, int second_ready_ticks)
+    {
+        int extra = 0, shots = 0;
+        if (!Compute_Shot_Window(choked, second_ready_ticks, extra, shots)) return false;
         if (Mode == 1 && shots < 2) { Reason = "weapon cycle does not fit the observed window"; return false; }
         Begin(extra, tick - 1, false); First = input; Shot_Limit = shots; return true;
     }
@@ -246,8 +261,11 @@ struct V7_Setting_Entry
 };
 V7_Setting_Entry V7_Settings[512];
 int V7_Setting_Count = 0;
+// Settings past the table's capacity are not known to the menu or to profiles; counted so the startup log can say so
+int V7_Setting_Dropped = 0;
 inline void V7_Register_Setting(Interface_Structure* value, const char* name, const char* initial, void (*handler)())
 {
+    if (initial && V7_Setting_Count >= 512) ++V7_Setting_Dropped;
     if (!initial || V7_Setting_Count >= 512) return;
     char* end = nullptr; std::strtof(initial, &end);
     auto& row = V7_Settings[V7_Setting_Count++]; row.Value = value; row.Handler = handler;

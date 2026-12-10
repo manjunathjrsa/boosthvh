@@ -90,7 +90,9 @@ int main()
     Check(mixed.Down_Probability(3, 1) >= .3f && mixed.Down_Probability(3, 1) <= .7f,
         "a heavily hit arm cannot eliminate random exploration");
     Check(!mixed.Observe(65, feedback, true) && !mixed.Active(-1, 3) && !mixed.Active(3, 4), "invalid indices are rejected");
-    auto invalid = feedback; invalid.Pitch_Weight[1] = std::numeric_limits<float>::quiet_NaN();
+    auto invalid = feedback;
+    volatile unsigned incoming_bits = 0x7fc00000u; const unsigned observed_bits = incoming_bits;
+    std::memcpy(&invalid.Pitch_Weight[1], &observed_bits, sizeof(observed_bits));
     Check(!mixed.Observe(3, invalid, true), "nonfinite weights are rejected under release floating-point settings");
     mixed.Reset(); Check(!mixed.Active(3, 1), "session/configuration reset clears armed state");
 
@@ -102,5 +104,22 @@ int main()
     Check(Classic_Defense_Movement(false, true, false, 0.f) == -1
         && Classic_Defense_Movement(true, true, false, std::numeric_limits<float>::quiet_NaN()) == -1,
         "unsupported movement and invalid speed stay unknown");
+    Classic_Pitch_Defense_Learner adapting;
+    Classic_Defense_Feedback up_only, down_only;
+    up_only.Cohort = down_only.Cohort = Classic_Defense_Cohort::Standing;
+    up_only.Pitch_Weight[0] = 1.f; down_only.Pitch_Weight[1] = 1.f;
+    for (int i = 0; i < 80; ++i)
+    { adapting.Observe(1, up_only, false); adapting.Observe(1, down_only, i % 2 == 0); }
+    const auto maxpro_before = adapting.Rows[2][0];
+    for (int i = 0; i < 6; ++i) adapting.Observe(1, up_only, true);
+    const auto& recent_row = adapting.Rows[1][0];
+    const float slow_up = (recent_row.Heads[0] + .25f) / (recent_row.Shots[0] + 5.f);
+    const float slow_down = (recent_row.Heads[1] + .25f) / (recent_row.Shots[1] + 5.f);
+    const float legacy = std::clamp(.5f + (slow_up - slow_down) * 2.5f, .3f, .7f);
+    Check(adapting.Down_Probability(1, 0) > legacy,
+        "a new cluster on the formerly safe pitch responds faster than long-term evidence alone");
+    Check(std::memcmp(&maxpro_before, &adapting.Rows[2][0], sizeof(maxpro_before)) == 0,
+        "NIGHT pitch updates do not alter Maxpro's row");
+
     std::puts("Classic pitch defense passed: first-head activation, per-condition evidence, historical mixtures, bounded selection and resets");
 }

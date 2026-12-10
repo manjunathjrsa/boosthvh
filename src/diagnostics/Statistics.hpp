@@ -1,10 +1,18 @@
+#include "../anti_aim/Classic_Global_Defense.hpp"
+bool Classic_Global_Defense_Enabled();
+extern int V7_Manual_Direction;
+extern bool V7_Invert;
 #include "../aim/Combat_Delivery.hpp"
 #include "../aim/Weapon_Aim_Policy.hpp"
 #include "../anti_aim/Anti_Aim_Adaptive.hpp"
 #include "../anti_aim/Defense_Side.hpp"
 #include "../anti_aim/Classic_Defense_Feedback.hpp"
 #include "../anti_aim/Defense_Controller.hpp"
+#include "../anti_aim/Native_Animation_Model.hpp"
 #include <atomic>
+#include "Diagnostic_IO.hpp"
+#include "../aim/Head_Point.hpp"
+#include "../aim/Head_Trace.hpp"
 
 Anti_Aim_Adaptive Adaptive_Pattern_Learner;
 Defense_History Defense_Packet_History;
@@ -14,6 +22,7 @@ Defense_Side_Learner Defense_Side_Results;
 Defense_Configuration Defense_Configuration_State;
 Classic_Defense_Statistics Classic_Defense_Results;
 Defense_Animation_Controller Defense_Animation;
+AA_Model_Controller AA_Model;
 Defense_Packet_Controller Defense_Packets;
 unsigned int Defense_Control_Calls;
 double Defense_Control_Time, Defense_Control_Max;
@@ -88,6 +97,8 @@ struct Statistics_Anti_Aim_Structure
 
 struct Statistics_Shot_Structure
 {
+	Head_Point_Choice Head_Point;
+    Head_Ray_Result Head_Ray;
 	Combat_Command_Timing Timing;
 	float Record_Simulation_Time;
 	unsigned int Resolver_Revision;
@@ -133,6 +144,21 @@ struct Statistics_Shot_Structure
 
 	__int32 Target_Health;
 
+	// Stance of the target when I fired and the configured head height, so a log can show whether chest hits on a head aim
+	// follow crouching targets or a particular Aim_Height (-1 unknown, 0 standing, 1 crouching)
+	__int8 Target_Stance;
+
+	// The aim height arm that placed the head point of a record shot (-1: not a height point or not adaptive), the pitch class
+	// it was learned in, and which head point a record shot used (-1: no record)
+	__int8 Height_Arm;
+
+	__int8 Height_Class;
+
+	__int8 Point_Index;
+
+	// Set by the aimbot after the shot is recorded (Interface_Aim_Height is declared after this header)
+	float Aim_Height;
+
 	float Target_Pitch;
 
 	__int8 Target_Pitch_Resolved;
@@ -151,6 +177,10 @@ struct Statistics_Shot_Structure
 
 	__int32 Target_Movement_Context;
     int Target_Yaw_State;
+
+	// r12.9.15: he had no weapon in his hands when I fired (T-pose, Unarmed_Target.hpp): the result trains no learner
+
+	__int8 Target_Unarmed;
 
 	// Target_On_Simulation 3: fired at his last record, between updates (0 = on a fresh update)
 
@@ -233,6 +263,16 @@ struct Statistics_Shot_Structure
 
 	__int32 Fire_Slack_Ticks;
 };
+
+inline void Statistics_Set_Head_Point(Statistics_Shot_Structure* shot, const Head_Point_Choice& point)
+{
+    if (!shot || !point.Valid) return;
+    shot->Head_Point = point;
+    shot->Aim_Height = point.Height;
+    shot->Height_Arm = static_cast<__int8>(point.Height_Arm);
+    shot->Height_Class = static_cast<__int8>(point.Pitch_Class);
+    shot->Point_Index = static_cast<__int8>(point.Point_Index);
+}
 
 // Wait_For_Impact 0: shots fired while an earlier one still waits for its result. Statistics_Shot is the oldest one,
 // the one the next events belong to; these follow in the order they were fired.
@@ -498,13 +538,19 @@ FILE* Statistics_Get_File()
 	{
 		if (!Statistics_File_Failed.load(std::memory_order_relaxed))
 		{
-			HMODULE Module;
+			HMODULE Module = nullptr;
 
-			GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (wchar_t*)&Statistics_Get_File, &Module);
+            const bool Module_Known = GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (wchar_t*)&Statistics_Get_File, &Module) != 0;
 
-			wchar_t Path[MAX_PATH];
+			wchar_t Path[MAX_PATH]{};
 
-			GetModuleFileNameW(Module, Path, MAX_PATH);
+            const DWORD Path_Length = Module_Known ? GetModuleFileNameW(Module, Path, MAX_PATH) : 0;
+            if (!Path_Length || Path_Length >= MAX_PATH)
+            {
+                Statistics_File_Failed.store(true, std::memory_order_relaxed);
+                fputs("[ - ] Statistics -> module path unavailable or too long; logging disabled\n", stderr);
+                return nullptr;
+            }
 
 			wchar_t* Separator = wcsrchr(Path, L'\\');
 
@@ -512,6 +558,18 @@ FILE* Statistics_Get_File()
 			{
 				Separator[1] = 0;
 			}
+            else
+            {
+                Statistics_File_Failed.store(true, std::memory_order_relaxed);
+                return nullptr;
+            }
+            const size_t Directory_Length = wcslen(Path);
+            if (Directory_Length + wcslen(L"Compitator_Ware_Log.txt") >= MAX_PATH)
+            {
+                Statistics_File_Failed.store(true, std::memory_order_relaxed);
+                fputs("[ - ] Statistics -> log directory too long; logging disabled\n", stderr);
+                return nullptr;
+            }
 
 			// Forty-fifth round: the log only grew (9 MB by 22.11). Past 8 MB at a session start it becomes
 			// a rotated file (named below) and a new Compitator_Ware_Log.txt starts. The rotated files stay readable for
@@ -533,7 +591,13 @@ FILE* Statistics_Get_File()
 
 			wchar_t Rotated_Name[64];
 
-			swprintf(Rotated_Name, sizeof(Rotated_Name) / sizeof(Rotated_Name[0]), L"Compitator_Ware_Log.%04u%02u%02u-%02u%02u%02u.txt", Rotation_Time.wYear, Rotation_Time.wMonth, Rotation_Time.wDay, Rotation_Time.wHour, Rotation_Time.wMinute, Rotation_Time.wSecond);
+            const int Rotated_Length = swprintf(Rotated_Name, sizeof(Rotated_Name) / sizeof(Rotated_Name[0]), L"Compitator_Ware_Log.%04u%02u%02u-%02u%02u%02u.txt", Rotation_Time.wYear, Rotation_Time.wMonth, Rotation_Time.wDay, Rotation_Time.wHour, Rotation_Time.wMinute, Rotation_Time.wSecond);
+            if (Rotated_Length < 0 || Directory_Length + static_cast<size_t>(Rotated_Length) >= MAX_PATH)
+            {
+                Statistics_File_Failed.store(true, std::memory_order_relaxed);
+                fputs("[ - ] Statistics -> rotated log path too long; logging disabled\n", stderr);
+                return nullptr;
+            }
 
 			wcsncat(Rotated_Path, Rotated_Name, MAX_PATH - wcslen(Rotated_Path) - 1);
 
@@ -560,9 +624,12 @@ FILE* Statistics_Get_File()
 
 				GetLocalTime(&Clock);
 
-				fprintf(Statistics_File, "\n==================== Session %04d-%02d-%02d %02d:%02d:%02d ====================\n", Clock.wYear, Clock.wMonth, Clock.wDay, Clock.wHour, Clock.wMinute, Clock.wSecond);
-
-				fflush(Statistics_File);
+				const int Header = fprintf(Statistics_File, "\n==================== Session %04d-%02d-%02d %02d:%02d:%02d ====================\n", Clock.wYear, Clock.wMonth, Clock.wDay, Clock.wHour, Clock.wMinute, Clock.wSecond);
+                if (Header < 0 || !Diagnostic_Write_And_Flush(Statistics_File, nullptr, 0))
+                {
+                    Statistics_File_Failed.store(true, std::memory_order_relaxed);
+                    fputs("[ - ] Statistics -> session header write failed; logging disabled\n", stderr);
+                }
 			}
 		}
 	}
@@ -606,23 +673,25 @@ void Statistics_Log_Write_Pending()
 
 		QueryPerformanceCounter(&Start);
 
-		fwrite(Full, 1, Size, Statistics_File);
+        bool Saved = Diagnostic_Write_And_Flush(Statistics_File, Full, Size);
 
 		if (Dropped != 0)
 		{
-			fprintf(Statistics_File, "[log] %d lines dropped: the log writer fell more than 1 MB behind\n", Dropped);
+            const int Note = fprintf(Statistics_File, "[log] %d lines dropped: the log writer fell more than 1 MB behind\n", Dropped);
+            Saved = Diagnostic_Write_And_Flush(Statistics_File, nullptr, 0) && Note >= 0 && Saved;
 		}
 
-		fflush(Statistics_File);
+        if (!Saved)
+        {
+            Statistics_File_Failed.store(true, std::memory_order_relaxed);
+            fputs("[ - ] Statistics -> incomplete log write/flush; logging disabled, buffered data may be lost\n", stderr);
+        }
 
 		QueryPerformanceCounter(&End);
 
 		LONG Elapsed_Us = (LONG)((End.QuadPart - Start.QuadPart) * 1000000 / Frequency.QuadPart);
 
-		if (Elapsed_Us > Statistics_Log_Write_Maximum_Us)
-		{
-			InterlockedExchange(&Statistics_Log_Write_Maximum_Us, Elapsed_Us);
-		}
+        Diagnostic_Publish_Max(Statistics_Log_Write_Maximum_Us, Elapsed_Us);
 	}
 
 	LeaveCriticalSection(&Statistics_Log_Write_Lock);
@@ -1011,6 +1080,9 @@ __int32 Pitch_Arm_Current(Player_Data_Structure* Player_Data);
 
 float Pitch_Arm_Candidate(float Network_Pitch, __int32 Arm);
 
+// r12.9: defined in Lag_Records.hpp (needs Aim_Height_Adaptive, declared after this header)
+void Aim_Height_Feedback(__int32 Target, __int32 Class, __int32 Arm, bool Head_Hit);
+
 void Statistics_Format_My_State_Now(char* Text, __int32 Size)
 {
 	void* Local_Player = *(void**)607867332;
@@ -1030,13 +1102,24 @@ void Statistics_Format_My_State_Now(char* Text, __int32 Size)
 	// r12.1: with Classic_Ground_Jitter the choked yaws are not the classic offsets: say what was sent (the same
 	// "aa classic pitch" and "(side ...)" fields, so the log scripts read both)
 
-	if (Interface_Anti_Aim_Classic.Integer == 1 && Interface_Classic_Ground_Jitter.Integer == 1)
+	if (Interface_Anti_Aim_Classic.Integer == 1 && Classic_Ground_Jitter_Enabled())
 	{
 		snprintf(Text, Size, "me: %s, speed %.0f, %s, last packet choked %d and moved %.0f units (lagcomp %s), aa classic pitch %.0f ground jitter sent %+.0f jitter %+.0f choked desync %+.0f (side %+.0f), move type %d, water %d", Statistics_Move_State_Name(Statistics_My_Move_State()), __builtin_hypotf(Velocity[0], Velocity[1]), On_Ground == 1 ? "on ground" : "in air", Statistics_Last_Send_Choked, Statistics_Last_Send_Distance, Statistics_Last_Send_Distance > 64.f ? "BROKEN" : "intact", Classic_Sent_Pitch(), Anti_Aim_Classic_Effective_Side() * Interface_Angle_Y.Floating_Point, Classic_Group_Yaw_Jitter, Classic_Choked_Desync_Side * Classic_Choked_Desync_Mag, Anti_Aim_Classic_Learned_Side(), Move_Type, Water_Level);
 
 		return;
 	}
 
+    if (Classic_Global_Defense_Enabled() && !V7_Manual_Direction && !V7_Invert)
+    {
+        const float side = Anti_Aim_Classic_Effective_Side();
+        const float first = Interface_First_Choked_Angle_Y.Floating_Point, second = Interface_Second_Choked_Angle_Y.Floating_Point;
+        const float sent = Interface_Angle_Y.Floating_Point;
+        snprintf(Text,Size,"me: %s, speed %.0f, %s, last packet choked %d and moved %.0f units (lagcomp %s), aa classic pitch %.0f choked %+.0f/%+.0f sent %+.0f (side %+.0f), move type %d, water %d, global side independent of sent yaw",
+            Statistics_Move_State_Name(Statistics_My_Move_State()),std::hypot(Velocity[0],Velocity[1]),On_Ground ? "on ground" : "in air",
+            Statistics_Last_Send_Choked,Statistics_Last_Send_Distance,Statistics_Last_Send_Distance>64.f ? "BROKEN" : "intact",Classic_Sent_Pitch(),
+            Classic_Global_Yaw(0.f,0,false,first,second,sent,side),Classic_Global_Yaw(0.f,1,false,first,second,sent,side),sent,side,Move_Type,Water_Level);
+        return;
+    }
 	if (Interface_Anti_Aim_Classic.Integer == 1)
 	{
 		snprintf(Text, Size, "me: %s, speed %.0f, %s, last packet choked %d and moved %.0f units (lagcomp %s), aa classic pitch %.0f choked %+.0f/%+.0f sent %+.0f (side %+.0f), move type %d, water %d", Statistics_Move_State_Name(Statistics_My_Move_State()), __builtin_hypotf(Velocity[0], Velocity[1]), On_Ground == 1 ? "on ground" : "in air", Statistics_Last_Send_Choked, Statistics_Last_Send_Distance, Statistics_Last_Send_Distance > 64.f ? "BROKEN" : "intact", Classic_Sent_Pitch(), Anti_Aim_Classic_Effective_Side() * Interface_First_Choked_Angle_Y.Floating_Point, Anti_Aim_Classic_Effective_Side() * Interface_Second_Choked_Angle_Y.Floating_Point, Anti_Aim_Classic_Effective_Side() * Interface_Angle_Y.Floating_Point, Anti_Aim_Classic_Effective_Side(), Move_Type, Water_Level);
@@ -1061,6 +1144,62 @@ char Statistics_Alive_State_Text[512];
 
 float Statistics_Alive_State_Real_Time = -100.f;
 
+// r12.9: my speed over the last second, so a line about a hit can say how fast I was before it. Being hit slows me
+// (log 13:06:42: HURT BY at speed 263, the SHOT AT ME line a tick later at 190), so the speed read when the event
+// arrives made "walking slowly" look like the weak spot of the anti-aim (50-70% of enemy shots hit, against 26% at full
+// speed); the HURT BY speeds, read first, match the misses at every speed above 120.
+
+constexpr __int32 Statistics_Speed_History_Size = 128;
+
+float Statistics_Speed_History_Time[Statistics_Speed_History_Size];
+
+float Statistics_Speed_History_Value[Statistics_Speed_History_Size];
+
+__int32 Statistics_Speed_History_Next;
+
+// The speed I had Seconds_Ago before now, from the nearest remembered command (-1 when nothing that old is known)
+
+float Statistics_Speed_Before(float Seconds_Ago)
+{
+	const float Now = (*(Global_Variables_Structure**)607726732)->Real_Time;
+
+	float Best_Gap = 0.06f;
+
+	float Speed = -1.f;
+
+	for (__int32 Index = 0; Index != Statistics_Speed_History_Size; Index += 1)
+	{
+		if (Statistics_Speed_History_Time[Index] == 0.f) continue;
+
+		const float Gap = __builtin_fabsf(Statistics_Speed_History_Time[Index] - (Now - Seconds_Ago));
+
+		if (Gap < Best_Gap)
+		{
+			Best_Gap = Gap;
+
+			Speed = Statistics_Speed_History_Value[Index];
+		}
+	}
+
+	return Speed;
+}
+
+// " | speed before the hit N" for the lines about shots at me: one round trip back, which is when the server ran the shot
+
+void Statistics_Format_Speed_Before(char* Text, __int32 Size)
+{
+	Text[0] = 0;
+
+	const float Round_Trip = V7_Network.Valid ? V7_Network.Raw_Outgoing + V7_Network.Raw_Incoming : 0.2f;
+
+	const float Before = Statistics_Speed_Before(Round_Trip < 0.05f ? 0.05f : (Round_Trip > 0.4f ? 0.4f : Round_Trip));
+
+	if (Before >= 0.f)
+	{
+		snprintf(Text, Size, " | speed before the hit %.0f", Before);
+	}
+}
+
 void Statistics_Remember_My_State(float Real_Time)
 {
 	void* Local_Player = *(void**)607867332;
@@ -1073,6 +1212,16 @@ void Statistics_Remember_My_State(float Real_Time)
 	Statistics_Format_My_State_Now(Statistics_Alive_State_Text, sizeof(Statistics_Alive_State_Text));
 
 	Statistics_Alive_State_Real_Time = Real_Time;
+
+	{
+		float* Velocity = (float*)((unsigned __int32)Local_Player + 224);
+
+		Statistics_Speed_History_Time[Statistics_Speed_History_Next] = Real_Time;
+
+		Statistics_Speed_History_Value[Statistics_Speed_History_Next] = __builtin_hypotf(Velocity[0], Velocity[1]);
+
+		Statistics_Speed_History_Next = (Statistics_Speed_History_Next + 1) % Statistics_Speed_History_Size;
+	}
 }
 
 void Statistics_Format_My_State(char* Text, __int32 Size)
@@ -1192,7 +1341,10 @@ __int8 Statistics_Fire_Ready(void* Local_Player, void* Weapon, Global_Variables_
 
 	float Next_Weapon = *(float*)((unsigned __int32)Weapon + 1720);
 
-	float Ready_At = max(Next_Player, Next_Weapon) + Statistics_Fire_Margin_Ticks * Global_Variables->Interval_Per_Tick;
+	const __int32 Effective_Margin = (V7_Network.Valid && (V7_Network.Jitter > 0.015f || Combat_Current_Timing.Effective_RTT() >= 0.16f))
+		? max(Statistics_Fire_Margin_Ticks, 2) : Statistics_Fire_Margin_Ticks;
+
+	float Ready_At = max(Next_Player, Next_Weapon) + Effective_Margin * Global_Variables->Interval_Per_Tick;
 
 	if (Ready_At > Statistics_Server_Time)
 	{
@@ -1359,9 +1511,22 @@ void Statistics_Finalize_Shot()
 
 	// Bruteforce_Adaptive learns from every head-aim shot the server registered
 
+	// r12.9.15: a shot at an unarmed (T-posed) enemy says nothing about his anti-aim: no angle, height or pitch learning
+
+	const bool Learnable = Statistics_Shot.Target_Unarmed == 0;
 	const bool Current_Model = Statistics_Shot.Target > 0 && Statistics_Shot.Target < 65
         && Statistics_Shot.Model_Epoch == V7_Model_Epoch[Statistics_Shot.Target];
-	if (Current_Model && Statistics_Shot.Has_Angle == 1 && Statistics_Shot.Resolver_Revision == Bruteforce_Angles_Revision)
+    if (Learnable && Current_Model && Statistics_Shot.Resolver_Revision == Bruteforce_Angles_Revision
+        && Statistics_Shot.Body == 0 && Statistics_Shot.Height_Arm >= 0)
+    {
+        const bool head = Statistics_Shot.Damage != 0 && Statistics_Shot.Head == 1;
+        const bool record_relevant = Statistics_Shot.Record_Path == 1 && Boost_Combat_Policy::Resolver_Feedback_Relevant(
+            false,head,Miss_Reason,true,Statistics_Shot.Safe_Covered,Statistics_Shot.Safe_Total);
+        if (Head_Height_Feedback_Relevant(Statistics_Shot.Extrapolated != 0,
+            Statistics_Shot.Impact != 0 || Statistics_Shot.Damage != 0,head,record_relevant))
+            Aim_Height_Feedback(Statistics_Shot.Target,Statistics_Shot.Height_Class,Statistics_Shot.Height_Arm,head);
+    }
+	if (Learnable && Current_Model && Statistics_Shot.Has_Angle == 1 && Statistics_Shot.Resolver_Revision == Bruteforce_Angles_Revision)
 	{
 		if (Statistics_Shot.Impact == 1 || Statistics_Shot.Damage != 0)
 		{
@@ -1381,12 +1546,13 @@ void Statistics_Finalize_Shot()
 			{
 				if (Statistics_Shot.Extrapolated == 1 && Interface_Resolver_Extrapolated.Integer >= 2)
 				{
-					Bruteforce_Learn_Extrapolated(Statistics_Shot.Target, Statistics_Shot.Angle, Head_Hit);
+					Bruteforce_Learn_Extrapolated(Statistics_Shot.Target, Statistics_Shot.Angle, Head_Hit, Statistics_Shot.Target_Pitch);
 				}
 				else
 				{
 					Bruteforce_Learn(Statistics_Shot.Target, Statistics_Shot.Angle, Head_Hit, Statistics_Shot.Target_Choked_Ticks,
-						Statistics_Shot.Target_Pitch, Statistics_Shot.Target_Movement_Context, Statistics_Shot.Target_Yaw_State);
+						Statistics_Shot.Target_Pitch, Statistics_Shot.Target_Movement_Context, Statistics_Shot.Target_Yaw_State,
+						Statistics_Shot.Record_Path == 1 ? Statistics_Shot.Record_Simulation_Time : -1.f);
 
 					Bruteforce_On_Result(Statistics_Shot.Target, Head_Hit);
 				}
@@ -1457,6 +1623,8 @@ void Statistics_Finalize_Shot()
 
 	snprintf(Statistics_Last_Result, sizeof(Statistics_Last_Result), "%s", Result);
 
+	Visuals_Log_Shot_Result(Statistics_Shot.Target, Result);
+
 	// Body_Aim 2 switches to the body after Body_Aim_Misses head misses on this target
 
 	if (Current_Model)
@@ -1473,7 +1641,7 @@ void Statistics_Finalize_Shot()
 				{
 					float Taken = (float)min(Statistics_Shot.Damage, Statistics_Shot.Target_Health <= 0 ? 100 : Statistics_Shot.Target_Health);
 					if (auto* Result = Weapon_Aim_Results.Find(Statistics_Shot.Weapon_Aim_Key, Statistics_Shot.Target))
-						Result->Observe(Statistics_Shot.Body != 0, Taken, Statistics_Shot.Head != 0 && Statistics_Shot.Damage != 0, Statistics_Shot.Killed != 0);
+						Result->Observe(Statistics_Shot.Body != 0, Taken, Statistics_Shot.Head != 0 && Statistics_Shot.Damage != 0, Statistics_Shot.Killed != 0, Headshot_Only_Active() != 0);
 
 					if (Statistics_Shot.Body == 1)
 					{
@@ -1485,7 +1653,7 @@ void Statistics_Finalize_Shot()
 					{
 						Player_Data->Aim_Head_Shots += 1.f;
 
-						Player_Data->Aim_Head_Damage += Taken;
+						Player_Data->Aim_Head_Damage += Weapon_Aim_Credit(Taken, Statistics_Shot.Head != 0 && Statistics_Shot.Damage != 0, Headshot_Only_Active() != 0);
 					}
 
 					// He changes settings too: old results fade once 30 shots are on record
@@ -1505,7 +1673,7 @@ void Statistics_Finalize_Shot()
 
 			// Pitch arms (Update_Animation.hpp): where a head-aimed hit landed tells whether his head is at the pitch I used
 
-			if (Statistics_Shot.Body == 0 && Statistics_Shot.Damage != 0
+			if (Learnable && Statistics_Shot.Body == 0 && Statistics_Shot.Damage != 0
 				&& Boost_Combat_Policy::Pitch_Feedback_Relevant(Statistics_Shot.Extrapolated != 0,
 					Statistics_Shot.Wall != 0, Statistics_Shot.Hitgroup, Interface_Pitch_Wall_Feedback.Integer == 1))
 			{
@@ -1515,15 +1683,16 @@ void Statistics_Finalize_Shot()
 			// r10 (Pitch_Close_Pass): an extrapolated chest/stomach hit counts when PREDICT CHECK saw the bullet pass his real
 			// spot at the aimed height (Post_Data_Update.hpp), now or when that check ends
 
-			else if (Statistics_Shot.Body == 0 && Statistics_Shot.Damage != 0 && Statistics_Shot.Extrapolated != 0
+			else if (Learnable && Statistics_Shot.Body == 0 && Statistics_Shot.Damage != 0 && Statistics_Shot.Extrapolated != 0
 				&& Statistics_Shot.Wall == 0 && (Statistics_Shot.Hitgroup == 2 || Statistics_Shot.Hitgroup == 3))
 			{
 				Close_Pass_On_Result(Statistics_Shot.Target, Statistics_Shot.Serial, Statistics_Shot.Target_Pitch, Statistics_Shot.Target_Pitch_Used, Statistics_Shot.Hitgroup);
 			}
 
-			// Any hit (head or body) gives the head another try: body shots only did ~20 damage and never killed
+			// With a head-only objective, a registered body hit is a failed head
+            // attempt. It must not clear the head-miss history.
 
-			if (Statistics_Shot.Damage != 0)
+			if (Statistics_Shot.Damage != 0 && (Statistics_Shot.Head != 0 || !Headshot_Only_Active()))
 			{
 				Player_Data->Head_Misses = 0;
 			}
@@ -1531,7 +1700,7 @@ void Statistics_Finalize_Shot()
 			{
 				if (Statistics_Shot.Body == 0)
 				{
-					Player_Data->Head_Misses += Statistics_Shot.Impact;
+					Player_Data->Head_Misses += Statistics_Shot.Impact || Statistics_Shot.Damage != 0;
 				}
 			}
 		}
@@ -1579,11 +1748,62 @@ void Statistics_Finalize_Shot()
 		snprintf(Lag_Text, sizeof(Lag_Text), " | lag record %d back%s, safe point %d/%d%s", Statistics_Shot.Record_Age, Statistics_Shot.Shot_Record == 1 ? " (he fired in it)" : "", Statistics_Shot.Safe_Covered, Statistics_Shot.Safe_Total, Statistics_Shot.Override == 1 ? ", resolver: he doesn't choke" : "");
 	}
 
+	// The height the head point was aimed at: an arm of the learner, another head point of a record, or the plain setting
+
+	char Height_Text[40];
+
+	if (Statistics_Shot.Height_Arm >= 0)
+	{
+		snprintf(Height_Text, sizeof(Height_Text), "%.2f (arm %d)", Statistics_Shot.Aim_Height, Statistics_Shot.Height_Arm);
+	}
+	else if (Statistics_Shot.Head_Point.Valid && Statistics_Shot.Head_Point.Height >= 0.f)
+    {
+        snprintf(Height_Text,sizeof(Height_Text),"%.2f (point %d)",Statistics_Shot.Head_Point.Height,Statistics_Shot.Head_Point.Point_Index);
+    }
+    else if (Statistics_Shot.Head_Point.Valid)
+    {
+        if (Statistics_Shot.Head_Point.Point_Index >= 0)
+            snprintf(Height_Text,sizeof(Height_Text),"point %d (nonvertical)",Statistics_Shot.Head_Point.Point_Index);
+        else snprintf(Height_Text,sizeof(Height_Text),"live head point");
+    }
+	else if (Statistics_Shot.Point_Index > 0)
+	{
+		snprintf(Height_Text, sizeof(Height_Text), "point %d", Statistics_Shot.Point_Index);
+	}
+	else
+	{
+		snprintf(Height_Text, sizeof(Height_Text), "%.2f", Statistics_Shot.Aim_Height);
+	}
+
 	char Pitch_Arm_Text[40];
 
 	snprintf(Pitch_Arm_Text, sizeof(Pitch_Arm_Text), " (pitch arm: aimed as %.0f)", Statistics_Shot.Target_Pitch_Used);
 
-	Statistics_Log("MY SHOT    -> %s (#%d) | aim %s%s%s | resolver angle %s%s | %s | his pitch %.2f%s | his choke %d, moved %.0f units%s, %s record | ping %.0f ms | interp %.0f ms | tick delta %d | distance %.0f | me: speed %.0f, %s%s", Name, Statistics_Shot.Target, Statistics_Shot.Body == 1 ? "BODY" : "head", Lethal_Text, Wall_Text, Angle_Text, Statistics_Shot.Memorized == 1 ? " (memorized)" : "", Result, Statistics_Shot.Target_Pitch, Statistics_Shot.Target_Pitch_Arm != 0 ? Pitch_Arm_Text : (Statistics_Shot.Target_Pitch_Resolved == 1 ? " (fake, resolved to 90)" : ""), Statistics_Shot.Target_Choked_Ticks, Statistics_Shot.Target_Update_Distance, Statistics_Shot.Target_Update_Distance > 64.f ? " (his lagcomp BROKEN)" : "", Record_Text, Statistics_Shot.Latency * 1000.f, Statistics_Shot.Interpolation * 1000.f, Statistics_Shot.Backtrack, Statistics_Shot.Distance, Statistics_Shot.My_Speed, Statistics_Shot.My_Air == 1 ? "in air" : "on ground", Lag_Text);
+	Statistics_Log("MY SHOT    -> %s (#%d) | aim %s%s%s | resolver angle %s%s | %s | his pitch %.2f%s | his choke %d, moved %.0f units%s, %s record | ping %.0f ms | interp %.0f ms | tick delta %d | distance %.0f | his stance %s, aim height %s | me: speed %.0f, %s%s%s", Name, Statistics_Shot.Target, Statistics_Shot.Body == 1 ? "BODY" : "head", Lethal_Text, Wall_Text, Angle_Text, Statistics_Shot.Memorized == 1 ? " (memorized)" : "", Result, Statistics_Shot.Target_Pitch, Statistics_Shot.Target_Pitch_Arm != 0 ? Pitch_Arm_Text : (Statistics_Shot.Target_Pitch_Resolved == 1 ? " (fake, resolved to 90)" : ""), Statistics_Shot.Target_Choked_Ticks, Statistics_Shot.Target_Update_Distance, Statistics_Shot.Target_Update_Distance > 64.f ? " (his lagcomp BROKEN)" : "", Record_Text, Statistics_Shot.Latency * 1000.f, Statistics_Shot.Interpolation * 1000.f, Statistics_Shot.Backtrack, Statistics_Shot.Distance, Statistics_Shot.Target_Stance == 1 ? "crouching" : (Statistics_Shot.Target_Stance == 0 ? "standing" : "unknown"), Height_Text, Statistics_Shot.My_Speed, Statistics_Shot.My_Air == 1 ? "in air" : "on ground", Lag_Text,
+		Statistics_Shot.Target_Unarmed == 1 ? " | he was UNARMED (T-pose: head center, resolver not trained)" : "");
+    Statistics_Log("HEAD OBJECTIVE -> session %u serial %d target #%d | aimed head %d registered %d head success %d | actual group %d damage %d kill %d | non-head contact is not head success",
+        V7_Session, Statistics_Shot.Serial, Statistics_Shot.Target, Statistics_Shot.Body == 0,
+        Statistics_Shot.Damage != 0, Statistics_Shot.Body == 0 && Statistics_Shot.Damage != 0 && Statistics_Shot.Head != 0,
+        Statistics_Shot.Hitgroup, Statistics_Shot.Damage, Statistics_Shot.Killed);
+    Statistics_Log("HEAD TRACE -> version 2 session %u serial %d input %d | model epoch %u resolver revision %u | valid %d first group %d first/head distance %.3f/%.3f | provenance captured-client-record, unavailable geometry stays invalid | actual group %d",
+        V7_Session,Statistics_Shot.Serial,Statistics_Shot.Input_Command,Statistics_Shot.Model_Epoch,
+        Statistics_Shot.Resolver_Revision,Statistics_Shot.Head_Ray.Valid,Statistics_Shot.Head_Ray.First_Group,
+        Statistics_Shot.Head_Ray.First_Distance,Statistics_Shot.Head_Ray.Head_Distance,Statistics_Shot.Hitgroup);
+    Statistics_Log("HEAD VERDICT -> session %u serial %d | %s | position, pose and obstruction require separate evidence; legacy miss labels are heuristic",
+        V7_Session,Statistics_Shot.Serial,Head_Outcome_Classify(Statistics_Shot.Damage!=0,Statistics_Shot.Head!=0,
+            Statistics_Shot.Impact!=0,Statistics_Shot.Extrapolated!=0,Statistics_Shot.Head_Ray));
+    Statistics_Log("SHOT CLOCK -> session %u serial %d input %u | clock %s base %.6f planned delay %d ticks execution estimate %.6f interval %.6f | serialized %d is not a server acknowledgement",
+        Statistics_Shot.Timing.Session,Statistics_Shot.Serial,Statistics_Shot.Timing.Input,
+        Statistics_Shot.Timing.Server_Clock ? "tickbase":"latency-fallback",Statistics_Shot.Timing.Base_Execution_Time,
+        Statistics_Shot.Timing.Planned_Delay_Ticks,Statistics_Shot.Timing.Execution_Time,
+        Statistics_Shot.Timing.Interval,Statistics_Shot.Serialized);
+    if (Statistics_Shot.Head_Point.Valid)
+        Statistics_Log("HEAD POINT -> session %u serial %d | path %d index %d height %.3f arm %d pitch class %d | yaw %d timing tick %d | xyz %.3f %.3f %.3f clearance %.3f modeled score %.4f | nonvertical height -1, outcome is separate",
+            V7_Session,Statistics_Shot.Serial,static_cast<int>(Statistics_Shot.Head_Point.Path),Statistics_Shot.Head_Point.Point_Index,
+            Statistics_Shot.Head_Point.Height,Statistics_Shot.Head_Point.Height_Arm,Statistics_Shot.Head_Point.Pitch_Class,
+            Statistics_Shot.Head_Point.Yaw,Statistics_Shot.Head_Point.Timing_Tick,
+            Statistics_Shot.Head_Point.Point[0],Statistics_Shot.Head_Point.Point[1],Statistics_Shot.Head_Point.Point[2],
+            Statistics_Shot.Head_Point.Clearance,Statistics_Shot.Head_Point.Score);
     if (Statistics_Shot.Shift_Id)
     {
         Statistics_Log("SHIFT SHOT RESULT -> session %u shift %d ordinal %d | serial %d | serialized %d | %s | model epoch %u current %d",
@@ -1778,6 +1998,8 @@ Statistics_Shot_Structure* Statistics_Record_Shot(__int32 Target, __int8 Body, _
 	Shot->Pending = 1;
 
 	Shot->Angle_Index = -1;
+    Shot->Input_Command=V7_Command.Input;
+    Shot->Head_Ray={};
 	Shot->Timing = Combat_Current_Timing;
 	Shot->Resolver_Revision = Bruteforce_Angles_Revision;
     Shot->Shift_Id = V7_Command.Shift;
@@ -1834,6 +2056,14 @@ Statistics_Shot_Structure* Statistics_Record_Shot(__int32 Target, __int8 Body, _
 
 	Shot->Target_Health = Target_Health;
 
+	Shot->Target_Stance = -1;
+
+	Shot->Height_Arm = -1;
+
+	Shot->Point_Index = -1;
+
+	Shot->Target_Unarmed = Unarmed_Target(Target) ? 1 : 0;
+
 	{
 		void* Local_Player = *(void**)607867332;
 
@@ -1849,6 +2079,12 @@ Statistics_Shot_Structure* Statistics_Record_Shot(__int32 Target, __int8 Body, _
 		if (Target < 65)
 		{
 			Shot->Target_Pitch = Players_Data[Target].Network_Pitch;
+
+			{
+				void* Target_Entity = *(void**)((unsigned __int32)607973860 + ((Target - 4097) << 4));
+
+				Shot->Target_Stance = Target_Entity == nullptr ? -1 : ((*(__int32*)((unsigned __int32)Target_Entity + 692) & 2) != 0 ? 1 : 0);
+			}
 
 			Shot->Target_Pitch_Resolved = Players_Data[Target].Pitch_Resolved;
 
@@ -1919,7 +2155,7 @@ void Bruteforce_Pending_Counts(__int32 Player_Number, __int32 Context, float* Pe
 
 		float Age = Now - Shot->Fire_Real_Time;
 
-		if (Age < 0.f || Age > 1.f)
+		if (Age < 0.f || Age > 1.5f)
 		{
 			continue;
 		}
@@ -1930,6 +2166,36 @@ void Bruteforce_Pending_Counts(__int32 Player_Number, __int32 Context, float* Pe
             Context_Counts[Shot->Angle_Index] += 1.f;
 	}
 
+}
+
+void Bruteforce_Pending_Extrap_Counts(__int32 Player_Number, float* Pending_Counts, __int32 Count)
+{
+	float Now = (*(Global_Variables_Structure**)607726732)->Real_Time;
+
+	for (__int32 Pending = 0; Pending < Statistics_Pending_Count(); Pending += 1)
+	{
+		Statistics_Shot_Structure* Shot = Statistics_Pending_At(Pending);
+
+		if (Shot->Target != Player_Number || Shot->Extrapolated != 1
+			|| Shot->Angle_Index < 0 || Shot->Angle_Index >= Count || Shot->Override == 1
+			|| Shot->Resolver_Revision != Bruteforce_Angles_Revision || Shot->Model_Epoch != V7_Model_Epoch[Player_Number])
+		{
+			continue;
+		}
+
+		if (Shot->Damage != 0 && Shot->Head == 1)
+		{
+			continue;
+		}
+
+		float Age = Now - Shot->Fire_Real_Time;
+		if (Age < 0.f || Age > 1.5f)
+		{
+			continue;
+		}
+
+		Pending_Counts[Shot->Angle_Index] += 1.f;
+	}
 }
 
 Statistics_Shot_Structure* Statistics_Find_Serial(__int32 Serial)
@@ -2367,7 +2633,11 @@ void Statistics_On_Shot_At_Me(__int32 Enemy, __int8 Hurt, float Distance)
 
 	Statistics_Format_My_State(State_Text, sizeof(State_Text));
 
-	Statistics_Log("SHOT AT ME -> %s (#%d) | %s | my anti-aim angle when he fired %s | %s", Name, Enemy, Result_Text, Angle_Text, State_Text);
+	char Speed_Text[48];
+
+	Statistics_Format_Speed_Before(Speed_Text, sizeof(Speed_Text));
+
+	Statistics_Log("SHOT AT ME -> %s (#%d) | %s | my anti-aim angle when he fired %s | %s%s", Name, Enemy, Result_Text, Angle_Text, State_Text, Speed_Text);
 }
 
 void Statistics_On_Hurt_By(__int32 Enemy, __int32 Hitgroup, __int32 Damage)
@@ -2404,7 +2674,11 @@ void Statistics_On_Hurt_By(__int32 Enemy, __int32 Hitgroup, __int32 Damage)
 
 	Statistics_Format_My_State(State_Text, sizeof(State_Text));
 
-	Statistics_Log("HURT BY    -> %s (#%d) | my anti-aim angle when he fired %s | %s, %d dmg | %s", Name, Enemy, Angle_Text, Statistics_Hitgroup_Name(Hitgroup), Damage, State_Text);
+	char Speed_Text[48];
+
+	Statistics_Format_Speed_Before(Speed_Text, sizeof(Speed_Text));
+
+	Statistics_Log("HURT BY    -> %s (#%d) | my anti-aim angle when he fired %s | %s, %d dmg | %s%s", Name, Enemy, Angle_Text, Statistics_Hitgroup_Name(Hitgroup), Damage, State_Text, Speed_Text);
 }
 
 void Statistics_On_Killed_By(__int32 Enemy, __int8 Headshot)
@@ -2556,9 +2830,101 @@ void Statistics_Perf_Add(__int32 Section, double Start)
 	Statistics_Perf_Calls[Section] += 1;
 }
 
+double Runtime_Diagnostics_Report_Start = 0.;
+Diagnostic_CPU Runtime_Diagnostics_CPU;
+
+bool Runtime_Diagnostics_Sample_CPU(double now)
+{
+    FILETIME created, exited, kernel, user, thread_created, thread_exited, thread_kernel, thread_user;
+    if (!GetProcessTimes(GetCurrentProcess(), &created, &exited, &kernel, &user)
+        || !GetThreadTimes(GetCurrentThread(), &thread_created, &thread_exited, &thread_kernel, &thread_user)) return false;
+    const auto ticks = [](const FILETIME& time)
+    { return (static_cast<std::uint64_t>(time.dwHighDateTime) << 32) | time.dwLowDateTime; };
+    return Runtime_Diagnostics_CPU.Observe(now, ticks(kernel) + ticks(user),
+        ticks(thread_kernel) + ticks(thread_user), GetCurrentThreadId());
+}
+
+void Runtime_Diagnostics_Reset()
+{
+    Runtime_Diagnostics.Reset();
+    Runtime_Diagnostics_Report_Start = 0.;
+    Runtime_Diagnostics_CPU = {};
+}
+
+void Runtime_Diagnostics_Report()
+{
+    if (!Interface_Runtime_Diagnostics.Integer || !*reinterpret_cast<void**>(540608912))
+    {
+        if (Runtime_Diagnostics_Report_Start != 0.) Runtime_Diagnostics_Reset();
+        return;
+    }
+    const double now = V7_Now_Ms();
+    if (!Diagnostic_Finite(now) || now <= 0.) return;
+    if (!Runtime_Diagnostics_Report_Start)
+    { Runtime_Diagnostics_Report_Start = now; Runtime_Diagnostics_Sample_CPU(now); return; }
+    if (now < Runtime_Diagnostics_Report_Start) { Runtime_Diagnostics_Reset(); return; }
+    if (now - Runtime_Diagnostics_Report_Start < 10000.) return;
+    const auto& d = Runtime_Diagnostics;
+    const bool CPU_Valid = Runtime_Diagnostics_Sample_CPU(now);
+    Statistics_Log("CPU DIAG -> valid %d | process %.1f%% callback thread %.1f%% | 100%% is one logical CPU, process includes game and all loaded modules | callback thread id %lu",
+        CPU_Valid, CPU_Valid ? Runtime_Diagnostics_CPU.Process_Percent : 0.,
+        CPU_Valid ? Runtime_Diagnostics_CPU.Thread_Percent : 0., GetCurrentThreadId());
+    Statistics_Log("NETWORK DIAG -> window %.2f s | latency samples %llu outgoing mean/max %.1f/%.1f ms incoming %.1f/%.1f ms | latency sample change mean/max %.1f/%.1f ms (not packet jitter) | invalid %u | packet loss and burst loss unavailable: no verified receive-sequence denominator",
+        (now - Runtime_Diagnostics_Report_Start) / 1000., static_cast<unsigned long long>(d.Outgoing.Count),
+        d.Outgoing.Mean, d.Outgoing.Maximum, d.Incoming.Mean, d.Incoming.Maximum,
+        d.Latency_Change.Mean, d.Latency_Change.Maximum, d.Invalid_Latency);
+    Statistics_Log("UPDATE DIAG -> snapshot callbacks %u interval samples %llu mean/max %.2f/%.2f ms deviation %.2f bunched-under-1ms %u gaps-over-250ms %u age %.1f ms | send calls %u mean/max %.2f/%.2f ms gaps-over-250ms %u age %.1f ms nonpositive returns %u | clock rewinds %u invalid %u | callbacks/calls are not wire datagrams; gaps alone do not identify loss or server/network origin",
+        d.Snapshots.Events, static_cast<unsigned long long>(d.Snapshots.Intervals.Count),
+        d.Snapshots.Intervals.Mean, d.Snapshots.Intervals.Maximum, d.Snapshots.Intervals.Deviation(),
+        d.Snapshots.Bunched, d.Snapshots.Gaps_250ms, d.Snapshots.Age(now),
+        d.Send_Calls.Events, d.Send_Calls.Intervals.Mean, d.Send_Calls.Intervals.Maximum,
+        d.Send_Calls.Gaps_250ms, d.Send_Calls.Age(now), d.Nonpositive_Send_Returns,
+        d.Snapshots.Rewinds + d.Send_Calls.Rewinds, d.Snapshots.Invalid + d.Send_Calls.Invalid);
+    Statistics_Log("MOVEMENT DIAG -> observations %u same-sim-time moved %u sim rewinds %u ground transitions %u invalid %u | finite-difference vs entity velocity residual mean/max %.1f/%.1f u/s (%llu samples; not authoritative velocity error) | recently observed slots aged 250-1000 ms %u | identity/fresh-state resets exclude old comparisons",
+        d.Observations, d.Same_Time_Moves, d.Simulation_Rewinds, d.Ground_Transitions, d.Invalid_Observations,
+        d.Velocity_Residual.Mean, d.Velocity_Residual.Maximum, static_cast<unsigned long long>(d.Velocity_Residual.Count),
+        d.Stale_Recent_Players(now));
+    Runtime_Diagnostics.Clear_Window();
+    Runtime_Diagnostics_Report_Start = now;
+}
+
+Diagnostic_Frames Statistics_Frame_Diagnostics;
+bool Statistics_Perf_Window_Ready = false;
+
+void Statistics_Perf_Reset_Window()
+{
+    Statistics_Frame_Diagnostics = {};
+    Statistics_Perf_Window_Ready = false;
+    Statistics_Perf_Window_Real_Time = 0.f;
+    Statistics_Perf_Window_Frame_Count = 0;
+    Statistics_Perf_Last_Spike_Real_Time = 0.f;
+    Statistics_Perf_Worst_Frame = Statistics_Perf_Worst_Frame_In_Front = 0.f;
+    Statistics_Perf_Spikes[0] = Statistics_Perf_Spikes[1] = 0;
+    std::fill(std::begin(Statistics_Perf_Total), std::end(Statistics_Perf_Total), 0.);
+    std::fill(std::begin(Statistics_Perf_Maximum), std::end(Statistics_Perf_Maximum), 0.);
+    std::fill(std::begin(Statistics_Perf_Last), std::end(Statistics_Perf_Last), 0.);
+    std::fill(std::begin(Statistics_Perf_Calls), std::end(Statistics_Perf_Calls), 0);
+    Statistics_Move_Speed_Sum = 0.;
+    Statistics_Move_Ticks = Statistics_Move_Air_Ticks = Statistics_Move_Circle_Ticks = 0;
+    Statistics_Sends = Statistics_Sends_Broken = 0;
+}
+
 void Statistics_Perf_Tick(__int8 In_Front)
 {
 	Global_Variables_Structure* Global_Variables = *(Global_Variables_Structure**)607726732;
+
+    if (Statistics_Frame_Diagnostics.Known
+        && (Global_Variables->Frame_Count < Statistics_Frame_Diagnostics.Last_Frame
+            || Global_Variables->Real_Time < Statistics_Frame_Diagnostics.Last_Clock))
+        Statistics_Perf_Reset_Window();
+    if (!Statistics_Frame_Diagnostics.Observe(Global_Variables->Frame_Count,
+        Global_Variables->Real_Time, Global_Variables->Absolute_Frame_Time * 1000., In_Front == 1)) return;
+    if (!Statistics_Perf_Window_Ready)
+    {
+        Statistics_Perf_Window_Ready = true;
+        Statistics_Perf_Window_Real_Time = Global_Variables->Real_Time;
+        Statistics_Perf_Window_Frame_Count = Global_Variables->Frame_Count;
+    }
 
 	float Frame_Time = Global_Variables->Absolute_Frame_Time;
 
@@ -2588,15 +2954,6 @@ void Statistics_Perf_Tick(__int8 In_Front)
 		}
 	}
 
-	if (Statistics_Perf_Window_Real_Time == 0.f || Global_Variables->Real_Time < Statistics_Perf_Window_Real_Time)
-	{
-		Statistics_Perf_Window_Real_Time = Global_Variables->Real_Time;
-
-		Statistics_Perf_Window_Frame_Count = Global_Variables->Frame_Count;
-
-		return;
-	}
-
 	float Elapsed = Global_Variables->Real_Time - Statistics_Perf_Window_Real_Time;
 
 	if (Elapsed >= 10.f)
@@ -2606,7 +2963,15 @@ void Statistics_Perf_Tick(__int8 In_Front)
 			return Statistics_Perf_Calls[Section] == 0 ? 0.0 : Statistics_Perf_Total[Section] / Statistics_Perf_Calls[Section];
 		};
 
-		Statistics_Log("PERF       -> avg fps %.0f | worst frame %.0f ms (in front %.0f ms; frames over 50 ms: %d in front, %d in the background) | cheat avg/max: Copy_Command %.2f/%.2f ms (%d calls), of which aim scan %.2f/%.2f ms (%d calls), Move %.2f/%.2f ms (%d calls), ESP %.2f/%.2f ms (%d calls) | tickrate %.0f | lagcomp broken on %d of %d packets | move: avg speed %.0f, in air %.0f%%, circle strafe %.0f%%",(Global_Variables->Frame_Count - Statistics_Perf_Window_Frame_Count) / Elapsed, Statistics_Perf_Worst_Frame * 1000.f, Statistics_Perf_Worst_Frame_In_Front * 1000.f, Statistics_Perf_Spikes[1], Statistics_Perf_Spikes[0], Average(Statistics_Perf_Copy_Command), Statistics_Perf_Maximum[Statistics_Perf_Copy_Command], Statistics_Perf_Calls[Statistics_Perf_Copy_Command], Average(Statistics_Perf_Scan), Statistics_Perf_Maximum[Statistics_Perf_Scan], Statistics_Perf_Calls[Statistics_Perf_Scan], Average(Statistics_Perf_Move), Statistics_Perf_Maximum[Statistics_Perf_Move], Statistics_Perf_Calls[Statistics_Perf_Move], Average(Statistics_Perf_Visuals), Statistics_Perf_Maximum[Statistics_Perf_Visuals], Statistics_Perf_Calls[Statistics_Perf_Visuals],1.f / Global_Variables->Interval_Per_Tick, Statistics_Sends_Broken, Statistics_Sends, Statistics_Move_Ticks == 0 ? 0.0 : Statistics_Move_Speed_Sum / Statistics_Move_Ticks, Statistics_Move_Ticks == 0 ? 0.f : Statistics_Move_Air_Ticks * 100.f / Statistics_Move_Ticks, Statistics_Move_Ticks == 0 ? 0.f : Statistics_Move_Circle_Ticks * 100.f / Statistics_Move_Ticks);
+		Statistics_Log("PERF       -> avg fps %.0f | worst frame %.0f ms (in front %.0f ms; sampled frames over 50 ms: %d in front, %d in the background) | cheat avg/max: Copy_Command %.2f/%.2f ms (%d calls), of which aim scan %.2f/%.2f ms (%d calls), Move %.2f/%.2f ms (%d calls), ESP %.2f/%.2f ms (%d calls) | tickrate %.0f | lagcomp broken on %d of %d packets | move: avg speed %.0f, in air %.0f%%, circle strafe %.0f%%",(Global_Variables->Frame_Count - Statistics_Perf_Window_Frame_Count) / Elapsed, Statistics_Perf_Worst_Frame * 1000.f, Statistics_Perf_Worst_Frame_In_Front * 1000.f, Statistics_Perf_Spikes[1], Statistics_Perf_Spikes[0], Average(Statistics_Perf_Copy_Command), Statistics_Perf_Maximum[Statistics_Perf_Copy_Command], Statistics_Perf_Calls[Statistics_Perf_Copy_Command], Average(Statistics_Perf_Scan), Statistics_Perf_Maximum[Statistics_Perf_Scan], Statistics_Perf_Calls[Statistics_Perf_Scan], Average(Statistics_Perf_Move), Statistics_Perf_Maximum[Statistics_Perf_Move], Statistics_Perf_Calls[Statistics_Perf_Move], Average(Statistics_Perf_Visuals), Statistics_Perf_Maximum[Statistics_Perf_Visuals], Statistics_Perf_Calls[Statistics_Perf_Visuals],1.f / Global_Variables->Interval_Per_Tick, Statistics_Sends_Broken, Statistics_Sends, Statistics_Move_Ticks == 0 ? 0.0 : Statistics_Move_Speed_Sum / Statistics_Move_Ticks, Statistics_Move_Ticks == 0 ? 0.f : Statistics_Move_Air_Ticks * 100.f / Statistics_Move_Ticks, Statistics_Move_Ticks == 0 ? 0.f : Statistics_Move_Circle_Ticks * 100.f / Statistics_Move_Ticks);
+        const auto Tail = Statistics_Frame_Diagnostics.Tail();
+        Statistics_Log("FRAME HEALTH -> sampled unique frames %llu | mean %.2f ms deviation %.2f max %.2f | p95 %.2f p99 %.2f ms over last %u samples (capacity %u) | invalid %u | frames without a Move callback are not sampled",
+            static_cast<unsigned long long>(Statistics_Frame_Diagnostics.Times.Count),
+            Statistics_Frame_Diagnostics.Times.Mean, Statistics_Frame_Diagnostics.Times.Deviation(),
+            Statistics_Frame_Diagnostics.Times.Maximum, Tail.P95, Tail.P99,
+            Statistics_Frame_Diagnostics.Stored, Diagnostic_Frames::Capacity, Statistics_Frame_Diagnostics.Invalid);
+        Statistics_Frame_Diagnostics.Clear_Window();
+
 
 		Statistics_Move_Speed_Sum = 0.0;
 
@@ -2814,3 +3179,4 @@ void Reset_Statistics()
 // Raw enemy paths around extrapolated shots (offline replay)
 
 #include "Path_Log.hpp"
+#include "Opponent_Capture.hpp"

@@ -1,13 +1,21 @@
 #pragma once
 #include <cstdint>
 
+inline float Weapon_Aim_Credit(float damage, bool head_hit, bool head_only)
+{ return head_only && !head_hit ? 0.f : damage; }
+inline bool Weapon_Aim_Resolver_Success(bool head_only, bool intersection, bool head_hit)
+{ return head_hit || (!head_only && intersection); }
+
 struct Weapon_Aim_Result
 {
     float Head_Shots = 0.f, Head_Damage = 0.f;
     float Body_Shots = 0.f, Body_Damage = 0.f;
     int Head_Misses = 0;
-    void Observe(bool body, float damage, bool head_hit, bool killed)
+    void Observe(bool body, float damage, bool head_hit, bool killed, bool head_only = false)
     {
+        if (head_only && body) return;
+        damage = Weapon_Aim_Credit(damage, head_hit, head_only);
+        if (head_only && !head_hit) killed = false;
         if (killed || head_hit) Head_Misses = 0;
         else if (!body && Head_Misses < 1000) ++Head_Misses;
         if (body) { Body_Shots += 1.f; Body_Damage += damage; }

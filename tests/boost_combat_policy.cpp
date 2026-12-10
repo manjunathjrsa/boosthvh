@@ -83,6 +83,9 @@ int main()
 
 	Check(Boost_Combat_Policy::Target_Value(4.f, 160.f, 4.f, 80.f, 30, 1000.f) >
 		Boost_Combat_Policy::Target_Value(4.f, 40.f, 4.f, 20.f, 100, 500.f), "learned damage and lethal target beat distance");
+    Check(Boost_Combat_Policy::Target_Value(4.f,40.f,0.f,0.f,100,500.f,true)
+        == Boost_Combat_Policy::Target_Value(4.f,40.f,1.f,10000.f,100,500.f,true),
+        "body history cannot raise a head-only target's value");
 
 	Check(Boost_Combat_Policy::Classify_Miss(1, 0, 0, 0, 0, 0, 0) == Boost_Combat_Policy::Miss_Prediction, "prediction miss classified");
 	Check(Boost_Combat_Policy::Classify_Miss(0, 0, 0, 0, 1, 2, 5) == Boost_Combat_Policy::Miss_Resolver, "partial safe point miss classified resolver");
@@ -230,6 +233,13 @@ int main()
 		Check(Resolver_Score(1.f, 1.f, 1.f, 1.f, 2.f, Resolver_Angle_Prior(135.f)) > Try_45, "a head hit beats any untried angle");
 		Check(Resolver_Angle_Prior(-45.f) == Resolver_Angle_Prior(45.f) && Resolver_Angle_Prior(360.f) == Resolver_Angle_Prior(0.f), "prior is symmetric");
 		Check(Resolver_Score(8.f, 4.f, 4.f, 3.f, 12.f) == Resolver_Score(8.f, 4.f, 4.f, 3.f, 12.f, 0.5f), "0.5 is the old prior");
+	}
+	{
+		using Boost_Combat_Policy::On_Shot_Record_Eligible;
+		Check(On_Shot_Record_Eligible(true, 1, 0), "on-shot accepts unchoked shot tick");
+		Check(!On_Shot_Record_Eligible(false, 1, 0), "on-shot disabled rejects");
+		Check(!On_Shot_Record_Eligible(true, 0, 0), "on-shot requires shot tick");
+		Check(!On_Shot_Record_Eligible(true, 1, 1), "on-shot rejects choked Hide_Shot command");
 	}
 	std::printf("%d checks, %d failures\n", Checks, Failures);
 	return Failures == 0 ? 0 : 1;

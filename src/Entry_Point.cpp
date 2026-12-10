@@ -274,6 +274,7 @@ __int32 __stdcall DllMain(HMODULE This_Module, unsigned __int32 Call_Reason, voi
 				_putws(L"[ + ] Extend Interface");
 				{
 					Implement_Extended_Interface();
+					Menu_Update_Bindings();
 				}
 
 				_putws(L"[ + ] Events");
@@ -300,6 +301,9 @@ __int32 __stdcall DllMain(HMODULE This_Module, unsigned __int32 Call_Reason, voi
 
 					Add_Listener_Type(537586416)((void*)540812808, &Event_Listener, (char*)"player_spawn", nullptr);
 					Add_Listener_Type(537586416)((void*)540812808, &Event_Listener, (char*)"player_connect", nullptr);
+
+					// Event_Processor_Handle has a player_disconnect branch (opponent capture reset); it never ran unregistered
+					Add_Listener_Type(537586416)((void*)540812808, &Event_Listener, (char*)"player_disconnect", nullptr);
 
 					Original_Write_Events_Caller = Redirection_Manager::Redirect_Function(2, (void*)537582208, (void*)Redirected_Write_Events);
 

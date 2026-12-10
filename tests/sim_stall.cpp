@@ -118,5 +118,111 @@ int main()
         Check(!C.Observe(5.f, Interval) && C.Samples > 0, "an absurd sample is ignored");
     }
 
-    std::puts("Sim stall regressions passed: normal and choking enemies never stall, the frozen whole-second pattern stalls once and ends on a sane step, update selection and timing, snapshot clock check");
+    // r12.9.22: chords of a stalled enemy timed with my clock. A strafer on a circle (1200 u/s, 150 deg/s) seen every
+    // 2-3 ticks with times rounded to my 10 ms ticks: single-update velocities are far off, merged chords are close.
+    {
+        const float Speed = 1200.f, Turn = 2.618f, Radius = Speed / Turn;
+        Stall_Chords Chords;
+        Stall_Chords::Result R = {};
+        float Real = 100.f, Worst_Single = 0.f, Worst_Merged = 0.f, Previous_Time = 0.f, Previous_Origin[3] = {};
+        unsigned Seed = 12345u;
+        int Merged_Estimates = 0;
+        for (int Snapshot = 0; Snapshot < 120; ++Snapshot)
+        {
+            Seed = Seed * 1664525u + 1013904223u;
+            Real += 0.012f + 0.004f * static_cast<float>((Seed >> 16) % 7);          // 12-36 ms between snapshots
+            const float Stamp = std::floor(Real / Interval + 0.5f) * Interval;       // my clock's whole ticks
+            const float Origin[3] = { Radius * std::sin(Turn * Real), Radius * (1.f - std::cos(Turn * Real)), 0.f };
+            if (Snapshot > 0 && Stamp > Previous_Time)
+            {
+                const float Step = Stamp - Previous_Time;
+                const float Single = std::hypot((Origin[0] - Previous_Origin[0]) / Step - Speed * std::cos(Turn * Real),
+                    (Origin[1] - Previous_Origin[1]) / Step - Speed * std::sin(Turn * Real));
+                if (Snapshot > 40) Worst_Single = Worst_Single > Single ? Worst_Single : Single;
+            }
+            if (Stamp > Previous_Time)
+            {
+                Chords.Add(Stamp, Origin);
+                if (Chords.Estimate(R))
+                {
+                    ++Merged_Estimates;
+                    Check(R.Span >= Stall_Chords::Minimum_Span - 1e-5f && R.Previous_Span >= Stall_Chords::Minimum_Span - 1e-5f,
+                        "merged chords are at least 50 ms");
+                    // The chord's mean velocity belongs to its middle: Speed along the heading half a span back
+                    const float Middle = Real - R.Span * 0.5f;
+                    if (Snapshot > 40)
+                    {
+                        const float Merged = std::hypot(R.Velocity[0] - Speed * std::cos(Turn * Middle),
+                            R.Velocity[1] - Speed * std::sin(Turn * Middle));
+                        Worst_Merged = Worst_Merged > Merged ? Worst_Merged : Merged;
+                    }
+                }
+                Previous_Time = Stamp;
+                for (int Axis = 0; Axis < 3; ++Axis) Previous_Origin[Axis] = Origin[Axis];
+            }
+        }
+        Check(Merged_Estimates > 60, "a steady stream of snapshots yields merged chords");
+        Check(Worst_Single > 150.f, "single 2-3 tick chords are far off the true velocity (the problem)");
+        Check(Worst_Merged < 0.35f * Worst_Single, "merged chords are much closer to the true velocity");
+    }
+
+    // Stall_Chords edge cases
+    {
+        Stall_Chords Chords;
+        Stall_Chords::Result R = {};
+        const float Start[3] = { 0.f, 0.f, 0.f };
+        Check(!Chords.Estimate(R), "no samples: no estimate");
+        // Two chords of 60 ms each at 500 u/s along x, 100 u/s up, one update every 20 ms
+        for (int Index = 0; Index <= 6; ++Index)
+        {
+            const float Time = 50.f + 0.02f * static_cast<float>(Index);
+            const float Origin[3] = { 500.f * 0.02f * static_cast<float>(Index), 0.f, 100.f * 0.02f * static_cast<float>(Index) };
+            Chords.Add(Time, Origin);
+            if (Index < 5) Check(!Chords.Estimate(R), "less than two full chords of history: keep the single-update values");
+        }
+        Check(Chords.Estimate(R), "two full chords");
+        Check(std::fabs(R.Velocity[0] - 500.f) < 0.5f && std::fabs(R.Velocity[2] - 100.f) < 0.5f && std::fabs(R.Span - 0.06f) < 1e-4f,
+            "newest chord: velocity and span (vertical velocity too)");
+        Check(std::fabs(R.Previous_Velocity[0] - 500.f) < 0.5f && std::fabs(R.Previous_Span - 0.06f) < 1e-4f, "previous chord");
+
+        // Time going back (new map, new life) forgets the old samples
+        Chords.Add(10.f, Start);
+        Check(Chords.Count == 1 && !Chords.Estimate(R), "a rewound clock restarts the history");
+
+        // A non-finite sample clears it, even under /fp:fast
+        for (int Index = 0; Index < 8; ++Index)
+        {
+            const float Origin[3] = { 10.f * static_cast<float>(Index), 0.f, 0.f };
+            Chords.Add(20.f + 0.03f * static_cast<float>(Index), Origin);
+        }
+        Check(Chords.Estimate(R), "a second history is usable");
+        const float Bad[3] = { std::nanf(""), 0.f, 0.f };
+        Chords.Add(21.f, Bad);
+        Check(Chords.Count == 0, "a non-finite origin clears the history");
+
+        // Updates a second apart are not chords of a moving enemy: leave the single-update values
+        Chords.Reset();
+        for (int Index = 0; Index < 6; ++Index) Chords.Add(30.f + 0.5f * static_cast<float>(Index), Start);
+        Check(!Chords.Estimate(R), "chords over 0.32 s are refused");
+
+        // The ring keeps the newest samples when it fills
+        Chords.Reset();
+        for (int Index = 0; Index < 100; ++Index)
+        {
+            const float Origin[3] = { 1000.f * 0.01f * static_cast<float>(Index), 0.f, 0.f };
+            Chords.Add(40.f + 0.01f * static_cast<float>(Index), Origin);
+        }
+        Check(Chords.Count == Stall_Chords::Capacity && Chords.Estimate(R) && std::fabs(R.Velocity[0] - 1000.f) < 1.f,
+            "a full history still estimates from its newest samples");
+    }
+
+    // r12.9.22: which checks are graded by arrival
+    Check(Sim_Stall_Check_Uses_Real_Time(true, true, false), "stalled, no snapshot clock: graded by arrival");
+    Check(!Sim_Stall_Check_Uses_Real_Time(true, true, true), "stalled with a checked snapshot clock: server time");
+    Check(!Sim_Stall_Check_Uses_Real_Time(false, true, false), "a normal enemy: server time");
+    Check(!Sim_Stall_Check_Uses_Real_Time(true, false, false), "Sim_Stall off: server time");
+    Check(Sim_Stall_Check_Counts_By_Arrival(10.2f, 10.2f) && Sim_Stall_Check_Counts_By_Arrival(10.1f, 10.2f)
+        && !Sim_Stall_Check_Counts_By_Arrival(10.21f, 10.2f), "an update counts while it arrived by the shot's answer time");
+
+    std::puts("Sim stall regressions passed: normal and choking enemies never stall, the frozen whole-second pattern stalls once and ends on a sane step, update selection and timing, snapshot clock check, merged chords of a stalled enemy");
 }

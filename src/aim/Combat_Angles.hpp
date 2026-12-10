@@ -38,6 +38,38 @@ inline bool Pitch_Feedback_Matches(float used, float current)
     return Combat_Angle_Finite(used) && Combat_Angle_Finite(current) && std::fabs(used - current) < 0.5f;
 }
 
+// Stored evidence is a bounded prior, not a lifetime veto on current results.
+// Reuse the existing eight-result restoration budget, with unchanged arm and
+// head/body ratio. Apply it during learning too so long sessions remain adaptive.
+inline bool Pitch_Evidence_Bound(float& heads, float& bodies)
+{
+    if (!Combat_Angle_Finite(heads) || !Combat_Angle_Finite(bodies) || heads < 0.f || bodies < 0.f)
+    {
+        heads = bodies = 0.f;
+        return true;
+    }
+    const double total = static_cast<double>(heads) + static_cast<double>(bodies);
+    if (total <= 8.0) return false;
+    const double scale = 8.0 / total;
+    heads = static_cast<float>(heads * scale);
+    bodies = static_cast<float>(bodies * scale);
+    return true;
+}
+
+// Call only for a matched, qualified result from the pitch actually used.
+// Unsupported hitgroups cannot age, add, or clear evidence.
+inline bool Pitch_Evidence_Observe(float& heads, float& bodies, int hitgroup, bool decay)
+{
+    if (hitgroup < 1 || hitgroup > 3) return false;
+    Pitch_Evidence_Bound(heads,bodies);
+    if (decay) { heads *= .85f; bodies *= .85f; }
+    if (hitgroup == 1) heads += 1.f;
+    else bodies += 1.f;
+    Pitch_Evidence_Bound(heads,bodies);
+    const float threshold = decay ? 2.5f : 3.f;
+    return bodies >= threshold && heads * threshold < bodies;
+}
+
 // Network eye pitch is quantized. A stable fake value can move by one or two
 // encoded steps and must keep the same learned arm; exact float equality loses
 // that feedback. Keep the anchor fixed so a genuinely changing real pitch
@@ -46,6 +78,27 @@ inline bool Pitch_Key_Matches(float stored, float current)
 {
     if (!Combat_Angle_Finite(stored) || !Combat_Angle_Finite(current)) return false;
     return std::fabs(std::remainder(current - stored, 360.f)) <= 0.36f;
+}
+
+// Phase 2: bucket jittered fake pitches into stable clamping families while keeping
+// real pitches (-90..90) strictly under Pitch_Key_Matches's 0.36-deg window.
+inline int Pitch_Fake_Family(float pitch)
+{
+    if (!Combat_Angle_Finite(pitch)) return 0;
+    float p = std::remainder(pitch, 360.f);
+    if (p < 0.f) p += 360.f;
+    if (p >= 360.f) p -= 360.f;
+    if (p > 90.5f && p < 179.5f) return 1;
+    if (p >= 179.5f && p <= 180.5f) return 2;
+    if (p > 180.5f && p < 269.5f) return 3;
+    return 0;
+}
+
+inline bool Pitch_Family_Matches(float stored, float current)
+{
+    if (Pitch_Key_Matches(stored, current)) return true;
+    const int family = Pitch_Fake_Family(stored);
+    return family != 0 && family == Pitch_Fake_Family(current);
 }
 
 // r10 (Classic_Fake_Up): the user command's 16-bit quantization without the wrap into 0-360, so a negative pitch
@@ -81,9 +134,7 @@ inline int Pitch_Slot_Replace(const int* seen, const int* arm, const float* head
 // Inspect bits because the release build assumes finite floating-point inputs.
 inline float Anti_Aim_Roll_Value(float requested)
 {
-    std::uint32_t bits;
-    std::memcpy(&bits, &requested, sizeof(bits));
-    if ((bits & 0x7f800000u) == 0x7f800000u) return 0.f;
+    if (!Combat_Angle_Finite(requested)) return 0.f;
     // Stay away from a 90-degree roll, where horizontal right can collapse.
     return requested < -45.f ? -45.f : (requested > 45.f ? 45.f : requested);
 }
@@ -130,4 +181,35 @@ inline float Resolver_Freestand_Cold_Prior(const float* candidate_head, const fl
     const float dy = candidate_head[1] - enemy_center[1];
     const float side_dot = (dx * left_dir_2d[0] + dy * left_dir_2d[1]) * static_cast<float>(wall_side);
     return side_dot > 2.f ? 0.055f * fade : 0.f;
+}
+
+inline float Combat_Sanitize_Weapon_Spread(float spread)
+{
+    return Combat_Angle_Finite(spread) && spread >= 0.f ? spread : 0.f;
+}
+
+// Guards steep vertical shots where |forward_z|^2 >= 1 - spread_x^2 would take sqrt of a negative value.
+inline void Combat_Compute_Spread_Rotation(float spread_x, float forward_z, float rotation[2])
+{
+    const float safe_spread_x = Combat_Angle_Finite(spread_x) ? spread_x : 0.f;
+    const float safe_forward_z = Combat_Angle_Finite(forward_z)
+        ? (forward_z < -1.f ? -1.f : (forward_z > 1.f ? 1.f : forward_z))
+        : 0.f;
+    const float raw_length = 1.f - safe_spread_x * safe_spread_x;
+    const float length = raw_length > 0.f ? raw_length : 0.f;
+    const float radicand = length - safe_forward_z * safe_forward_z;
+
+    float rot0 = 1e-45f;
+    if (Combat_Angle_Finite(radicand) && radicand > 0.f)
+    {
+        const float root = std::sqrt(radicand);
+        if (Combat_Angle_Finite(root) && root > 1e-45f)
+        {
+            rot0 = root;
+        }
+    }
+
+    const float clamped_z = std::copysign(std::sqrt(length), safe_forward_z);
+    rotation[0] = rot0;
+    rotation[1] = (rot0 == 1e-45f) ? clamped_z : safe_forward_z;
 }

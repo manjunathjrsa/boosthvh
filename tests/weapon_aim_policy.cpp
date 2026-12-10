@@ -32,6 +32,21 @@ int main()
     for (int i = 0; i < 100; ++i) ak->Observe(false, 100.f, true, false);
     Check(ak->Head_Shots <= 30.f, "history remains responsive");
     Check(!cache.Find(0, 2) && !cache.Find(1, 65), "invalid identity rejected");
+    Weapon_Aim_Result strict;
+    Check(!Weapon_Aim_Resolver_Success(true,true,false) && !Weapon_Aim_Resolver_Success(true,false,false),
+        "intersection cannot memorize a non-head result as head resolver success");
+    Check(Weapon_Aim_Resolver_Success(true,true,true) && Weapon_Aim_Resolver_Success(true,false,true),
+        "a confirmed head result remains resolver evidence");
+    Check(Weapon_Aim_Resolver_Success(false,true,false),"legacy intersection behavior stays explicit outside head-only mode");
+    strict.Observe(false,80.f,false,true,true);
+    Check(strict.Head_Shots==1.f && strict.Head_Damage==0.f && strict.Head_Misses==1,
+        "a non-head kill is not head success or head damage credit");
+    strict.Observe(false,25.f,false,false,true);
+    Check(strict.Head_Misses==2 && strict.Head_Damage==0.f,"a body contact retains head failure history");
+    strict.Observe(false,100.f,true,true,true);
+    Check(strict.Head_Damage==100.f && strict.Head_Misses==0,"confirmed head success receives credit");
+    strict.Observe(true,100.f,false,true,true);
+    Check(strict.Body_Shots==0.f && strict.Body_Damage==0.f,"head-only policy cannot train a body fallback");
     cache.Reset();
     Check(cache.Find(1, 2)->Body_Shots == 0.f, "server reset clears weapon learning");
     std::puts("Weapon/body aim policy regressions passed");

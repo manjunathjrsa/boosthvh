@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include "Combat_Angles.hpp"
 
 // Pure policy/math used by the BOOST-only combat paths.  Keeping these rules
 // independent from engine addresses makes them testable without loading the game.
@@ -44,6 +45,9 @@ namespace Boost_Combat_Policy
 	// (CGameMovement::AirAccelerate, 30 is the air wish speed cap). Ticks from Speed to Target at that best rate.
 	inline int Takeoff_Minimum_Ticks(float Speed, float Target, float Air_Accelerate, float Wish_Speed, float Interval)
 	{
+		// Bit tests: /fp:fast may fold NaN comparisons, and ceil of a non-finite value converted to int is undefined
+		if (!Combat_Angle_Finite(Speed) || !Combat_Angle_Finite(Target) || !Combat_Angle_Finite(Air_Accelerate)
+			|| !Combat_Angle_Finite(Wish_Speed) || !Combat_Angle_Finite(Interval)) return -1;
 		const float Add = (std::min)((std::max)(Air_Accelerate * Wish_Speed * Interval, 0.f), 30.f);
 		const float Gain = 60.f * Add - Add * Add;
 		if (Speed >= Target) return 0;
@@ -103,11 +107,11 @@ namespace Boost_Combat_Policy
 
 	// A cheap prior used only to order targets before the expensive bone, wall and record scans. The actual shot still
 	// has to pass those scans. Learned damage beats raw distance, while a likely kill gets a strong bonus.
-	inline float Target_Value(float Head_Shots, float Head_Damage, float Body_Shots, float Body_Damage, __int32 Health, float Distance)
+    inline float Target_Value(float Head_Shots, float Head_Damage, float Body_Shots, float Body_Damage, __int32 Health, float Distance, bool Head_Only = false)
 	{
 		float Head = (Head_Damage + 40.f) / (Head_Shots + 2.f);
 		float Body = (Body_Damage + 30.f) / (Body_Shots + 2.f);
-		float Damage = (std::max)(Head, Body);
+		float Damage = Head_Only ? Head : (std::max)(Head, Body);
 		float Kill = Damage >= (Health > 0 ? Health : 100) ? 75.f : 0.f;
 		return Damage + Kill - (std::max)(Distance, 0.f) / 5000.f;
 	}
@@ -276,6 +280,13 @@ namespace Boost_Combat_Policy
 	inline float Record_Score_Weighted(float Preference, float Expected_Head, __int32 Age, __int8 Fired)
 	{
 		return Preference * 0.25f + Expected_Head * 5.f - Age * 8.f + (Fired == 1 ? 0.5f : 0.f);
+	}
+
+	// Only un-choked shot records carry the shooter's un-desynced firing eye angles;
+	// Hide_Shot chokes the shot and follows it with an AA command in the same tick.
+	inline bool On_Shot_Record_Eligible(bool Enabled, __int8 Shot, __int32 Choked)
+	{
+		return Enabled && Shot != 0 && Choked == 0;
 	}
 
 	// Forty-fourth round: how much the safe-point coverage counts in Record_Score_Weighted, by the pitch his bones are
@@ -587,7 +598,11 @@ namespace Boost_Combat_Policy
 
 	inline float Usable_Turn_Rate(float Turn, float Previous_Turn, float Speed, float Interval, float Air_Accelerate = 10.f)
 	{
-		if (Turn * Previous_Turn <= 0.f)
+		if (Turn == 0.f || Previous_Turn == 0.f)
+		{
+			return 0.f;
+		}
+		if (Turn * Previous_Turn < 0.f && (std::fabs(Turn) > 0.21f || std::fabs(Previous_Turn) > 0.21f))
 		{
 			return 0.f;
 		}
@@ -952,7 +967,7 @@ namespace Boost_Combat_Policy
 
 	constexpr __int32 Arrival_Maximum_Cycle = 24;
 
-	constexpr __int32 Arrival_Maximum_Ticks = 64;
+	constexpr __int32 Arrival_Maximum_Ticks = 80;
 
 	constexpr __int32 Cycle_History_Size = 32;
 
@@ -1119,9 +1134,9 @@ namespace Boost_Combat_Policy
 			Survive[M] = Sum;
 		}
 
-		// Arrival[k][t]: the k-th packet comes t ticks after his update (k = 1 .. 8, the last row collects 8+)
+		// Arrival[k][t]: the k-th packet comes t ticks after his update (up to 16+ internal cycles for high-ping coverage; folded into Packets[0..8]).
 
-		constexpr __int32 Rows = 8;
+		constexpr __int32 Rows = 16;
 
 		float Arrival[Rows + 1][Arrival_Maximum_Ticks + 1] = {};
 
@@ -1144,7 +1159,7 @@ namespace Boost_Combat_Policy
 				Arrival[Row][Tick] = Sum;
 			}
 
-			// The last row keeps renewing into itself: 8 packets or more
+			// The last row keeps renewing into itself: Rows packets or more
 
 			if (Row == Rows)
 			{
@@ -1173,7 +1188,7 @@ namespace Boost_Combat_Policy
 
 		if (Packets != nullptr)
 		{
-			for (__int32 Row = 0; Row <= Rows; Row += 1)
+			for (__int32 Row = 0; Row <= 8; Row += 1)
 			{
 				Packets[Row] = 0.f;
 			}
@@ -1195,7 +1210,7 @@ namespace Boost_Combat_Policy
 
 				if (Packets != nullptr)
 				{
-					Packets[Row] += Part;
+					Packets[(std::min)(Row, 8)] += Part;
 				}
 			}
 
@@ -1215,7 +1230,7 @@ namespace Boost_Combat_Policy
 
 			if (Packets != nullptr)
 			{
-				for (__int32 Row = 0; Row <= Rows; Row += 1)
+				for (__int32 Row = 0; Row <= 8; Row += 1)
 				{
 					Packets[Row] /= Total;
 				}
@@ -1405,5 +1420,174 @@ namespace Boost_Combat_Policy
 		}
 
 		return (std::max)(Best_Hit, 0.f);
+	}
+
+	// r12.9.19 rhythm lead. His packet rhythm is the median of his last 5 group lengths (every length, the 1-2 tick
+	// packets included); the packet the server has when my shot runs is the last whole group that fits before it.
+	// Replayed over 673 extrapolated shots against the packet the server really had (14 logs): this time is right
+	// within 8 ms on 40.6% of shots against 26.6% for the distribution's likeliest tick, and with the raw turn it puts
+	// the forecast within 16 units on 26.6% against 19.6% (better in 7 of 9 files). Nothing in it is fitted.
+
+	constexpr __int32 Rhythm_Groups = 5;
+
+	inline __int32 Rhythm_Group_Ticks(const unsigned __int8* History, __int32 Count)
+	{
+		if (History == nullptr || Count < Rhythm_Groups)
+		{
+			return 0;
+		}
+
+		__int32 Recent[Rhythm_Groups];
+
+		for (__int32 Back = 0; Back != Rhythm_Groups; Back += 1)
+		{
+			Recent[Back] = History[(Count - 1 - Back) % Cycle_History_Size];
+		}
+
+		std::sort(Recent, Recent + Rhythm_Groups);
+
+		__int32 Median = Recent[Rhythm_Groups / 2];
+
+		return Median >= 1 && Median <= Arrival_Maximum_Cycle ? Median : 0;
+	}
+
+	// Filter out 1-2 tick shot/flush packets when at least 3 movement packets (>= 3 ticks)
+	// appear in the last 8 updates, preventing shot bursts from collapsing the rhythm group.
+	inline __int32 Rhythm_Movement_Group_Ticks(const unsigned __int8* History, __int32 Count)
+	{
+		if (History == nullptr || Count < Rhythm_Groups)
+		{
+			return 0;
+		}
+
+		const __int32 Window = (std::min)(Count, 8);
+		__int32 Long[Rhythm_Groups] = {};
+		__int32 Long_Count = 0;
+
+		for (__int32 Back = 0; Back != Window && Long_Count != Rhythm_Groups; Back += 1)
+		{
+			const __int32 Ticks = History[(Count - 1 - Back) % Cycle_History_Size];
+			if (Ticks >= 3 && Ticks <= Arrival_Maximum_Cycle)
+			{
+				Long[Long_Count++] = Ticks;
+			}
+		}
+
+		if (Long_Count >= 3)
+		{
+			std::sort(Long, Long + Long_Count);
+			return Long[Long_Count / 2];
+		}
+
+		return Rhythm_Group_Ticks(History, Count);
+	}
+
+	inline __int32 Rhythm_Lead_Ticks(__int32 Elapsed_Ticks, __int32 Group)
+	{
+		if (Group <= 0 || Elapsed_Ticks < 0)
+		{
+			return -1;
+		}
+
+		return (Elapsed_Ticks / Group) * Group;
+	}
+
+	// r12.9.21 phase hold. Where my shot falls inside his packet rhythm decides how well the rhythm forecast lands:
+	// the fraction of his group that has elapsed since his last packet, (Elapsed / Group) mod 1, was known before
+	// every shot. Replayed over 579 extrapolated shots (10 logs, tools/replay_extrapolation.py's forecast against the
+	// packet the server really had), the forecast landed within 16 units on 33.5% of shots at 0.30-0.75 of his group
+	// against 18.4% outside it (odd files 36.8 / 21.0, even files 30.8 / 15.3); the last tenth of the group scored
+	// 0 of 21 and the first tenth 5 of 46. Near either end a packet of his is about to arrive or just did, and one
+	// packet is a whole group of travel. A shot outside the band is held for the band, at most a share of one group
+	// (about 35 ms against a 60 ms group), then fires anyway, so no shot is lost and none waits for long.
+
+	constexpr float Phase_Band_Low = 0.30f;
+
+	constexpr float Phase_Band_High = 0.75f;
+
+	constexpr __int32 Phase_Minimum_Group = 3;
+
+	// Longer groups are left alone: the longest wait (0.55 of a group) would pass the budget, and 518 of the 579 replayed
+	// shots had groups of 8 ticks or less
+
+	constexpr __int32 Phase_Maximum_Group = 8;
+
+	// The fraction of his group elapsed at the shot (0 up to 1), or -1 when there is no rhythm to measure
+
+	inline float Rhythm_Phase(float Elapsed_Ticks_Exact, __int32 Group)
+	{
+		if (Group < Phase_Minimum_Group || Group > Phase_Maximum_Group || !Combat_Angle_Finite(Elapsed_Ticks_Exact)
+			|| !(Elapsed_Ticks_Exact >= 0.f) || !(Elapsed_Ticks_Exact < 1000.f))
+		{
+			return -1.f;
+		}
+
+		const float Size = static_cast<float>(Group);
+
+		const float Fraction = (Elapsed_Ticks_Exact - std::floor(Elapsed_Ticks_Exact / Size + 0.001f) * Size) / Size;
+
+		return Fraction < 0.f ? 0.f : (Fraction > 1.f ? 1.f : Fraction);
+	}
+
+	inline bool Rhythm_Phase_Bad(float Phase)
+	{
+		return Phase >= 0.f && (Phase < Phase_Band_Low || Phase >= Phase_Band_High);
+	}
+
+	// Seconds one episode may spend waiting for the band: the longest wait there is (from the end of a group to 0.30 of
+	// the next) is 0.55 of it
+
+	inline float Rhythm_Phase_Budget(__int32 Group, float Interval)
+	{
+		if (Group < Phase_Minimum_Group || Group > Phase_Maximum_Group || !Combat_Angle_Finite(Interval) || !(Interval > 0.f))
+		{
+			return 0.f;
+		}
+
+		return 0.6f * static_cast<float>(Group) * Interval;
+	}
+
+	// r12.9.26 steady-turn hold. The arc forecast lands far better while his turn rate holds steady: the change
+	// between his last two turn rates (Turn_Rate against Previous_Turn_Rate) under 10 deg/s put 18.0% of amd's
+	// forecasts within 4 units against 3.8% above it (15,049 replayed moments, both logs agree; 80,301 moments of
+	// every player in the Dec 6-7 logs: 14.9% against 5.7%). Averaged, trend and straight turn models all scored
+	// lower than the raw turn in the unsteady moments, so the lever is when to fire, not how to aim.
+	// The hold relaxes while it waits: hold while the change is at least 8 deg/s plus 40 deg/s per second already
+	// waited, at most 0.75 s. Replayed AK fights (10 shots/s, 30 rounds, 2.5 s reload) against amd: within 4 units
+	// per shot 7.8% -> 14.0% (halves 4.7 -> 10.3, 8.7 -> 15.1) at 1.05x the hits per second; every player 8.5% ->
+	// 14.3% at 0.91x. Returns the seconds the current wait episode may last (0: fire now).
+
+	constexpr float Steady_Turn_Base = 8.f / 57.29578f;
+
+	constexpr float Steady_Turn_Relax = 40.f / 57.29578f;
+
+	constexpr float Steady_Turn_Maximum_Wait = 0.75f;
+
+	constexpr float Steady_Turn_Minimum_Speed = 300.f;
+
+	inline float Turn_Change(float Turn, float Previous_Turn)
+	{
+		const float Change = Turn - Previous_Turn;
+
+		return Change < 0.f ? -Change : Change;
+	}
+
+	inline float Steady_Turn_Budget(float Turn, float Previous_Turn, float Speed)
+	{
+		// Bit tests: (Turn == Turn) is folded to true under /fp:fast, so a NaN turn rate used to reach the budget
+		if (!Combat_Angle_Finite(Speed) || !Combat_Angle_Finite(Turn) || !Combat_Angle_Finite(Previous_Turn)
+			|| !(Speed >= Steady_Turn_Minimum_Speed))
+		{
+			return 0.f;
+		}
+
+		const float Budget = (Turn_Change(Turn, Previous_Turn) - Steady_Turn_Base) / Steady_Turn_Relax;
+
+		if (!(Budget > 0.f))
+		{
+			return 0.f;
+		}
+
+		return Budget > Steady_Turn_Maximum_Wait ? Steady_Turn_Maximum_Wait : Budget;
 	}
 }

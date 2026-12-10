@@ -51,6 +51,8 @@ void __fastcall Redirected_Paint_Traverse(void* Panel_Interface, void* Unknown_P
 
 		Visuals_Draw_ESP();
 
+		Visuals_Draw_Overlays();
+
 		Menu_Draw_Hud();
 
 		Menu_Draw();

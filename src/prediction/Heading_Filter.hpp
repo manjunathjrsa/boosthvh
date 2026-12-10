@@ -32,7 +32,7 @@ struct Heading_Filter
             return false;
         }
         float elapsed = time - Time;
-        if (Samples == 0 || elapsed < 0.f || elapsed > 0.32f)
+        if (Samples == 0 || elapsed < 0.f || elapsed > 0.55f)
         {
             Angle = Wrap(sample);
             Speed = Trend = 0.f;

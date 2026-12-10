@@ -9,6 +9,8 @@ float Update_Animation_Angles[2];
 // For each network value the candidates are: as received (or Resolve_Pitch's 90), -90, +90. Only hits are counted
 // (a hit tells the height, a miss mostly tells the position). The value moves to the next candidate after 3
 // chest/stomach hits with under a quarter of the hits on the head. Real pitches change all the time and start
+// Evidence is bounded to eight effective results on restore and update; a long
+// history cannot permanently suppress adaptation. The optional decay remains separate.
 // over with every new value; four values per player are remembered (a fake pitch comes back after each shot of his,
 // which sends his real pitch), so this only builds up on pitches he returns to. Candidates within 20 degrees of the
 // one tried are skipped.
@@ -42,7 +44,7 @@ __int32 Pitch_Arm_Slot(Player_Data_Structure* Player_Data, float Network_Pitch, 
 {
 	for (__int32 Index = 0; Index != 4; Index += 1)
 	{
-		if (Player_Data->Pitch_Slot_Seen[Index] != 0 && Pitch_Key_Matches(Player_Data->Pitch_Slot_Key[Index], Network_Pitch))
+		if (Player_Data->Pitch_Slot_Seen[Index] != 0 && Pitch_Family_Matches(Player_Data->Pitch_Slot_Key[Index], Network_Pitch))
 		{
 			if (Create == 1)
 			{
@@ -132,25 +134,8 @@ void Pitch_Arm_Learn(__int32 Target, float Network_Pitch, float Used_Pitch, __in
 		return;
 	}
 
-	if (Interface_Pitch_Arm_Decay.Integer == 1)
-	{
-		Player_Data->Pitch_Slot_Heads[Slot] *= 0.85f;
-		Player_Data->Pitch_Slot_Bodies[Slot] *= 0.85f;
-	}
-
-	if (Hitgroup == 1)
-	{
-		Player_Data->Pitch_Slot_Heads[Slot] += 1.f;
-	}
-	else
-	{
-		Player_Data->Pitch_Slot_Bodies[Slot] += 1.f;
-	}
-
-	const float Switch_Body_Min = Interface_Pitch_Arm_Decay.Integer == 1 ? 2.5f : 3.f;
-	const float Switch_Ratio = Interface_Pitch_Arm_Decay.Integer == 1 ? 2.5f : 3.f;
-
-	if (Player_Data->Pitch_Slot_Bodies[Slot] < Switch_Body_Min || Player_Data->Pitch_Slot_Heads[Slot] * Switch_Ratio >= Player_Data->Pitch_Slot_Bodies[Slot])
+	if (!Pitch_Evidence_Observe(Player_Data->Pitch_Slot_Heads[Slot], Player_Data->Pitch_Slot_Bodies[Slot],
+        Hitgroup, Interface_Pitch_Arm_Decay.Integer == 1))
 	{
 		// r10 (Pitch_Memory): what this slot has, under his name
 
@@ -194,7 +179,8 @@ void __thiscall Redirected_Update_Animation(void* Player)
 	{
 		Byte_Manager::Copy_Bytes(1, (void*)((unsigned __int32)Player + 4124), sizeof(Update_Animation_Angles), Update_Animation_Angles);
 	}
-	else
+	// An entity that is not a client slot (index outside 1..64) has no Players_Data row: leave its pitch alone
+	else if (const __int32 Player_Index = *(__int32*)((unsigned __int32)Player + 80); Player_Index > 0 && Player_Index < 65)
 	{
 		// Resolve_Pitch: the fake pitch this cheat uses itself (Angle_X 180). The server takes the user command's 180,
 		// "if > 180 subtract 360" does not apply, and clamps to +90: looking down (player_command.cpp FinishMove).
@@ -202,7 +188,7 @@ void __thiscall Redirected_Update_Animation(void* Player)
 		// looking up, and the aimbot aims at a head that is not there. A real pitch never arrives in (180, 180.5].
 		// The value is only resent when it changes, so the replacement stays until he changes his pitch.
 
-		Player_Data_Structure* Player_Data = &Players_Data[*(__int32*)((unsigned __int32)Player + 80)];
+		Player_Data_Structure* Player_Data = &Players_Data[Player_Index];
 
 		float* Eye_Pitch = (float*)((unsigned __int32)Player + 4124);
 

@@ -21,59 +21,10 @@
 // update (he will break again before my shot arrives) makes the target unusable already (Target.Valid in
 // Copy_Command), as before.
 
-constexpr __int32 Lag_Records_Maximum = 12;
-
-constexpr __int32 Lag_Records_Maximum_Candidates = 8;
-
-constexpr __int32 Lag_Records_Maximum_Hitboxes = 24;
-
-struct Lag_Record_Structure
-{
-	unsigned int Angles_Revision;
-    unsigned int Model_Header;
-    int Model_Set;
-	float Simulation_Time;
-
-	float Network_Pitch;
-	float Aim_Pitch;
-	__int32 Pitch_Arm;
-	__int8 Pitch_Resolved;
-	__int32 Choked_Ticks;
-	__int32 Movement_Context;
-    int Yaw_State;
-	float Update_Distance;
-	float Velocity_Similarity;
-
-	// When it was stored (my Real_Time)
-
-	float Real_Time;
-
-	float Origin[3];
-
-	// He fired in this update (weapon_fire arrived with it): his eye angles are his aim, his pitch is real
-
-	__int8 Shot;
-
-	// This update moved him over 64 units from the one before: the server can't go back past it
-
-	__int8 Break;
-
-	__int32 Hitbox_Count;
-
-	__int32 Group[Lag_Records_Maximum_Hitboxes];
-
-	float Minimum[Lag_Records_Maximum_Hitboxes][3];
-
-	float Maximum[Lag_Records_Maximum_Hitboxes][3];
-
-	// 1 when the resolver is off for him: the pose the game shows, no angle
-
-	__int32 Candidate_Count;
-
-	float Candidate_Angle[Lag_Records_Maximum_Candidates];
-
-	float Matrix[Lag_Records_Maximum_Candidates][Lag_Records_Maximum_Hitboxes][3][4];
-};
+#include "Lag_Record_Data.hpp"
+#include "Hitbox_Ray.hpp"
+#include "Head_Point.hpp"
+#include "Backtrack_Window.hpp"
 
 Lag_Record_Structure Lag_Records[65][Lag_Records_Maximum];
 
@@ -138,6 +89,8 @@ void Lag_Records_Reset_Player(int Number)
 	Lag_Records_Last_Simulation_Time[Number] = 0.f;
 	Lag_Records_Last_Real_Time[Number] = 0.f;
     Lag_Records_Probe_Cursor[Number] = 0;
+	Resolver_Anim_Reset(Players_Data[Number].Anim_Tracker);
+	__builtin_memset(Players_Data[Number].Anim_Prior, 0, sizeof(Players_Data[Number].Anim_Prior));
 }
 
 void* Lag_Records_Animation_State(void* Entity)
@@ -166,6 +119,7 @@ void Lag_Records_Apply_Angle(void* State, float Angle)
 void Lag_Records_Force_Bones(void* Entity)
 {
 	*(__int32*)((unsigned __int32)Entity + 4 + 0x4A8) = 0;
+	*(__int32*)((unsigned __int32)Entity + 4 + 0x4AC) = 0;
 }
 
 __int8 Lag_Records_Setup_Bones(void* Entity, float (*Bones)[3][4])
@@ -222,7 +176,10 @@ void Lag_Records_Store(void* Entity, __int32 Number)
     bool Refresh = Lag_Records_Count[Number] != 0 && Player_Data->Update_Simulation_Time == Lag_Records_Last_Simulation_Time[Number];
     if (Refresh)
     {
-        const auto& Latest = Lag_Records[Number][Lag_Records_Newest[Number]];
+        auto& Latest = Lag_Records[Number][Lag_Records_Newest[Number]];
+        const float Now_Time = (*(Global_Variables_Structure**)607726732)->Real_Time;
+        if (Player_Data->Fire_Real_Time > Lag_Records_Last_Real_Time[Number] && Now_Time - Player_Data->Fire_Real_Time < 0.1f)
+            Latest.Shot = 1;
         const float Wanted = Pitch_Arm_Candidate(Player_Data->Network_Pitch, Pitch_Arm_Current(Player_Data));
         const int Expected_Count = Lag_Records_Resolved(Entity, Number) ? min(Bruteforce_Angles_Count, Lag_Records_Maximum_Candidates) : 1;
         if (Latest.Model_Header == Model.Header && Latest.Model_Set == Model.Set_Index
@@ -286,6 +243,26 @@ void Lag_Records_Store(void* Entity, __int32 Number)
 	void* State = Lag_Records_Animation_State(Entity);
 
 	Record->Candidate_Count = Resolved == 1 ? min(Bruteforce_Angles_Count, Lag_Records_Maximum_Candidates) : 1;
+
+	if (!Refresh)
+	{
+		__builtin_memset(Player_Data->Anim_Prior, 0, sizeof(Player_Data->Anim_Prior));
+		if (Resolved == 1 && State != nullptr && Record->Candidate_Count > 0)
+		{
+			const float Raw_Yaw = *(float*)((unsigned __int32)State + 24);
+			const float Raw_Max = *(float*)((unsigned __int32)State + 8);
+			const __int32 Raw_Leg = *(__int32*)((unsigned __int32)State + 12);
+			const float Anim_Dt = (*(Global_Variables_Structure**)607726732)->Interval_Per_Tick;
+			if (Resolver_Anim_Finite(Raw_Yaw))
+			{
+				Resolver_Anim_Simulate_Packet(Player_Data->Anim_Tracker, Raw_Yaw, Player_Data->Network_Pitch,
+					Player_Data->Update_Velocity[0], Player_Data->Update_Velocity[1],
+					Player_Data->Choked_Ticks, Player_Data->Update_Simulation_Time, Anim_Dt,
+					Raw_Max, Raw_Leg, 720.f, 3.f, Bruteforce_Angles, Record->Candidate_Count, Player_Data->Anim_Prior);
+			}
+		}
+	}
+	__builtin_memcpy(Record->Candidate_Prior, Player_Data->Anim_Prior, sizeof(Record->Candidate_Prior));
 
 	static float Bones[128][3][4];
 
@@ -441,109 +418,7 @@ __int8 Lag_Records_Head_Point(void* Entity, float (*Bones)[3][4], float* Point, 
 	if (Bone < 0 || Bone >= 128) return 0;
 	const float* Minimum = Model.Minimum(Model.Head);
 	const float* Maximum = Model.Maximum(Model.Head);
-	const float Local[3] = { (Minimum[0] + Maximum[0]) * 0.5f, (Minimum[1] + Maximum[1]) * 0.5f, (Minimum[2] + Maximum[2]) * 0.5f };
-	float Z_Min = 1e30f, Z_Max = -1e30f;
-	for (int Corner = 0; Corner != 8; ++Corner)
-	{
-		const float Cx = (Corner & 1) == 0 ? Minimum[0] : Maximum[0];
-		const float Cy = (Corner & 2) == 0 ? Minimum[1] : Maximum[1];
-		const float Cz = (Corner & 4) == 0 ? Minimum[2] : Maximum[2];
-		const float Z = Bones[Bone][2][0] * Cx + Bones[Bone][2][1] * Cy + Bones[Bone][2][2] * Cz + Bones[Bone][2][3];
-		Z_Min = min(Z_Min, Z);
-		Z_Max = max(Z_Max, Z);
-	}
-	Point[0] = Bones[Bone][0][0] * Local[0] + Bones[Bone][0][1] * Local[1] + Bones[Bone][0][2] * Local[2] + Bones[Bone][0][3];
-	Point[1] = Bones[Bone][1][0] * Local[0] + Bones[Bone][1][1] * Local[1] + Bones[Bone][1][2] * Local[2] + Bones[Bone][1][3];
-	Point[2] = Z_Min + (Z_Max - Z_Min) * std::clamp(Aim_Height, 0.f, 1.f);
-	return 1;
-}
-
-// Distance along the ray to where it enters the box (0 if it starts inside), or -1 if it misses.
-// Bone matrix rows: world[i] = M[i][0..2] . local + M[i][3], so local[j] = sum over i of M[i][j] * (world[i] - M[i][3]).
-
-float Lag_Records_Ray_Box(float* Start, float* Direction, float (*Matrix)[4], float* Minimum, float* Maximum)
-{
-	float Offset[3] = { Start[0] - Matrix[0][3], Start[1] - Matrix[1][3], Start[2] - Matrix[2][3] };
-
-	float Enter = -1e30f;
-
-	float Exit = 1e30f;
-
-	for (__int32 Axis = 0; Axis != 3; Axis += 1)
-	{
-		float Origin = Matrix[0][Axis] * Offset[0] + Matrix[1][Axis] * Offset[1] + Matrix[2][Axis] * Offset[2];
-
-		float Step = Matrix[0][Axis] * Direction[0] + Matrix[1][Axis] * Direction[1] + Matrix[2][Axis] * Direction[2];
-
-		if (__builtin_fabsf(Step) < 1e-7f)
-		{
-			if (Origin < Minimum[Axis] || Origin > Maximum[Axis])
-			{
-				return -1.f;
-			}
-
-			continue;
-		}
-
-		float Near = (Minimum[Axis] - Origin) / Step;
-
-		float Far = (Maximum[Axis] - Origin) / Step;
-
-		if (Near > Far)
-		{
-			float Swap = Near;
-
-			Near = Far;
-
-			Far = Swap;
-		}
-
-		Enter = max(Enter, Near);
-
-		Exit = min(Exit, Far);
-
-		if (Enter > Exit)
-		{
-			return -1.f;
-		}
-	}
-
-	if (Exit < 0.f)
-	{
-		return -1.f;
-	}
-
-	return max(Enter, 0.f);
-}
-
-// The hitgroup the ray reaches first on this record with this resolver angle (-1: none), and how far away it is
-
-__int32 Lag_Records_First_Group(Lag_Record_Structure* Record, __int32 Candidate, float* Start, float* Direction, float* Distance)
-{
-	float Best = 1e30f;
-
-	__int32 Group = -1;
-
-	for (__int32 Hitbox_Number = 0; Hitbox_Number != Record->Hitbox_Count; Hitbox_Number += 1)
-	{
-		if (Record->Group[Hitbox_Number] == -1)
-		{
-			continue;
-		}
-
-		float Enter = Lag_Records_Ray_Box(Start, Direction, Record->Matrix[Candidate][Hitbox_Number], Record->Minimum[Hitbox_Number], Record->Maximum[Hitbox_Number]);
-
-		if (Enter >= 0.f && Enter < Best)
-		{
-			Best = Enter;
-
-			Group = Record->Group[Hitbox_Number];
-		}
-	}
-
-	*Distance = Best;
-
-	return Group;
+	return Head_Vertical_Point(Bones[Bone], Minimum, Maximum, Aim_Height, Point) ? 1 : 0;
 }
 
 // The candidate index the aimbot should aim for on this player (-1: no record scan possible), and whether it came from
@@ -599,7 +474,7 @@ __int32 Lag_Records_Resolver_Index(void* Entity, __int32 Number, __int8* Overrid
 
 	if (Player_Data->Memory_Tolerance == 0)
 	{
-		return Player_Data->Shots_Fired < Count ? Player_Data->Shots_Fired : -1;
+		return Count > 0 ? (Player_Data->Shots_Fired % Count) : -1;
 	}
 
 	for (__int32 Index = 0; Index != Count; Index += 1)
@@ -613,8 +488,72 @@ __int32 Lag_Records_Resolver_Index(void* Entity, __int32 Number, __int8* Overrid
 	return -1;
 }
 
+inline __int32 Lag_Records_Zero_Index()
+{
+	const __int32 Count = min(Bruteforce_Angles_Count, Lag_Records_Maximum_Candidates);
+	for (__int32 Index = 0; Index < Count; ++Index)
+	{
+		if (Bruteforce_Angles[Index] == 0.f) return Index;
+	}
+	return -1;
+}
+
+template <typename Valid_Type> inline bool Lag_Records_Has_On_Shot(__int32 Number, Valid_Type Valid)
+{
+	if (Number <= 0 || Number >= 65) return false;
+	const __int32 Count = min(Lag_Records_Count[Number], Lag_Records_Maximum);
+	for (__int32 Age = 0; Age < Count; ++Age)
+	{
+		const auto& Record = Lag_Records[Number][(Lag_Records_Newest[Number] - Age + Lag_Records_Maximum) % Lag_Records_Maximum];
+		if (Boost_Combat_Policy::On_Shot_Record_Eligible(true, Record.Shot, Record.Choked_Ticks)
+			&& Valid(Record.Simulation_Time) == 1)
+			return true;
+		if (Record.Break != 0) break;
+	}
+	return false;
+}
+
+// r12.9 (Aim_Height_Adaptive): the height of the head point for this enemy and this pitch of his bones. Arm 0 is the
+// configured Aim_Height, so nothing changes until his results have moved the learner (Aim_Height_Arms.hpp).
+inline float Aim_Height_Value(__int32 Player, float Pitch)
+{
+	const float Configured = Interface_Aim_Height.Floating_Point;
+	if (Unarmed_Target(Player)) return .5f;
+	if (Interface_Aim_Height_Adaptive.Integer != 1) return Configured;
+	return Aim_Height_Arms::Height(Aim_Height_Learner.Arm(Player, Aim_Height_Arms::Class_Of(Pitch)), Configured);
+}
+
+inline Head_Point_Policy Aim_Head_Policy(int player, float pitch, bool adaptive)
+{
+    Head_Point_Policy policy;
+    policy.Search = Interface_Head_Point_Search.Integer != 0;
+    policy.Pitch_Class = Aim_Height_Arms::Class_Of(pitch);
+    policy.Height = adaptive ? Aim_Height_Value(player,pitch) : Aim_Height_Arms::Height(0,Interface_Aim_Height.Floating_Point);
+    policy.Arm = adaptive && Interface_Aim_Height_Adaptive.Integer == 1
+        ? Aim_Height_Learner.Arm(player,policy.Pitch_Class) : -1;
+    // r12.9.15: unarmed (T-pose), the head's center and no height arm to credit (Unarmed_Target.hpp)
+    if (Unarmed_Target(player)) { policy.Height = .5f; policy.Arm = -1; }
+    return policy;
+}
+
+// The result of a record shot aimed with a height arm (Statistics_Finalize_Shot). Only the evidence the resolver angle
+// learner already trusts reaches here: a head hit, or a body hit or relevant miss, never a timing or wall miss.
+void Aim_Height_Feedback(__int32 Target, __int32 Class, __int32 Arm, bool Head_Hit)
+{
+	if (Interface_Aim_Height_Adaptive.Integer != 1) return;
+	if (Aim_Height_Learner.Learn(Target, Class, Arm, Head_Hit))
+	{
+		const __int32 Now = Aim_Height_Learner.Arm(Target, Class);
+		Statistics_Log("AIM HEIGHT -> #%d %s | now arm %d (%.2f) | arm 0 %.0f/%.0f, arm 1 %.0f/%.0f, arm 2 %.0f/%.0f head hits of results | adapts to this enemy, estimated from relevant shots",
+			Target, Class == 1 ? "looking down" : "level", Now, Aim_Height_Arms::Height(Now, Interface_Aim_Height.Floating_Point),
+			Aim_Height_Learner.Heads[Target][Class][0], Aim_Height_Learner.Shots[Target][Class][0], Aim_Height_Learner.Heads[Target][Class][1], Aim_Height_Learner.Shots[Target][Class][1],
+			Aim_Height_Learner.Heads[Target][Class][2], Aim_Height_Learner.Shots[Target][Class][2]);
+	}
+}
+
 struct Lag_Records_Aim_Structure
 {
+	Head_Point_Choice Head_Point;
 	float Point[3];
 
 	float Simulation_Time;
@@ -638,6 +577,9 @@ struct Lag_Records_Aim_Structure
 	Lag_Record_Structure* Record;
 
 	__int32 Candidate;
+
+	// Which of the head points this is (0: the Aim_Height point), so the shot can credit the height that aimed it
+	__int32 Point_Index;
 };
 
 struct Lag_Records_Scan_Diagnostics
@@ -651,6 +593,7 @@ struct Lag_Records_Scan_Diagnostics
     int Low_Damage = 0;
     int Budget_Stops = 0;
     int Engine_Disagreements = 0;
+    int Extra_Records = 0, Older_Record_Probes = 0;
 };
 
 // Head scan over his usable records. Points: the head box of the resolver's angle (high center as Aim_Height, center,
@@ -660,7 +603,7 @@ struct Lag_Records_Scan_Diagnostics
 // order above. Then he fired in it (Resolver_On_Shot), then newer records. Walls are checked from the best down.
 // Valid(Simulation_Time): the server would still move him back to that record (Copy_Command's time window).
 
-template <typename Valid_Type, typename Budget_Type> __int8 Lag_Records_Scan_Head(void* Entity, __int32 Number, float* Eye_Position, void* Local_Player, void* Weapon, __int32 Resolver, Valid_Type Valid, Lag_Records_Aim_Structure* Result, Budget_Type Over_Budget, Lag_Records_Scan_Diagnostics* Diagnostics = nullptr, int Point_Limit = 16, bool Newest_Only = false)
+template <typename Valid_Type, typename Budget_Type, typename Ray_Type> __int8 Lag_Records_Scan_Head(void* Entity, __int32 Number, float* Eye_Position, void* Local_Player, void* Weapon, __int32 Resolver, Valid_Type Valid, Lag_Records_Aim_Structure* Result, Budget_Type Over_Budget, Ray_Type Make_Ray, Lag_Records_Scan_Diagnostics* Diagnostics = nullptr, int Point_Limit = 16, bool Newest_Only = false, bool On_Shot_Only = false)
 {
 	if (Diagnostics) ++Diagnostics->Pose_Searches;
     Studio_Model_View Current_Model;
@@ -674,6 +617,8 @@ template <typename Valid_Type, typename Budget_Type> __int8 Lag_Records_Scan_Hea
 
 	struct Option_Structure
 	{
+		Head_Point_Choice Head_Point;
+        float Direction[3];
 		float Score;
 
 		float Point[3];
@@ -685,12 +630,11 @@ template <typename Valid_Type, typename Budget_Type> __int8 Lag_Records_Scan_Hea
 		__int32 Covered;
 
 		Lag_Record_Structure* Record;
+
+		__int32 Point_Index;
 	};
 
-	// Full-log audit at roughly 200 ms: newest records registered 386/789 hits,
-	// one-back 45/107, and two-back only 4/14. Keep the useful high-ping window
-	// while excluding the sparse, materially weaker third record.
-	constexpr __int32 Maximum_Records = 2;
+	constexpr __int32 Maximum_Records = Backtrack_Record_Window::Capacity;
 
 	constexpr __int32 Points = 16;
 
@@ -701,7 +645,6 @@ template <typename Valid_Type, typename Budget_Type> __int8 Lag_Records_Scan_Hea
 	__int32 Option_Count = 0;
 
 
-	__int32 Records_Used = 0;
 
 	// Safe point weighting (twenty-third round): how much each resolver angle is believed to be his real one, from
 	// Bruteforce_Adaptive's counts on him in his current choke context (head-hit rate without the exploration bonus).
@@ -714,25 +657,29 @@ template <typename Valid_Type, typename Budget_Type> __int8 Lag_Records_Scan_Hea
 
 	constexpr float Margin_Offset = 1.5f;
 
-	for (__int32 Age = 0; Age != Count && Records_Used != Maximum_Records; Age += 1)
-	{
-		Lag_Record_Structure* Record = &Lag_Records[Number][(Lag_Records_Newest[Number] - Age + Lag_Records_Maximum) % Lag_Records_Maximum];
-
-		// Backtrack 0: his newest update only
-
-		if (Age > 0 && (Interface_Backtrack.Integer == 0 || Newest_Only))
-		{
-			break;
-		}
-
-		if (Record->Model_Header != Current_Model.Header || Record->Model_Set != Current_Model.Set_Index
-            || !Boost_Combat_Policy::Record_Layout_Compatible(Record->Angles_Revision,
-			Bruteforce_Angles_Revision, Resolver, Record->Candidate_Count))
-		{
-			if (Diagnostics) ++Diagnostics->Incompatible_Records;
-			if (Record->Break == 1) break;
-			continue;
-		}
+    float record_times[Lag_Records_Maximum]{};
+    bool compatible[Lag_Records_Maximum]{}, breaks[Lag_Records_Maximum]{};
+    for (int age = 0; age < Count && age < Lag_Records_Maximum; ++age)
+    {
+        const auto& record = Lag_Records[Number][(Lag_Records_Newest[Number] - age + Lag_Records_Maximum) % Lag_Records_Maximum];
+        record_times[age] = record.Simulation_Time; breaks[age] = record.Break != 0;
+        compatible[age] = record.Model_Header == Current_Model.Header && record.Model_Set == Current_Model.Set_Index
+            && Boost_Combat_Policy::Record_Layout_Compatible(record.Angles_Revision,
+                Bruteforce_Angles_Revision, Resolver, record.Candidate_Count);
+        if (!compatible[age] && Diagnostics) ++Diagnostics->Incompatible_Records;
+        if (breaks[age]) break;
+    }
+    Backtrack_Record_Window window;
+    window.Build(record_times, compatible, breaks, Count, Newest_Only || Interface_Backtrack.Integer == 0,
+        Combat_Current_Timing.Ideal_Record_Time(), Valid);
+    for (int slot = 0; slot < window.Count; ++slot)
+    {
+        if (slot >= 2 && Over_Budget()) { if (Diagnostics) ++Diagnostics->Budget_Stops; break; }
+        const int Age = window.Ages[slot];
+        auto* Record = &Lag_Records[Number][(Lag_Records_Newest[Number] - Age + Lag_Records_Maximum) % Lag_Records_Maximum];
+        const int Record_Point_Limit = slot >= 2 ? (std::min)(Point_Limit, 2) : Point_Limit;
+        if (slot >= 2 && Diagnostics) ++Diagnostics->Extra_Records;
+        if (On_Shot_Only && !Boost_Combat_Policy::On_Shot_Record_Eligible(true, Record->Shot, Record->Choked_Ticks)) continue;
 
 		if (Valid(Record->Simulation_Time) == 1)
 		{
@@ -749,13 +696,15 @@ template <typename Valid_Type, typename Budget_Type> __int8 Lag_Records_Scan_Hea
 
 					if (Candidate < Bruteforce_Angles_Count && Candidate < Bruteforce_Maximum_Angles)
 					{
-						Weights[Candidate] = Bruteforce_Resolver_Mean(Number, Context, Record->Yaw_State, Candidate);
+						const float Ctx_Shots = Bruteforce_Context_Shots[Number][Context][Candidate];
+						Weights[Candidate] = (std::max)(0.01f,
+							Bruteforce_Resolver_Mean(Number, Context, Record->Yaw_State, Candidate)
+							+ Resolver_Anim_Context_Fade(Record->Candidate_Prior[Candidate], Ctx_Shots, Record->Choked_Ticks));
 					}
 				}
 			}
 
 
-			Records_Used += 1;
 
 
 			// The resolver's head box on this record
@@ -800,29 +749,10 @@ template <typename Valid_Type, typename Budget_Type> __int8 Lag_Records_Scan_Hea
 					}
 				};
 
-				// World height of the box, for the Aim_Height point (the aimbot's main head point)
-
-				float Z_Minimum = 1e30f;
-
-				float Z_Maximum = -1e30f;
-
-				for (__int32 Corner = 0; Corner != 8; Corner += 1)
-				{
-					float Local[3] = { (Corner & 1) == 0 ? Minimum[0] : Maximum[0], (Corner & 2) == 0 ? Minimum[1] : Maximum[1], (Corner & 4) == 0 ? Minimum[2] : Maximum[2] };
-
-					float World[3];
-
-					To_World(Local, World);
-
-					Z_Minimum = min(Z_Minimum, World[2]);
-
-					Z_Maximum = max(Z_Maximum, World[2]);
-				}
-
 				for (__int32 Point_Number = 0; Point_Number != Points; Point_Number += 1)
 				{
-                    if (Point_Number >= Point_Limit) break;
-                    if (Point_Number > 0 && Over_Budget())
+                    if (Point_Number >= Record_Point_Limit) break;
+                    if (Point_Number > (Interface_Head_Point_Search.Integer != 0 ? 1 : 0) && Over_Budget())
                     {
                         if (Diagnostics) ++Diagnostics->Budget_Stops;
                         break;
@@ -835,9 +765,8 @@ template <typename Valid_Type, typename Budget_Type> __int8 Lag_Records_Scan_Hea
 
 					if (Point_Number == 0)
 					{
-						To_World(Local, World);
-
-						World[2] = Z_Minimum + (Z_Maximum - Z_Minimum) * std::clamp(Interface_Aim_Height.Floating_Point, 0.f, 1.f);
+                        if (!Head_Vertical_Point(Matrix, Minimum, Maximum,
+                            Aim_Height_Value(Number, Record->Aim_Pitch), World)) continue;
 
 						Preference = 3.f;
 					}
@@ -883,6 +812,17 @@ template <typename Valid_Type, typename Budget_Type> __int8 Lag_Records_Scan_Hea
 					Direction[1] /= Length;
 
 					Direction[2] /= Length;
+                    if (Interface_Head_Point_Search.Integer != 0 && !Make_Ray(World,Direction)) continue;
+
+                    Head_Point_Choice Choice;
+                    if (!Head_Point_Make(Matrix,Minimum,Maximum,World,Choice) && Interface_Head_Point_Search.Integer != 0) continue;
+                    Choice.Point_Index = Point_Number; Choice.Yaw = Resolver; Choice.Path = Head_Point_Path::Record;
+                    if (Point_Number == 0)
+                    {
+                        const auto policy = Aim_Head_Policy(Number,Record->Aim_Pitch,true);
+                        Choice.Height = policy.Height; Choice.Height_Arm = policy.Arm; Choice.Pitch_Class = policy.Pitch_Class;
+                    }
+                    else if (Point_Number == 1) Choice.Height = .5f;
 
 					float Distance;
 
@@ -982,6 +922,12 @@ template <typename Valid_Type, typename Budget_Type> __int8 Lag_Records_Scan_Hea
 
 					Option->Score = Boost_Combat_Policy::Record_Score_Weighted(Preference, V7_Effective.Coverage == 0 ? 0.f : Expected * Coverage_Weight, Age,
 						Interface_Resolver_On_Shot.Integer == 1 && Record->Shot == 1);
+                    if (Interface_Head_Point_Search.Integer != 0)
+                        Option->Score = Boost_Combat_Policy::Record_Score_Weighted(0.f,Expected,Age,
+                            Interface_Resolver_On_Shot.Integer == 1 && Record->Shot == 1);
+                    Choice.Score = Expected;
+                    Option->Head_Point = Choice;
+                    std::copy(Direction,Direction+3,Option->Direction);
 
 					Byte_Manager::Copy_Bytes(1, Option->Point, sizeof(Option->Point), World);
 
@@ -992,16 +938,12 @@ template <typename Valid_Type, typename Budget_Type> __int8 Lag_Records_Scan_Hea
 					Option->Covered = Covered;
 
 					Option->Record = Record;
+
+					Option->Point_Index = Point_Number;
 				}
 			}
 		}
 
-		// Older records lie beyond this update's jump of over 64 units
-
-		if (Record->Break == 1)
-		{
-			break;
-		}
 	}
 
 	if (Option_Count == 0)
@@ -1009,18 +951,27 @@ template <typename Valid_Type, typename Budget_Type> __int8 Lag_Records_Scan_Hea
 		return 0;
 	}
 
-	std::sort(Options, &Options[Option_Count], [](Option_Structure& X, Option_Structure& Y) -> bool { return X.Score > Y.Score; });
+	std::sort(Options, &Options[Option_Count], [](const Option_Structure& X, const Option_Structure& Y) -> bool
+    {
+        return Backtrack_Option_Before(X.Score, X.Head_Point.Clearance, X.Age, X.Point_Index,
+            Y.Score, Y.Head_Point.Clearance, Y.Age, Y.Point_Index, Interface_Head_Point_Search.Integer != 0);
+    });
 
 	// Walls: from the best option down, at most 8 penetration checks
 
-	for (__int32 Option_Number = 0; Option_Number != min(Option_Count, 8); Option_Number += 1)
+    int option_ages[Maximum_Records * Points];
+    for (int i = 0; i < Option_Count; ++i) option_ages[i] = Options[i].Age;
+    Backtrack_Probe_Order probe_order;
+    probe_order.Build(option_ages, Option_Count, window);
+	for (__int32 Option_Number = 0; Option_Number != probe_order.Count; Option_Number += 1)
 	{
-		if (Option_Number > 0 && Over_Budget())
+		if (Option_Number > (Interface_Head_Point_Search.Integer != 0 ? 1 : 0) && Over_Budget())
         {
             if (Diagnostics) ++Diagnostics->Budget_Stops;
             break;
         }
-		Option_Structure* Option = &Options[Option_Number];
+		Option_Structure* Option = &Options[probe_order.Indices[Option_Number]];
+        if (Option->Age > 0 && Diagnostics) ++Diagnostics->Older_Record_Probes;
 
 		float Direction[3] = { Option->Point[0] - Eye_Position[0], Option->Point[1] - Eye_Position[1], Option->Point[2] - Eye_Position[2] };
 
@@ -1031,6 +982,7 @@ template <typename Valid_Type, typename Budget_Type> __int8 Lag_Records_Scan_Hea
 		Direction[1] /= Length;
 
 		Direction[2] /= Length;
+        if (Interface_Head_Point_Search.Integer != 0) std::copy(Option->Direction,Option->Direction+3,Direction);
 
 		__int32 Unused_Group;
 
@@ -1077,6 +1029,9 @@ template <typename Valid_Type, typename Budget_Type> __int8 Lag_Records_Scan_Hea
 		Result->Record = Option->Record;
 
 		Result->Candidate = Resolver;
+
+		Result->Point_Index = Option->Point_Index;
+        Result->Head_Point = Option->Head_Point;
 
 		return 1;
 	}

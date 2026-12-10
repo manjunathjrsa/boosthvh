@@ -28,6 +28,17 @@ inline Classic_Defense_Cohort Classic_Defense_Classify(const Defense_Context& co
     return static_cast<Classic_Defense_Cohort>(context.Movement + 1);
 }
 
+// r12.9.27: the pitch learner (Classic_Pitch_Learner) only learns from shots at me while I was slow. Shots at me in the
+// logs since r12.9.12 (3,728 classic shots, Release/Compitator_Ware_Log.20261207-145822 on), by the speed I had:
+//   1000+ u/s  head 4.4% up pitch / 3.9% down (2,430 shots)    600-1000  6.4% / 8.8% (533)
+//   under 150  head 14.0% up / 6.6% down (532)                  150-305   15.1% / 40% (111)
+// The same two columns in the earlier r12.9.3-r12.9.11 sessions: 1000+ 9.1% / 8.0%, 600-1000 11.2% / 11.3%. Fast, the
+// pitch makes no difference (the server does not rewind me to a pose he can aim at), yet each fast head hit counted as
+// pitch evidence: of 61 switches since r12.9.12, 30 were triggered by two fast head hits and 21 by one fast and one slow
+// hit, so the pitch used while slow (where it does matter) was reset by hits it had nothing to do with (darkniger: 4
+// switches in 2.3 minutes, 13:36:47-13:39:04 on 7 December). A window that contains a packet at or above this speed is not pitch evidence.
+constexpr float Classic_Pitch_Evidence_Speed = 305.f;
+
 // Capture once at the first event, before a later command can change the pose.
 // Whole-window agreement is required for each field independently. Duration
 // weights describe timing coverage, not a probability of the enemy's rewind.
@@ -38,27 +49,65 @@ struct Classic_Defense_Feedback
     float Start = 0.f, End = 0.f;
     float Side = 0.f;
     float Pitch_Weight[2]{}; // Historical up/down duration; never normalized over missing time.
+    using Global_Row = Defense_Global_Exposure;
+    Global_Row Global_Rows[4]{};
+    bool Weighted_Capture = false;
+    bool Global_Only = true;
     int Pitch_Down = -1;
-    bool Side_Known = false, Pitch_Known = false;
+    // Pitch_Known: the whole window was one pitch AND slow (Classic_Pitch_Evidence_Speed); Pitch_Fast says why not
+    bool Side_Known = false, Pitch_Known = false, Pitch_Fast = false;
     Classic_Defense_Cohort Cohort = Classic_Defense_Cohort::Unknown;
 
-    void Capture(const Defense_History& history, float start, float end, unsigned int configuration)
+    void Capture(const Defense_History& history, float start, float end, unsigned int configuration, bool command_exposure = true)
     {
         *this = {};
         Configuration = configuration;
+        Weighted_Capture = true;
         Start = start; End = end;
         if (!Prediction_Time_Finite(start) || !Prediction_Time_Finite(end) || end <= start) return;
-        bool side_mixed = false, pitch_mixed = false, cohort_mixed = false;
+        bool side_mixed = false, pitch_mixed = false, cohort_mixed = false, fast = false;
         auto cohort = Classic_Defense_Cohort::Unknown;
         history.Visit(start, end, [&](const Defense_Context& context, float weight)
         {
             if (context.Configuration != configuration || !context.Classic) return;
             Coverage += weight;
+            // An unreadable speed is not slow either
+            if (!Prediction_Time_Finite(context.Speed) || context.Speed >= Classic_Pitch_Evidence_Speed) fast = true;
+            if (!context.Classic_Global_Profile) Global_Only = false;
             const auto state = Classic_Defense_Classify(context);
             if (cohort == Classic_Defense_Cohort::Unknown) cohort = state;
             else if (state != cohort) cohort_mixed = true;
             if (state == Classic_Defense_Cohort::Unknown) cohort_mixed = true;
+            // Packet flags remain conservative. Only explicitly staged command
+            // evidence may recover eligible AA inside a mixed firing packet.
+            if (command_exposure && context.Packet_Command_Summary)
+                for (int movement = 0; movement < 4; ++movement)
+                {
+                    const auto& packet = context.Packet_Global_Rows[movement];
+                    auto& row = Global_Rows[movement];
+                    row.Mass += weight * packet.Mass;
+                    for (int arm = 0; arm < 2; ++arm)
+                    {
+                        row.Side[arm] += weight * packet.Side[arm];
+                        row.Pitch[arm] += weight * packet.Pitch[arm];
+                        for (int pitch = 0; pitch < 2; ++pitch)
+                            row.Joint[arm][pitch] += weight * packet.Joint[arm][pitch];
+                    }
+                }
             if (context.Firing || state == Classic_Defense_Cohort::Unknown) return;
+            if ((!command_exposure || !context.Packet_Command_Summary)
+                && context.Classic_Global_Profile && context.Movement >= 0 && context.Movement < 4)
+            {
+                auto& row = Global_Rows[context.Movement];
+                row.Mass += weight;
+                if (context.Classic_Side == -1.f || context.Classic_Side == 1.f)
+                    row.Side[context.Classic_Side > 0.f ? 1 : 0] += weight;
+                if (context.Classic_Pitch_Down == 0 || context.Classic_Pitch_Down == 1)
+                    row.Pitch[context.Classic_Pitch_Down] += weight;
+                if ((context.Classic_Side == -1.f || context.Classic_Side == 1.f)
+                    && (context.Classic_Pitch_Down == 0 || context.Classic_Pitch_Down == 1))
+                    row.Joint[context.Classic_Side > 0.f ? 1 : 0][context.Classic_Pitch_Down] += weight;
+            }
             if (context.Classic_Side == -1.f || context.Classic_Side == 1.f)
             {
                 Side_Coverage += weight;
@@ -75,7 +124,8 @@ struct Classic_Defense_Feedback
         });
         constexpr float Complete = .9999f; // float rounding only; no majority vote.
         Side_Known = Side_Coverage >= Complete && !side_mixed;
-        Pitch_Known = Pitch_Coverage >= Complete && !pitch_mixed;
+        Pitch_Fast = fast;
+        Pitch_Known = Pitch_Coverage >= Complete && !pitch_mixed && !fast;
         if (Coverage >= Complete && !cohort_mixed) Cohort = cohort;
     }
 };

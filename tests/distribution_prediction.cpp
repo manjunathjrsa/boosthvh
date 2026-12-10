@@ -235,7 +235,7 @@ int main()
 
 		int Age = (int)(Random() % 8);
 
-		int Time = 0, Last_Packet = 0, Packets = 0;
+		int Time = 0, Last_Packet = 0;
 
 		// The first group must not have reached me yet (longer than Age)
 
@@ -251,8 +251,6 @@ int main()
 			Time += Group;
 
 			Last_Packet = Time;
-
-			Packets += 1;
 
 			Group = 1 + (int)(Random() % 22);
 		}

@@ -10,9 +10,17 @@ void Lag_Records_Reset_Player(int Number);
 void Event_Reset_Incoming_Shot(int Number);
 void Visuals_Add_Bullet_Tracer(const float* Start, const float* End, __int8 Is_Local);
 
-void Event_Reset_Connection(int Number)
+// Joining_Name: the name in player_connect (nullptr when it can't be read). The slot's resolver memory still belongs to
+// whoever had the slot before: only the same name reconnecting forgets it.
+void Event_Reset_Connection(int Number, const char* Joining_Name)
 {
     if (Number <= 0 || Number >= 65) return;
+    char Joining[32] = {};
+    if (Joining_Name != nullptr) __builtin_strncpy(Joining, Joining_Name, sizeof(Joining) - 1);
+    const bool Same_Player = Joining[0] != 0 && __builtin_strncmp(Joining, Bruteforce_Slot_Name[Number], sizeof(Joining)) == 0;
+    Opponent_Capture_Reset(Number);
+    ++V7_Combat_Generation[Number];
+    Anti_Aim_Hybrid.Reset_Enemy(Number);
 	int Removed = Combat_Discard_Target(Statistics_Shot_Queue, Statistics_Queue_Count, Number);
 	if (Statistics_Shot.Pending == 1 && Statistics_Shot.Target == Number)
 	{
@@ -26,7 +34,7 @@ void Event_Reset_Connection(int Number)
 				Statistics_Shot_Queue[Index] = Statistics_Shot_Queue[Index + 1];
 		}
 	}
-	Bruteforce_Reset_Player_History(Number);
+	Bruteforce_Reset_Player_History(Number, Same_Player);
     ++V7_Model_Epoch[Number]; V7_Model_Headers[Number] = V7_Model_Sets[Number] = 0;
     Adaptive_Pattern_Learner.Reset_Enemy(Number);
     Defense_Side_Results.Reset_Enemy(Number);
@@ -48,7 +56,8 @@ void Event_Reset_Connection(int Number)
 	Path_Log_Reset(Number);
 	Enemy_Yaw_Reset(Number);
 	if (Recent_Player_Data_Number == Number) Recent_Player_Data_Number = 0;
-	Statistics_Log("OPPONENT RESET -> #%d connected: fresh resolver, pitch, motion and slot-bound defense history; discarded %d pending shots", Number, Removed);
+	Statistics_Log("OPPONENT RESET -> #%d connected: fresh resolver, pitch, motion and slot-bound defense history; discarded %d pending shots | remembered resolver counters %s",
+		Number, Removed, Same_Player ? "reset (same name reconnected)" : "kept for the previous player");
 }
 
 // Commentator sounds on a thread of their own (forty-fourth round). PlaySoundW was called right here, inside the
@@ -90,10 +99,7 @@ DWORD __stdcall Commentator_Sound_Thread(void* Unknown_Parameter)
 
 			LONG Elapsed_Us = (LONG)((End.QuadPart - Start.QuadPart) * 1000000 / Frequency.QuadPart);
 
-			if (Elapsed_Us > Commentator_Sound_Maximum_Us)
-			{
-				InterlockedExchange(&Commentator_Sound_Maximum_Us, Elapsed_Us);
-			}
+            Diagnostic_Publish_Max(Commentator_Sound_Maximum_Us, Elapsed_Us);
 		}
 
 		goto Wait_Label;
@@ -132,6 +138,37 @@ void Commentator_Play(unsigned __int8* Sound)
 	SetEvent(Commentator_Sound_Wake);
 }
 
+// r12.8 Hit_Sound: a short tone when one of my shots hurts someone, higher for the head. The two WAVs are built on the
+// first hit into static buffers (PlaySoundW reads them from memory while they play) and go through the same sound
+// thread, so the game thread never waits for the audio device. Kills are left to the commentator.
+
+void Hit_Sound_Play(__int8 Head)
+{
+	if (Interface_Hit_Sound.Integer == 0)
+	{
+		return;
+	}
+
+	static unsigned __int8 Wave[2][4096];
+
+	static __int8 Built;
+
+	if (Built == 0)
+	{
+		Built = 1;
+
+		if (Hit_Sound_Build(Wave[0], sizeof(Wave[0]), 800.f, 90, 0.45f) == 0 || Hit_Sound_Build(Wave[1], sizeof(Wave[1]), 1800.f, 90, 0.45f) == 0)
+		{
+			Built = -1;
+		}
+	}
+
+	if (Built == 1)
+	{
+		Commentator_Play(Wave[Head != 0 ? 1 : 0]);
+	}
+}
+
 // Enemy shots at me, collected per shooter while the events of a packet come in, and handled once on the next command.
 // One shot can produce several events (penetration impacts, shotgun pellets, player_hurt), this counts it once,
 // and a hit wins over a near miss of the same shot.
@@ -159,9 +196,11 @@ void Event_Reset_Incoming_Shot(int Number)
 {
     if (Number > 0 && Number < 65) Shots_At_Me[Number] = {};
     Anti_Aim_Classic_Sides.Reset(Number);
+    Anti_Aim_Classic_Reset_Shooter_Side(Number);
     Anti_Aim_Classic_Pitches.Reset(Number);
     Anti_Aim_Classic_Pitch_Defense.Reset_Enemy(Number);
     Classic_Defense_Results.Reset_Enemy(Number);
+    Fake_Clone_State.Reset_Enemy(Number);
 }
 
 void Note_Shot_At_Me(__int32 Enemy, __int8 Hurt, float Distance, bool Head = false, int Damage = 0, bool Fatal = false)
@@ -187,7 +226,8 @@ void Note_Shot_At_Me(__int32 Enemy, __int8 Hurt, float Distance, bool Head = fal
         if (!Prediction_Time_Finite(Variation)) Variation = 0.f;
         const float Extra = std::clamp(2.f * Variation, 0.f, .15f);
         Shot->Classic_Feedback.Capture(Defense_Packet_History, Shot->Feedback_Time - .15f - Extra,
-            (std::min)(V7_Last_Incoming, Shot->Feedback_Time + .03f + Extra), Defense_Configuration_State.Epoch);
+            (std::min)(V7_Last_Incoming, Shot->Feedback_Time + .03f + Extra), Defense_Configuration_State.Epoch,
+            Interface_Classic_Global_Command_Exposure.Integer != 0);
 	}
 
 	Shot->Hurt |= Hurt;
@@ -242,6 +282,17 @@ void Flush_Shots_At_Me()
                     if (Context.Send_Distance <= 64.f && Context.Pose_Arm >= 0)
                         Pose_Break_Learn(Shot->Feedback_Time, 1.f, Head, Context.Pose_Arm);
                 }
+                if (Interface_Fake_Clone.Integer != 0 && !Context.Firing)
+                {
+                    const float Clone_Used_Side = Context.Classic ? Context.Classic_Side : Context.Clone_Side;
+                    if (Fake_Clone_State.Observe_Shot(Enemy, Context.Clone_Pitch_Down, Clone_Used_Side, Shot->Head, Interface_Fake_Clone.Integer))
+                    {
+                        char Clone_Name[132]{};
+                        Statistics_Get_Name(Enemy, Clone_Name);
+                        Statistics_Log("CLONE PITCH -> %s (#%d) headshot on %s | switched default mask arm to %s (network still 179.91)",
+                            Clone_Name, Enemy, Context.Clone_Pitch_Down ? "down" : "up", Context.Clone_Pitch_Down ? "up" : "down");
+                    }
+                }
             }
             Statistics_Log("DEFENSE FEEDBACK -> #%d | historical packet %s | choked %d | firing %d | side mass negative %.2f positive %.2f unknown %.2f | head %d fatal %d damage %d",
                 Enemy, Shot->Packet_Known ? "matched" : "unknown", Shot->Packet_Known ? Shot->Packet_Context.Choked : -1,
@@ -250,6 +301,15 @@ void Flush_Shots_At_Me()
                 Shot->Side_Feedback.Weight[0][1] + Shot->Side_Feedback.Weight[1][1] + Shot->Side_Feedback.Weight[2][1] + Shot->Side_Feedback.Weight[3][1],
                 1.f - Shot->Side_Feedback.Known, Shot->Head, Shot->Fatal, Shot->Damage);
 
+            if (Shot->Packet_Known && Shot->Packet_Context.AA_Model_Mode > 0)
+            {
+                const auto& Model = Shot->Packet_Context;
+                Statistics_Log("AA MODEL OUTCOME -> mode %d valid %d guided packet %d movement %d firing %d | head %d hurt %d fatal %d | public yaw %.2f processing estimate %.2f observer estimate %.2f | intended target %.1f planned gap %.1f final fallback %d | configured %d mixed mode %d proposed %d | historical packet, timing estimated",
+                    Model.AA_Model_Mode, Model.AA_Model_Valid, Model.AA_Model_Guided, Model.Movement, Model.Firing,
+                    Shot->Head, Shot->Hurt, Shot->Fatal, Model.Eye_Angles[1], Model.AA_Model_Server_Feet,
+                    Model.AA_Model_Observer_Feet, Model.AA_Model_Target, Model.AA_Model_Gap, Model.AA_Model_Fallback,
+                    Model.AA_Model_Configured, Model.AA_Model_Mode_Mixed, Model.AA_Model_Proposed);
+            }
 			Statistics_On_Shot_At_Me(Enemy, Shot->Hurt, Shot->Distance);
 
 			// This learner measures head placement. A fatal body hit is still
@@ -259,22 +319,49 @@ void Flush_Shots_At_Me()
 			// A delayed result must not train whichever side/pitch is active now.
             const auto& Classic = Shot->Classic_Feedback;
             const bool Classic_Epoch = Classic.Configuration == Defense_Configuration_State.Epoch;
-            const bool Side_Learned = Interface_Anti_Aim_Classic.Integer == 1 && Classic_Epoch && Classic.Side_Known;
-            const bool Pitch_Learned = Interface_Anti_Aim_Classic.Integer == 1 && Classic_Epoch && Classic.Pitch_Known
-                && Interface_Classic_Fake_Up.Integer == 1 && Interface_Classic_Pitch_Learner.Integer == 1;
-            if (Interface_Anti_Aim_Classic.Integer == 1 && Classic_Epoch && Interface_Classic_Pitch_Defense.Integer == 1
-                && Interface_Classic_Fake_Up.Integer == 1 && Interface_Classic_Pitch_Learner.Integer == 1
-                && Anti_Aim_Classic_Pitch_Defense.Observe(Enemy, Classic, Classic_Head))
+            if (Classic_Epoch && Classic_Global_Defense_Enabled() && Anti_Aim_Global_Defense.Observe(Classic, Classic_Head))
             {
-                const int Movement = static_cast<int>(Classic.Cohort) - 1;
-                Statistics_Log("PITCH DEFENSE -> #%d | cohort %s | armed %d | historical up %.2f down %.2f | head %d | next-group down weight %.2f | uncertainty-weighted evidence, not server pose",
-                    Enemy, Classic_Defense_Cohort_Name(Classic.Cohort), Anti_Aim_Classic_Pitch_Defense.Active(Enemy, Movement),
-                    Classic.Pitch_Weight[0], Classic.Pitch_Weight[1], Classic_Head,
-                    Anti_Aim_Classic_Pitch_Defense.Down_Probability(Enemy, Movement));
+                if(Interface_AA_Adaptation_Mode.Integer!=0)
+                    Anti_Aim_Hybrid.Observe(Enemy,V7_Combat_Generation[Enemy],V7_Last_Incoming,Classic,Classic_Head);
+                for (int movement = 0; movement < 4; ++movement)
+                {
+                    const auto& mass = Classic.Global_Rows[movement];
+                    if (mass.Mass <= 0.f) continue;
+                    float joint[4]; Anti_Aim_Global_Defense.Joint_Probabilities(movement, joint,
+                        Interface_Classic_Global_Pitch_Recovery.Integer != 0);
+                    Statistics_Log("GLOBAL JOINT -> movement %d enabled %d | eligible 00/01/10/11 %.3f/%.3f/%.3f/%.3f | next probabilities %.3f/%.3f/%.3f/%.3f | side/pitch duration, unknown mass excluded",
+                        movement, Interface_Classic_Global_Joint.Integer,
+                        mass.Joint[0][0],mass.Joint[0][1],mass.Joint[1][0],mass.Joint[1][1],joint[0],joint[1],joint[2],joint[3]);
+                    Statistics_Log("GLOBAL DEFENSE -> shared %s | incoming head %d | eligible duration %.2f side negative %.2f positive %.2f pitch up %.2f down %.2f | next side %.0f down weight %.2f | unassigned time excluded, timing estimated",
+                        Classic_Defense_Cohort_Name(static_cast<Classic_Defense_Cohort>(movement+1)), Classic_Head,
+                        mass.Mass, mass.Side[0], mass.Side[1], mass.Pitch[0], mass.Pitch[1],
+                        Anti_Aim_Global_Defense.Side(movement), Anti_Aim_Global_Defense.Down_Probability(movement,
+                            Interface_Classic_Global_Pitch_Recovery.Integer != 0));
+                    const auto& recovery = Anti_Aim_Global_Defense.Rows[movement];
+                    Statistics_Log("GLOBAL RECOVERY -> movement %d groups %u | pitch enabled %d known %d | captured target down %.3f next down %.3f | command exposure %d | uncertainty mass retained",
+                        movement,recovery.Recovery_Groups,Interface_Classic_Global_Pitch_Recovery.Integer,
+                        recovery.Recovery_Pitch_Known,recovery.Recovery_Down,
+                        Anti_Aim_Global_Defense.Down_Probability(movement,Interface_Classic_Global_Pitch_Recovery.Integer != 0),
+                        Interface_Classic_Global_Command_Exposure.Integer);
+                }
             }
+            const bool Side_Learned = Interface_Anti_Aim_Classic.Integer == 1 && Classic_Epoch && Classic.Side_Known && !Classic_Global_Defense_Enabled();
+            const bool Pitch_Learned = Interface_Anti_Aim_Classic.Integer == 1 && Classic_Epoch && Classic.Pitch_Known
+                && Interface_Classic_Fake_Up.Integer == 1 && Interface_Classic_Pitch_Learner.Integer == 1 && !Classic_Global_Defense_Enabled();
+            // r12.9.12: Classic_Pitch_Defense is retired (Anti_Bruteforce.hpp); its learner no longer observes
 			if (Side_Learned)
 			{
 				Anti_Aim_Classic_Sides.Observe(Enemy, Classic.Side, Classic_Head);
+			}
+
+			// r12.9.16: his learned extra commands past the break (Anti_Bruteforce.hpp); broken: my packet when he
+			// fired, else my last one
+
+			if (Interface_Anti_Aim_Classic.Integer == 1 && Classic_Epoch)
+			{
+				const bool Broken = Shot->Packet_Known ? Shot->Packet_Context.Send_Distance > 64.f : Statistics_Last_Send_Distance > 64.f;
+
+				Anti_Aim_Classic_Jitter_Observe(Enemy, Classic_Head, Broken);
 			}
 
 			if (Classic_Head && Side_Learned)
@@ -353,24 +440,55 @@ void Flush_Shots_At_Me()
 
 	if (Classic_Head_Shooter != 0 && Interface_Anti_Aim_Classic.Integer == 1 && Interface_Anti_Aim_Classic_Flip.Integer != 0)
 	{
-		const float Before = Anti_Aim_Classic_Side;
+		// r12.9.16: learned mode (2) keeps a side per shooter (Anti_Bruteforce.hpp); his head hit decides only his own,
+		// starting from the side he hit
+
+		const bool Per_Shooter = Interface_Anti_Aim_Classic_Flip.Integer == 2;
+
+		const float Before = !Per_Shooter ? Anti_Aim_Classic_Side
+			: (Classic_Head_Side == -1.f || Classic_Head_Side == 1.f) ? Classic_Head_Side : Anti_Aim_Classic_Side_For(Classic_Head_Shooter);
 
 		const float Rate_Before = Anti_Aim_Classic_Sides.Rate(Classic_Head_Shooter, Classic_Side_Learner::Index(Before));
 
 		const float Rate_Other = Anti_Aim_Classic_Sides.Rate(Classic_Head_Shooter, 1 - Classic_Side_Learner::Index(Before));
 
-		Anti_Aim_Classic_Side = Interface_Anti_Aim_Classic_Flip.Integer == 1
+		float After = !Per_Shooter
             ? (Before == Classic_Head_Side ? -Before : Before)
             : Anti_Aim_Classic_Sides.Choose(Classic_Head_Shooter, Before);
 
-		if (Anti_Aim_Classic_Side != Before)
+		if (Interface_Fake_Clone.Integer != 0)
+		{
+			if (After == Before)
+			{
+				if (++Fake_Clone_State.Classic_Keep_Heads[Classic_Head_Shooter] >= 2)
+				{
+					After = -Before;
+					Fake_Clone_State.Classic_Keep_Heads[Classic_Head_Shooter] = 0;
+				}
+			}
+			else
+			{
+				Fake_Clone_State.Classic_Keep_Heads[Classic_Head_Shooter] = 0;
+			}
+		}
+
+		if (Per_Shooter)
+		{
+			Anti_Aim_Classic_Shooter_Side[Classic_Head_Shooter] = After;
+		}
+		else
+		{
+			Anti_Aim_Classic_Side = After;
+		}
+
+		if (After != Before)
 		{
 			Anti_Aim_Classic_Flips += 1;
 
 			Statistics_Log("AA CLASSIC FLIP -> #%d head hit on me | side now %+.0f (sent %+.0f, choked %+.0f/%+.0f) | his head rate %.1f%% on %+.0f, %.1f%% on %+.0f | flips %d",
-				Classic_Head_Shooter, Anti_Aim_Classic_Side, Anti_Aim_Classic_Side * Interface_Angle_Y.Floating_Point,
-				Anti_Aim_Classic_Side * Interface_First_Choked_Angle_Y.Floating_Point,
-				Anti_Aim_Classic_Side * Interface_Second_Choked_Angle_Y.Floating_Point,
+				Classic_Head_Shooter, After, After * Interface_Angle_Y.Floating_Point,
+				After * Interface_First_Choked_Angle_Y.Floating_Point,
+				After * Interface_Second_Choked_Angle_Y.Floating_Point,
 				Rate_Before * 100.f, Before, Rate_Other * 100.f, -Before, Anti_Aim_Classic_Flips);
 		}
 		else
@@ -404,11 +522,27 @@ void Event_Processor_Handle(void* Event)
 		using Get_Integer_Type = __int32(__thiscall*)(void* Event, char* Key, void* Unknown_Parameter);
 
 		__int32 Local_Number = *(__int32*)((unsigned __int32)Local_Player + 80);
+        Opponent_Capture_Event(Event, Name, Local_Number);
+        if (std::strcmp(Name, "player_disconnect") == 0)
+        {
+            const int Number = Identifier_To_Number_Type(537020000)((void*)540435380,
+                Get_Integer_Type(537579136)(Event, (char*)"userid", nullptr));
+            Opponent_Capture_Reset(Number);
+        }
 
 		if (strcmp(Name, "player_connect") == 0)
 		{
 			int Number = Get_Integer_Type(537579136)(Event, (char*)"index", nullptr) + 1;
-			if (Number > 0 && Number < 65 && Number != Local_Number) Event_Reset_Connection(Number);
+			// IGameEvent::GetString (vtable slot 8, 0x200ACEA0 as in Opponent_Capture_Event), only with slots 1 and 6 being
+			// the GetName / GetInt used above
+			const char* Joining_Name = nullptr;
+			void** Connect_Table = *(void***)Event;
+			if (Connect_Table[1] == (void*)537579280 && Connect_Table[6] == (void*)537579136 && Connect_Table[8] == (void*)537579168)
+			{
+				using Get_String_Type = const char*(__thiscall*)(void* Event, const char* Key, const char* Default);
+				Joining_Name = Get_String_Type(Connect_Table[8])(Event, "name", "");
+			}
+			if (Number > 0 && Number < 65 && Number != Local_Number) Event_Reset_Connection(Number, Joining_Name);
 			return;
 		}
 
@@ -470,6 +604,7 @@ void Event_Processor_Handle(void* Event)
 						Victim_Data->Cold_Wall_Time = 0.f;
 						Victim_Data->Prediction_Motion_Window.Reset();
 						Victim_Data->Prediction_Motion_Arc.Reset();
+                        Victim_Data->Prediction_Recent_Curve.Reset();
 						Victim_Data->Prediction_Lead_Calibration.Reset();
 						Prediction_Check_Reset(Victim_Number);
 						Combat_Waits[Victim_Number].Reset();
@@ -498,7 +633,7 @@ void Event_Processor_Handle(void* Event)
 							Break_Lag_History.Reset();
                             Defense_Packet_History.Reset();
                             Defense_Submissions.Reset();
-    Defense_Animation.Reset(); Defense_Packets.Reset();
+    Defense_Animation.Reset(); Defense_Packets.Reset(); AA_Model.Reset();
                             V7_Shift.Reset(false);
                             V7_Peek.Reset();
                             __builtin_memset(Shots_At_Me, 0, sizeof(Shots_At_Me));
@@ -657,9 +792,12 @@ void Event_Processor_Handle(void* Event)
 
 							Statistics_On_Killed_By(Inflictor_Number, Get_Integer_Type(537579136)(Event, (char*)"headshot", nullptr));
 
-							Player_Data_Structure* Player_Data = &Players_Data[Inflictor_Number];
+							Visuals_Log_Death(Inflictor_Number, Get_Integer_Type(537579136)(Event, (char*)"headshot", nullptr) != 0);
 
-							Player_Data->Memory_Tolerance = 0;
+							if (Inflictor_Number > 0 && Inflictor_Number < 65)
+							{
+								Players_Data[Inflictor_Number].Memory_Tolerance = 0;
+							}
 
 							if (Interface_Commentator.Integer == 1)
 							{
@@ -678,6 +816,8 @@ void Event_Processor_Handle(void* Event)
 								Credited_Shot = Statistics_On_Local_Hurt(Victim_Number, Get_Integer_Type(537579136)(Event, (char*)"hitgroup", nullptr), Get_Integer_Type(537579136)(Event, (char*)"dmg_health", nullptr));
 
 								Hit_Marker_Add(0, Victim_Number, Get_Integer_Type(537579136)(Event, (char*)"dmg_health", nullptr), Get_Integer_Type(537579136)(Event, (char*)"hitgroup", nullptr), Get_Integer_Type(537579136)(Event, (char*)"health", nullptr));
+
+								Hit_Sound_Play(Get_Integer_Type(537579136)(Event, (char*)"hitgroup", nullptr) == 1);
 							}
 							else
 							{
@@ -685,7 +825,8 @@ void Event_Processor_Handle(void* Event)
 
 								Hit_Marker_Kill(Victim_Number);
 
-								Players_Data[Victim_Number].Head_Misses = 0;
+                                if (!Headshot_Only_Active() || Get_Integer_Type(537579136)(Event, (char*)"headshot", nullptr) != 0)
+                                    Players_Data[Victim_Number].Head_Misses = 0;
 							}
 
 							// The shot these events were credited to (Statistics_On_Local_Hurt / Kill above, by the bullet's ray):
@@ -706,10 +847,9 @@ void Event_Processor_Handle(void* Event)
 
 								if (Name[7] == 'h')
 								{
-									if (Interface_Aim_Intersection.Integer == 0)
-									{
-										Revert = Get_Integer_Type(537579136)(Event, (char*)"hitgroup", nullptr);
-									}
+                                    Revert = Weapon_Aim_Resolver_Success(Headshot_Only_Active() != 0,
+                                        Interface_Aim_Intersection.Integer != 0,
+                                        Get_Integer_Type(537579136)(Event, (char*)"hitgroup", nullptr) == 1);
 
 									if (Revert == 1)
 									{
@@ -736,10 +876,9 @@ void Event_Processor_Handle(void* Event)
 								{
 									if (Interface_Bruteforce_Memory_Tolerance.Integer != 0)
 									{
-										if (Interface_Aim_Intersection.Integer == 0)
-										{
-											Revert = Get_Integer_Type(537579136)(Event, (char*)"headshot", nullptr);
-										}
+                                        Revert = Weapon_Aim_Resolver_Success(Headshot_Only_Active() != 0,
+                                            Interface_Aim_Intersection.Integer != 0,
+                                            Get_Integer_Type(537579136)(Event, (char*)"headshot", nullptr) == 1);
 
 										if (Revert == 1)
 										{
@@ -748,7 +887,7 @@ void Event_Processor_Handle(void* Event)
 												Player_Data->Tolerance = 0;
 
 												Player_Data->Memorized_Y = Credited_Shot->Has_Angle == 1
-													? Credited_Shot->Angle : Bruteforce_Angles[Player_Data->Shots_Fired];
+													? Credited_Shot->Angle : Bruteforce_Angles[Player_Data->Shots_Fired % Bruteforce_Angles_Count];
 											}
 
 											Player_Data->Memory_Tolerance = Interface_Bruteforce_Memory_Tolerance.Integer;
