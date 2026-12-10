@@ -3,6 +3,7 @@
 #include "../anti_aim/Fakelag.hpp"
 #include "../anti_aim/Shot_Break_Hold.hpp"
 #include "../movement/Move_Fix.hpp"
+#include "../movement/Bhop_Mouse_Strafe.hpp"
 
 struct Command_Structure
 {
@@ -133,8 +134,8 @@ void __thiscall Redirected_Copy_Command(void* Unknown_Parameter, Command_Structu
 
 		float* Velocity = (float*)((unsigned __int32)Local_Player + 224);
 
-		// v6.2 Space mouse-turn bhop (restored on request): mouse turn picks the side;
-		// slow turn strafes towards the view at speed-optimal angle, keeping C circle strafe separate.
+		// Space mouse-turn bhop, from Segregation: mouse turn picks the side; a slow turn strafes perpendicular to the
+		// velocity, keeping C circle strafe separate.
 		static float Previous_Move_Angle_Y;
 
 		if (Bhop_Held && Bhop_Allowed)
@@ -169,27 +170,11 @@ void __thiscall Redirected_Copy_Command(void* Unknown_Parameter, Command_Structu
                 Bhop_Strafe_Reset();
                 Command->Move[0] = 0.f;
 
-                float Difference = __builtin_remainderf(Move_Angles[1] - Previous_Move_Angle_Y, 360.f);
-                float Speed = __builtin_hypotf(Velocity[0], Velocity[1]);
-                float Velocity_Yaw = __builtin_atan2f(Velocity[1], Velocity[0]) * 180.f / 3.1415927f;
-                float Maximum_Speed = *(float*)((unsigned int)Local_Player + 0xDA0);
-                float Wish_Speed = Combat_Angle_Finite(Maximum_Speed) && Maximum_Speed > 0.f
-                    ? std::clamp(Maximum_Speed, 1.f, 450.f) : 250.f;
-
-                if (__builtin_fabsf(Difference) < __builtin_atan2f(30.f, Speed) * 180.f / 3.1415927f)
-                {
-                    // Standing still the velocity has no direction (atan2 of 0, 0 is east): use the view instead
-                    float Target_Yaw = Move_Angles[1];
-                    float Base_Yaw = Speed < 1.f ? Target_Yaw : Velocity_Yaw;
-                    float Side = __builtin_signbitf(__builtin_remainderf(Target_Yaw - Base_Yaw, 360.f)) == 0 ? 1.f : -1.f;
-                    Command->Move[1] = -400.f * Side;
-                    float Wish_Angle = Strafe_Optimal_Angle(Speed, (*(Global_Variables_Structure**)607726732)->Interval_Per_Tick, Wish_Speed);
-                    Move_Angles[1] = Base_Yaw + Side * (Wish_Angle - 90.f);
-                }
-                else
-                {
-                    Command->Move[1] = __builtin_signbitf(Difference) == 0 ? -400.f : 400.f;
-                }
+                // Segregation's bhop strafe (Bhop_Mouse_Strafe.hpp): the mouse turn picks the side, a slow turn pushes
+                // perpendicular to the velocity
+                const Bhop_Mouse_Strafe_Result Mouse_Strafe = Bhop_Mouse_Strafe(Move_Angles[1], Previous_Move_Angle_Y, Velocity[0], Velocity[1]);
+                Command->Move[1] = Mouse_Strafe.Side_Move;
+                Move_Angles[1] = Mouse_Strafe.Yaw;
             }
 		}
 		else
