@@ -25,5 +25,18 @@ int main()
     Check(!history.Find(5.9f, out), "clock rewind clears old epoch");
     history.Reset();
     Check(!history.Find(.1f, out), "spawn reset");
+    history.Record(1.f, 250.f, 0, 0);
+    volatile unsigned int nan_bits = 0x7fc00001u;
+    unsigned int bits = nan_bits;
+    float invalid;
+    std::memcpy(&invalid, &bits, sizeof(invalid));
+    Check(!history.Find(5.f, out, invalid), "invalid age cannot approve stale history");
+    int visits = 0;
+    history.Visit(invalid, 1.1f, [&](const Defense_Context&, float) { ++visits; });
+    Check(visits == 0, "invalid window cannot fabricate coverage");
+    history.Record(invalid, 250.f, 0, 0);
+    Check(history.Count == 0, "invalid timestamp clears ambiguous history");
+    history.Record(2.f, 250.f, 0, 0);
+    Check(history.Find(2.f, out), "valid history resumes after invalid time");
     std::puts("Defense history regressions passed");
 }

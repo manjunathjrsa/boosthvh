@@ -1,14 +1,24 @@
 import importlib.util
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 spec = importlib.util.spec_from_file_location("opponent_capture_report", Path(__file__).resolve().parents[1] / "tools/opponent_capture_report.py")
 capture = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(capture)
 
 
 class OpponentReport(unittest.TestCase):
+    def test_known_alias_keeps_connection_generations(self):
+        row = dict(run='a', session=1, slot=3, generation=2, name='darkniger',
+                   kind='snapshot', real=10., seq=1, pitch=90., yaw=0.)
+        result = capture.summarize([row, dict(row, generation=3, name='NIGHT1717'),
+                                    dict(row, generation=4, name='unrelated')], 'NIGHT1717')
+        self.assertEqual(result['connections'], 2)
+        self.assertEqual(result['snapshots'], 2)
+
     def row(self, kind, **values):
         return dict(run="a", session=1, slot=3, generation=2, name="Maxpro", kind=kind,
                     real=10., seq=1, **values)
@@ -49,3 +59,11 @@ class OpponentReport(unittest.TestCase):
             rows, rejected = capture.read_records(path)
             self.assertEqual(len(rows), 1)
             self.assertEqual(rejected, 1)
+
+    def test_same_frame_future_snapshot_is_excluded(self):
+        before = self.row('snapshot', pitch=90., yaw=180.)
+        fire = self.row('weapon_fire')
+        after = dict(before, seq=2, pitch=-90.)
+        result = capture.summarize([before, fire, after])
+        self.assertEqual(result['preceding_snapshot_fire_pairs'][0]['pitch'], 90.)
+        self.assertEqual(capture.summarize([fire, after])['preceding_snapshot_fire_pairs'], [])

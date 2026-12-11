@@ -1,5 +1,5 @@
 #pragma once
-#include "Combat_Angles.hpp"
+#include "../diagnostics/Diagnostic_Geometry.hpp"
 #include <algorithm>
 
 struct Head_Ray_Result
@@ -33,6 +33,7 @@ inline Head_Ray_Result Head_Ray_Trace(const float* eye, const float* ray, float 
     if(norm<.999f || norm>1.001f) return result;
     for(int box=0;box<count;++box)
     {
+        if (!Diagnostic_Bone_Matrix_Valid(matrices[box])) return {};
         float enter=0.f,exit=range; bool hit=true;
         for(int axis=0;axis<3;++axis)
         {
@@ -41,7 +42,6 @@ inline Head_Ray_Result Head_Ray_Trace(const float* eye, const float* ray, float 
             float local=0.f,step=0.f;
             for(int world=0;world<3;++world)
             {
-                if(!Combat_Angle_Finite(matrices[box][world][axis]) || !Combat_Angle_Finite(matrices[box][world][3])) return {};
                 local+=matrices[box][world][axis]*(eye[world]-matrices[box][world][3]);
                 step+=matrices[box][world][axis]*ray[world];
             }

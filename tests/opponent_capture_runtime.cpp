@@ -17,15 +17,21 @@ struct Defense_Context
     bool Eye_Angles_Known = true, Firing = false, AA_Model_Guided = true;
     float Eye_Angles[2] = {180.09f, 225.f}; int Choked = 4, Movement = 0, AA_Model_Mode = 2;
     int AA_Model_Configured = 2; bool AA_Model_Mode_Mixed = false;
+    unsigned Input_Command = 123, Configuration = 7;
+    float Time = 9.7f, Speed = 900.f;
 };
-struct History { bool Find(float, Defense_Context&, float) { return true; } } Defense_Packet_History;
+struct History
+{
+    bool Known = true;
+    bool Find(float, Defense_Context&, float) { return Known; }
+} Defense_Packet_History;
 float Statistics_Anti_Aim_Lag() { return 9.8f; }
 static const char* Name = "Maxpro";
 void Statistics_Get_Name(int, char* name) { strcpy_s(name, 132, Name); }
 static std::vector<std::string> Lines;
 void Statistics_Log(const char* format, ...)
 {
-    char line[1024]; va_list args; va_start(args, format);
+    char line[2048]; va_list args; va_start(args, format);
     int count = vsnprintf(line, sizeof(line), format, args); va_end(args);
     if (count < 0 || count >= sizeof(line)) { std::puts("FAIL: truncated capture record"); std::exit(1); }
     Lines.emplace_back(line);
@@ -89,6 +95,15 @@ int main()
     CHECK(Lines.back().find("\"attacker\":1,\"victim\":3") != std::string::npos);
     CHECK(Lines.back().find("\"hitgroup\":1") != std::string::npos);
     CHECK(Lines.back().find("\"weapon\":\"weapon_awp\"") != std::string::npos);
+    CHECK(Lines.back().find("\"my_input\":123") != std::string::npos);
+    CHECK(Lines.back().find("\"my_configuration\":7") != std::string::npos);
+    CHECK(Lines.back().find("\"my_history_age\":0.1000") != std::string::npos);
+    Defense_Packet_History.Known = false;
+    Opponent_Capture_Event(&event, "player_hurt", 1);
+    CHECK(Lines.back().find("\"my_history\":0") != std::string::npos);
+    CHECK(Lines.back().find("\"my_input\":0") != std::string::npos);
+    CHECK(Lines.back().find("\"my_history_age\":-1.0000") != std::string::npos);
+    Defense_Packet_History.Known = true;
     Name = "Maxpro\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\\"\\";
     Globals.Real_Time += 1.f; Opponent_Capture_Event(&event, "bullet_impact", 1);
     // Apart from the intentional fixture mutations, telemetry leaves the

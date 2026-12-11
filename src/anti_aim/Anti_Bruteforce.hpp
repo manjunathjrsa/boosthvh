@@ -799,7 +799,7 @@ void Classic_Group_Begin(__int32 Target, float Speed, float Interval, __int32 Ma
 				Classic_Group_Pitch_Down = Anti_Aim_Classic_Pitches.Pick_For_Group_Hardened(
 					Target, true, Priority_Threat, Anti_Aim_Random_U32());
 			}
-			else if (Movement == 0 && Target > 0 && Target < 65)
+			else if (Classic_Pitch_Draw_Applies(Movement, Intact) && Target > 0 && Target < 65)
 			{
 				// Standing (r12.9.28): a fixed pitch is a pitch he learns; draw it per group
 				Classic_Group_Standing_Mix = true;

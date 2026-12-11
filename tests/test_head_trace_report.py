@@ -15,6 +15,15 @@ class TraceTests(unittest.TestCase):
     def test_body_can_occlude_head(self):
         ray,head,chest=self.fixture();text='\n'.join(['HEAD BOX JSON -> '+json.dumps(x) for x in [head,chest]]+['HEAD RAY JSON -> '+json.dumps(ray)])
         result=read(text);self.assertEqual(result['replayed'],1);self.assertEqual(result['results'][0]['first_hit']['group'],2)
+    def test_sheared_box_cannot_supply_a_hit_verdict(self):
+        ray, head, chest = self.fixture()
+        chest['matrix'][1] = 0.5
+        text = '\n'.join(['HEAD BOX JSON -> ' + json.dumps(box) for box in (head, chest)]
+                         + ['HEAD RAY JSON -> ' + json.dumps(ray)])
+        result = read(text)
+        self.assertEqual(result['replayed'], 0)
+        self.assertEqual(result['invalid'], 1)
+        self.assertEqual(result['results'], [])
     def test_missing_box_stays_unknown(self):
         ray,head,_=self.fixture();result=read('HEAD BOX JSON -> '+json.dumps(head)+'\nHEAD RAY JSON -> '+json.dumps(ray))
         self.assertEqual(result['replayed'],0);self.assertEqual(result['incomplete'],1)

@@ -103,6 +103,11 @@ Interface_Structure Interface_Classic_Pitch_Learner;
 // r12 (Classic_Mid_Choke): short 4-7 tick jittered fakelag when 64 units is unreachable (ground / slow air)
 Interface_Structure Interface_Classic_Mid_Choke;
 
+// r12.9.33: classic packet groups held near Maximum_Choked_Commands at every speed (Anti_Aim_Classic.hpp Classic_Full_Choke_Target)
+// r12.9.34: 2 (default) holds them only when the 64-unit break is out of reach; fast groups end at the break
+// (Anti_Aim_Classic.hpp Classic_Adaptive_Fast_Group)
+Interface_Structure Interface_Classic_Full_Choke;
+
 // r12 (Classic_Ground_Jitter): sent yaw jitter + Desync_Choked_Offset convergence + Micro_Move in classic mode
 Interface_Structure Interface_Classic_Ground_Jitter;
 
@@ -286,6 +291,10 @@ Interface_Structure Interface_Circle_Strafe;
 Interface_Structure Interface_Circle_Strafe_Key;
 
 Interface_Structure Interface_Circle_Strafe_Variation;
+
+// r12.9.34: at each new packet group, fast in the air, the circle strafe's preferred turn side is redrawn (Strafe.hpp),
+// so the path an enemy sees one packet at a time is no steady circle he can extrapolate
+Interface_Structure Interface_Circle_Strafe_Group_Flip;
 
 Interface_Structure Interface_Target_On_Simulation;
 
@@ -554,6 +563,7 @@ void Implement_Extended_Interface()
 	Create_Interface(Pointer_Name(Interface_Circle_Strafe_Key), (char*)"67", nullptr);
 
 	Create_Interface(Pointer_Name(Interface_Circle_Strafe_Variation), (char*)"1", nullptr);
+	Create_Interface(Pointer_Name(Interface_Circle_Strafe_Group_Flip), (char*)"1", nullptr);
 
 	Create_Interface(Pointer_Name(Interface_Target_On_Simulation), (char*)"3", nullptr);
 
@@ -576,7 +586,7 @@ void Implement_Extended_Interface()
     Create_Interface(Pointer_Name(Interface_AA_Model_Air_Mode), (char*)"0", nullptr);
     Create_Interface(Pointer_Name(Interface_AA_Model_Probe), (char*)"0", nullptr);
     Create_Interface(Pointer_Name(Interface_Opponent_Capture), (char*)"1", nullptr);
-    Create_Interface(Pointer_Name(Interface_Opponent_Capture_Name), (char*)"Maxpro,Night1717,Kaise", nullptr);
+    Create_Interface(Pointer_Name(Interface_Opponent_Capture_Name), (char*)"Maxpro,Night1717,darkniger,Kaise", nullptr);
     Create_Interface(Pointer_Name(Interface_Extrapolate_Recent_Curve), (char*)"1", nullptr);
 
 	// 1: Proven Segregation classic base + Fake Clone dual-pitch/side anti-lock and Classic_Mid_Choke (smooth bhop).
@@ -656,7 +666,7 @@ void Implement_Extended_Interface()
 	// its own pitch into 0-360 before sending (Compress_Angle), so it never sent one. 1: the classic anti-aim sends
 	// -180.0055. If the server wraps it after all, it gets 179.99 (down), as with Angle_X 91. 0: Angle_X.
 
-	Create_Interface(Pointer_Name(Interface_Classic_Fake_Up), (char*)"1", nullptr);
+	Create_Interface(Pointer_Name(Interface_Classic_Fake_Up), (char*)"0", nullptr); // r12.9.34: Angle_X (91) by default
 
 	// r11: fake-up worked against darkniger (r10.3, 30 Nov: 0 head hits in his 35 shots, hits per shot 6% against
 	// 21-33% before), but a resolver that learns pitch (ours learned wd40's and Kaise's) would find it. +179.9945 arrives
@@ -672,6 +682,8 @@ void Implement_Extended_Interface()
 	// profiles and change nothing; the classic anti-aim is r11's (Anti_Bruteforce.hpp, docs/AA_R12_9_12.md).
 
 	Create_Interface(Pointer_Name(Interface_Classic_Mid_Choke), (char*)"1", nullptr);
+
+	Create_Interface(Pointer_Name(Interface_Classic_Full_Choke), (char*)"2", nullptr);
 
 	Create_Interface(Pointer_Name(Interface_Classic_Ground_Jitter), (char*)"0", nullptr);
 
@@ -750,7 +762,7 @@ void Implement_Extended_Interface()
 	// r5: back to the old Segregation source's 21 for its anti-aim (22 commands = 15 new + 7 backup, the most one
 	// packet carries). If COMMANDS LOST or rubber-banding shows up in the log, lower it from the menu.
 
-	Create_Interface(Pointer_Name(Interface_Maximum_Choked_Commands), (char*)"14", nullptr);
+	Create_Interface(Pointer_Name(Interface_Maximum_Choked_Commands), (char*)"21", nullptr);
 
 	// The longest packet group still used to break lag compensation (commands). A break that needs more is not
 	// tried: short groups instead. 21 = always break when the speed allows it, as before the twenty-seventh round.

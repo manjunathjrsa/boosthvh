@@ -13,7 +13,7 @@ constexpr bool Submit_Final_Command_Only()
     pending.Stage(21, last, b);
     if (!pending.Submit(20, 22, 1.1f, submitted, origin)) return false;
     return submitted.Firing && !submitted.Anti_Aim && submitted.Pattern_Arm == -1
-        && submitted.Time == 1.1f && origin[0] == 8.f && origin[2] == 10.f
+        && submitted.Time == 1.1f && submitted.Input_Command == 21u && origin[0] == 8.f && origin[2] == 10.f
         && !pending.Submit(20, 21, 1.2f, submitted, origin)
         && !pending.Submit(20, 22, 1.2f, submitted, origin);
 }

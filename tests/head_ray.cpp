@@ -11,6 +11,12 @@ int main()
     matrices[1][1][3]=10.f;r=Head_Ray_Trace(eye,ray,100.f,2,groups,low,high,matrices);
     assert(r.Valid && r.First_Group==1);
     r=Head_Ray_Trace(eye,ray,5.f,2,groups,low,high,matrices);assert(r.Valid && r.First_Group==0 && r.Head_Distance<0);
+    matrices[1][1][3] = 0.f;
+    matrices[1][0][1] = .5f; // A shear leaves the determinant at 1.
+    const auto sheared = Head_Ray_Trace(eye, ray, 100.f, 2, groups, low, high, matrices);
+    assert(!sheared.Valid);
+    assert(!std::strcmp(Head_Outcome_Classify(false, false, true, false, sheared), "unresolved-record-miss"));
+    matrices[1][0][1] = 0.f;
     ray[0]=0.f;assert(!Head_Ray_Trace(eye,ray,100.f,2,groups,low,high,matrices).Valid);
     assert(!std::strcmp(Head_Outcome_Classify(true,true,true,false,r),"confirmed-head"));
     assert(!std::strcmp(Head_Outcome_Classify(true,false,true,true,r),"confirmed-non-head"));

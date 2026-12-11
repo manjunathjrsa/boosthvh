@@ -1703,6 +1703,13 @@ void Aimbot_Scan_And_Fire(Command_Structure* Command, void* Local_Player, void* 
 
 			}
 
+			// r12.9.29: a two-cycle forecast waits (up to one cycle) for his next packet to bring it back to one
+			if (Combat_Long_Lead_Hold(Combat_Long_Lead_Waits[Candidate_Number], Lead, Cycle, Global_Variables->Real_Time))
+			{
+				Rejected |= 32;
+				continue;
+			}
+
 			// Line of fire: nothing in the way, or only his own model where I still see it
 
             float Direction[3]{}, Angles[3]{};
@@ -1852,6 +1859,8 @@ void Aimbot_Scan_And_Fire(Command_Structure* Command, void* Local_Player, void* 
 
 			Recorded_Shot->Lead = Lead;
 
+			Combat_Long_Lead_Waits[Candidate_Number].Reset();
+
 	Recorded_Shot->Extrapolation_Similarity = Candidate_Data->Velocity_Similarity;
 
 			// Path_Log.hpp: his raw history, this shot, then his next second of updates (offline replay)
@@ -1986,6 +1995,8 @@ Statistics_Log("AIM WAIT -> weapon ready | candidates %d | valid records %d | pr
 		In_Attack = 1;
 
 		Send_Packet = Interface_Alternative.Integer * 2;
+
+		if (Send_Packet != 0) Fakelag_Send_Reason = 2;
 
 		if (Hide_Shot_Active == 1)
 		{

@@ -5,6 +5,10 @@ import json
 import math
 from pathlib import Path
 
+if __package__:
+    from .opponent_aliases import diagnostic_names
+else:
+    from opponent_aliases import diagnostic_names
 
 def identity(row):
     return row.get("run", "unknown"), row["session"], row["slot"], row["generation"]
@@ -35,7 +39,9 @@ def histogram(rows, field):
 
 
 def summarize(rows, name="Maxpro", rejected=0):
-    keys = {identity(row) for row in rows if name.casefold() in row.get("name", "").casefold()}
+    names = diagnostic_names(name)
+    keys = {identity(row) for row in rows
+            if any(alias.casefold() in row.get("name", "").casefold() for alias in names)}
     selected = [row for row in rows if identity(row) in keys]
     samples = [row for row in selected if row["kind"] == "snapshot"]
     events = [row for row in selected if row["kind"] != "snapshot"]
@@ -65,25 +71,26 @@ def summarize(rows, name="Maxpro", rejected=0):
                      "yaw_estimate": math.degrees(math.atan2(direction[1], direction[0])),
                      "latest_fire_hint": row["latest_fire"], "fire_age": row["fire_age"]})
     snapshots_by_connection = collections.defaultdict(list)
-    for sample in samples:
-        snapshots_by_connection[identity(sample)].append(sample)
+    for position, sample in enumerate(selected):
+        if sample['kind'] == 'snapshot':
+            snapshots_by_connection[identity(sample)].append((position, sample))
     sequence_gaps = 0
     for values in snapshots_by_connection.values():
-        seqs = sorted({sample["seq"] for sample in values})
+        seqs = sorted({sample["seq"] for _, sample in values})
         sequence_gaps += sum(max(0, b - a - 1) for a, b in zip(seqs, seqs[1:]))
     paired = []
-    for event in events:
+    for position, event in enumerate(selected):
         if event["kind"] != "weapon_fire":
             continue
-        preceding = [sample for sample in snapshots_by_connection[identity(event)]
-                     if 0 <= event["real"] - sample["real"] <= .3]
+        preceding = [sample for sample_position, sample in snapshots_by_connection[identity(event)]
+                     if sample_position < position and 0 <= event["real"] - sample["real"] <= .3]
         if preceding:
             sample = max(preceding, key=lambda item: item["real"])
             paired.append({"identity": identity(event), "event_seq": event["seq"],
                            "snapshot_seq": sample["seq"], "age": event["real"] - sample["real"],
                            "pitch": sample["pitch"], "yaw": sample["yaw"]})
     return {
-        "focus": name, "connections": len(keys), "aliases": sorted({row["name"] for row in selected}),
+        "focus": name, "diagnostic_aliases": names, "connections": len(keys), "aliases": sorted({row["name"] for row in selected}),
         "snapshots": len(samples), "rejected_json_records": rejected,
         "snapshot_sequence_gaps": sequence_gaps,
         "snapshot_pitch_preserved_from_network_cache": sum(bool(row.get("pitch_preserved")) for row in samples),

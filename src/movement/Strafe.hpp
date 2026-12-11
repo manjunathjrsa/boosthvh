@@ -134,7 +134,7 @@ void Strafe_Trace(float* Start, float* End, void* Skip, Autowall_Trace_Structure
 	Perform_Trace_Type(537565888)((void*)540446304, &Ray, 33636363, &Filter, Trace);
 }
 
-// Circle strafe uses an accumulated movement yaw (Insomnia's circle branch).
+// Circle strafe uses adaptive velocity-relative steering while its bind is held.
 __int8 Circle_Strafe_Was_Down;
 
 // IVEngineClient012::Con_IsVisible and IEngineVGui001::IsGameUIVisible,
@@ -240,6 +240,7 @@ float Strafe_Surface_Friction(void* player)
 
 #include "Adaptive_Circle.hpp"
 #include "Bhop_Turn.hpp"
+#include "Circle_Steering.hpp"
 
 // Ordinary Space bhop: choose a turn side towards the player's intended
 // heading, then construct the wish direction from velocity on every command.
@@ -378,8 +379,12 @@ struct Circle_Prespeed_Runtime
     float Ground_Time = 0.f, Last_Gain = 0.f, Start_Speed = 0.f, Yaw = 0.f, Forward = 0.f;
 };
 Circle_Prespeed_Runtime Circle_Prespeed;
+// r12.9.30: the ground run is for the first jump out of a standstill only. Once the circle has been airborne, every landing
+// is a bhop landing: the ground command costs one tick of friction and measures a negative gain (Release log 10 Dec 21:47-21:51:
+// 15 of 15 landings under 237 u/s ran one ground command, 120 -> 116, 197 -> 184, 174 -> 163 u/s, and reset the steering).
+bool Circle_Prespeed_Flown;
 
-void Circle_Prespeed_Reset() { Circle_Prespeed = {}; }
+void Circle_Prespeed_Reset() { Circle_Prespeed = {}; Circle_Prespeed_Flown = false; }
 
 // True: this command runs on the ground (the caller clears the jump); the move is set here
 bool Circle_Prespeed_Step(void* player, const float* origin, const float* velocity, float interval,
@@ -393,6 +398,8 @@ bool Circle_Prespeed_Step(void* player, const float* origin, const float* veloci
     }
     state.Ran_This_Command = false;
     const bool grounded = *reinterpret_cast<void**>(reinterpret_cast<unsigned int>(player) + 456) != INVALID_HANDLE_VALUE;
+    Circle_Prespeed_Flown = Adaptive_Circle_Prespeed_Flown(Circle_Prespeed_Flown, grounded);
+    if (Circle_Prespeed_Flown) { state = {}; return false; }
     const float speed = std::hypot(velocity[0], velocity[1]);
     if (state.Active && static_cast<unsigned int>(V7_Command.Input) - static_cast<unsigned int>(state.Command) != 1u)
         state = {};
@@ -442,147 +449,265 @@ void Circle_Prespeed_Note(const float* before, const float* after)
     state.Last_Gain = gain; state.Gain_Measured = true;
 }
 
-// Algorithm reference: deathcore2013/insomnia-css-v34, Stuff.cpp,
-// commit 22513b9f74b53582c0a18da7cfadbe801b82eb8e, BigPolishAutostrafer.
-// Preserve its accumulated yaw, atan(30 / speed) step, squared remaining-time
-// correction and -450 sidemove. Bounds below replace its open-ended trace loop.
-struct Circle_Strafe_Source_State
+// r12.9.32 map field: the current map's collision, decoded from its own .bsp on a background thread when the level
+// changes (Map_Field.hpp), for the circle strafe's 1.5 s forecast. IVEngineClient::GetLevelName is index 52 of the
+// engine client object and GetGameDirectory index 37 (read from v34 engine.dll: 52 returns "" until connected, then the
+// client's "maps/<name>.bsp"; 37 returns the game directory buffer).
+struct Map_Field_Loader_State
 {
-    float Yaw = 0.f, Step = 0.f, Correction = 0.f;
-    float Checked = -100.f, Last_Valid = -100.f, Reported = 0.f;
-    float Origin[3]{}, Heading = 0.f, Speed = 0.f, Height = 0.f, Interval = 0.f;
-    int Command = 0;
-    unsigned int Commands = 0, Plans = 0, Traces = 0, Cached = 0, Limited = 0;
-    double Total_Ms = 0., Maximum_Ms = 0.;
-    void Report(float now, double elapsed)
-    {
-        Total_Ms += elapsed; Maximum_Ms = (std::max)(Maximum_Ms, elapsed);
-        if (now < Reported || now - Reported >= 10.f)
-        {
-            Statistics_Log("CIRCLE SOURCE -> accumulated yaw %.2f | base step %.3f | obstacle correction %.3f | commands %u plans %u hull traces %u cached %u budget stops %u | command avg/max %.3f/%.3f ms",
-                Yaw, Step, Correction, Commands, Plans, Traces, Cached, Limited,
-                Commands ? Total_Ms / Commands : 0., Maximum_Ms);
-            Reported = now; Commands = Plans = Traces = Cached = Limited = 0;
-            Total_Ms = Maximum_Ms = 0.;
-        }
-    }
+    Map_Field* Current = nullptr;           // the game thread's field
+    Map_Field* volatile Pending = nullptr;  // handed over by the build thread
+    volatile LONG Building = 0;
+    char Level[128]{}, Requested[128]{}, Build_Level[128]{}, Path[2][MAX_PATH]{};
+    double Build_Ms = 0.;
+    int Brushes = 0, Triangles = 0, Spawns_On_Floor = 0, Spawns = 0;
+    bool Failed = false, Disabled = false;
+    unsigned int Inside = 0, Outside = 0; // field check against the real player position
 };
-Circle_Strafe_Source_State Circle_Source;
+Map_Field_Loader_State Map_Field_Loader;
 
-struct Circle_Strafe_Clearance { float Remaining = 0.f; bool Complete = false; };
-Circle_Strafe_Clearance Circle_Strafe_Source_Clearance(void* player, const float* origin, float heading,
-    float speed, float step, float interval, float height, double deadline)
+const char* Engine_Level_Name()
 {
-    constexpr float horizon = 1.5f;
-    const int ticks = std::clamp(static_cast<int>(std::ceil(horizon / interval)), 1, 2048);
-    const int chunk = (ticks + 11) / 12;
-    const float turn = step * .0174532925f, half_sine = std::sin(turn * .5f);
-    const float distance = speed * interval;
-    const float radius = half_sine > .000001f ? distance / (2.f * half_sine) : 0.f;
-    const float initial[3] = {origin[0], origin[1], origin[2] + .03125f};
-    int traces = 0;
-    auto point = [&](int tick, float* out)
-    {
-        // Sum the discrete circular steps in constant work. This has the same
-        // endpoints as tick-by-tick integration of a fixed-speed yaw increment.
-        const float length = half_sine > .000001f ? distance * std::sin(tick * turn * .5f) / half_sine : distance * tick;
-        const float middle = heading + (tick + 1) * turn * .5f;
-        out[0] = initial[0] + std::cos(middle) * length;
-        out[1] = initial[1] + std::sin(middle) * length;
-        out[2] = initial[2];
-    };
-    auto sweep = [&](int first, int end, Autowall_Trace_Structure& trace)
-    {
-        if (traces >= 16 || V7_Now_Ms() >= deadline) return false;
-        float from[3], to[3]; point(first, from); point(end, to);
-        const float angle = (end - first) * turn;
-        const float margin = angle >= 3.1415927f ? 2.f * radius : radius * (1.f - std::cos(angle * .5f));
-        ++traces; ++Circle_Source.Traces;
-        Strafe_Trace_Hull(from, to, player, height, &trace, margin, 1); // CONTENTS_SOLID, as in the reference.
-        return true;
-    };
-    auto blocked = [](const Autowall_Trace_Structure& trace)
-    { return trace.Start_Solid || trace.All_Solid || trace.Fraction < 1.f; };
-    for (int first = 0; first < ticks; first += chunk)
-    {
-        const int end = (std::min)(ticks, first + chunk);
-        Autowall_Trace_Structure trace{};
-        if (!sweep(first, end, trace)) return {};
-        if (!blocked(trace)) continue;
-        int low = first, high = end;
-        // Refine the first blocked interval using the four remaining trace slots.
-        // If the time budget ends, the lower bound gives a conservative correction.
-        while (high - low > 1 && traces < 16)
-        {
-            const int middle = low + (high - low) / 2;
-            Autowall_Trace_Structure left{};
-            if (!sweep(low, middle, left)) break;
-            if (blocked(left)) high = middle;
-            else low = middle;
-        }
-        if (high - low > 1) ++Circle_Source.Limited;
-        return {(std::max)(0.f, horizon - low * interval), true};
-    }
-    return {0.f, true};
+    void* Engine = (void*)540435380;
+    using Get_Level_Name_Type = const char*(__thiscall*)(void* Engine);
+    const char* Name = (*reinterpret_cast<Get_Level_Name_Type**>(Engine))[52](Engine);
+    return Name != nullptr ? Name : "";
 }
 
-float Circle_Strafe_Movement_Yaw(void* player, const float* origin, const float* velocity,
-    float view_yaw, float interval, float now)
+const char* Engine_Game_Directory()
 {
-    const float speed = std::hypot(velocity[0], velocity[1]);
-    if (!Prediction_Time_Finite(speed) || !Prediction_Time_Finite(view_yaw)
-        || !Prediction_Time_Finite(interval) || interval < .001f || interval > .1f)
-    { Circle_Strafe_Was_Down = 0; return Prediction_Time_Finite(view_yaw) ? view_yaw : 0.f; }
-    auto& state = Circle_Source;
-    if (Circle_Strafe_Was_Down && state.Command == V7_Command.Input) return state.Yaw;
+    void* Engine = (void*)540435380;
+    using Get_Game_Directory_Type = const char*(__thiscall*)(void* Engine);
+    const char* Directory = (*reinterpret_cast<Get_Game_Directory_Type**>(Engine))[37](Engine);
+    return Directory != nullptr ? Directory : "";
+}
+
+DWORD __stdcall Map_Field_Build_Thread(void*)
+{
+    auto& loader = Map_Field_Loader;
     const double start = V7_Now_Ms();
-    const int gap = V7_Command.Input - state.Command;
-    const bool pressed = !Circle_Strafe_Was_Down || gap < 0 || gap > 64 || now < state.Checked;
-    if (pressed)
+    Map_Field* built = nullptr;
+    for (int attempt = 0; attempt < 2 && built == nullptr; ++attempt)
     {
-        state.Yaw = std::remainder(view_yaw, 360.f);
-        state.Correction = 0.f; state.Checked = state.Last_Valid = -100.f;
-        Statistics_Log("CIRCLE START -> Insomnia accumulated-yaw steering | key %d | movement yaw %.1f | speed %.0f | fixed sidemove -450",
-            Interface_Circle_Strafe_Key.Integer, state.Yaw, speed);
-    }
-    state.Step = std::atan2(30.f, speed) * 57.2957795f;
-    const float heading = std::atan2(velocity[1], velocity[0]);
-    const float height = (*reinterpret_cast<const int*>(reinterpret_cast<unsigned int>(player) + 0x2B4) & 2) ? 54.f : 72.f;
-    if (now < state.Last_Valid || now - state.Last_Valid > .1f) state.Correction = 0.f;
-    float moved = 0.f;
-    for (int axis = 0; axis < 3; ++axis) moved += (origin[axis]-state.Origin[axis])*(origin[axis]-state.Origin[axis]);
-    const bool cached = !pressed && now >= state.Checked && now - state.Checked < .04f
-        && moved < 576.f && std::fabs(std::remainder(heading-state.Heading, 6.2831853f)) < .105f
-        && std::fabs(speed-state.Speed) < 40.f && state.Height == height && state.Interval == interval;
-    if (cached) ++state.Cached;
-    else
-    {
-        ++state.Plans;
-        const auto clearance = Circle_Strafe_Source_Clearance(player, origin, heading, speed, state.Step, interval, height, start + .35);
-        if (clearance.Complete)
-        { state.Correction = clearance.Remaining * clearance.Remaining; state.Last_Valid = now; }
-        else
+        HANDLE file = CreateFileA(loader.Path[attempt], GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (file == INVALID_HANDLE_VALUE) continue;
+        auto read = [&](uint32_t offset, uint32_t size, void* out)
         {
-            ++state.Limited;
-            if (now < state.Last_Valid || now - state.Last_Valid > .1f) state.Correction = 0.f;
+            LARGE_INTEGER position; position.QuadPart = offset;
+            if (!SetFilePointerEx(file, position, nullptr, FILE_BEGIN)) return false;
+            DWORD done = 0;
+            return ReadFile(file, out, size, &done, nullptr) != 0 && done == size;
+        };
+        Map_Field_Geometry geometry;
+        const bool parsed = Map_Field_Parse(read, geometry);
+        CloseHandle(file);
+        if (!parsed) continue;
+        Map_Field* field = new Map_Field;
+        if (!Map_Field_Build(geometry, *field)) { delete field; continue; }
+        // The decoder's own check: every spawn should stand over a decoded floor (spawns sit up to ~75 units above it)
+        int on_floor = 0;
+        for (size_t spawn = 0; spawn + 2 < geometry.Spawns.size(); spawn += 3)
+        {
+            const float* point = &geometry.Spawns[spawn];
+            float top, normal, headroom;
+            on_floor += field->Hit(point[0], point[1], point[2] + 1.f) == nullptr
+                && field->Floor(point[0], point[1], point[2] + 1.f, top, normal, headroom) && point[2] - top < 128.f;
         }
-        state.Checked = now; state.Heading = heading; state.Speed = speed; state.Height = height; state.Interval = interval;
-        for (int axis = 0; axis < 3; ++axis) state.Origin[axis] = origin[axis];
+        loader.Brushes = static_cast<int>(geometry.Brushes.size()); loader.Triangles = static_cast<int>(geometry.Triangles.size());
+        loader.Spawns = static_cast<int>(geometry.Spawns.size() / 3); loader.Spawns_On_Floor = on_floor;
+        built = field;
     }
-    // The movement yaw persists independently of both the camera and velocity.
-    state.Yaw = std::remainder(state.Yaw + state.Step + state.Correction, 360.f);
-    state.Command = V7_Command.Input; Circle_Strafe_Was_Down = 1; ++state.Commands;
-    state.Report(now, V7_Now_Ms() - start);
-    return state.Yaw;
+    loader.Build_Ms = V7_Now_Ms() - start;
+    loader.Failed = built == nullptr;
+    InterlockedExchangePointer(reinterpret_cast<void* volatile*>(&loader.Pending), built);
+    InterlockedExchange(&loader.Building, 0);
+    return 0;
 }
 
+// The field for the level being played, or nullptr (not loaded yet, unreadable, or disabled). Game thread only.
+const Map_Field* Map_Field_Current()
+{
+    auto& loader = Map_Field_Loader;
+    const char* level = Engine_Level_Name();
+    if (loader.Building == 0 && loader.Requested[0] != 0 && std::strcmp(loader.Level, loader.Requested) != 0)
+    {
+        // A build finished: take its field (or its failure)
+        Map_Field* built = reinterpret_cast<Map_Field*>(InterlockedExchangePointer(reinterpret_cast<void* volatile*>(&loader.Pending), nullptr));
+        delete loader.Current; loader.Current = built;
+        std::strncpy(loader.Level, loader.Requested, sizeof(loader.Level) - 1);
+        loader.Disabled = false; loader.Inside = loader.Outside = 0;
+        if (built != nullptr)
+            Statistics_Log("MAP FIELD -> %s | %d brushes %d displacement triangles | grid %dx%d cell %.0f, %u spans, %.1f MB | spawns on floor %d/%d | built in %.0f ms",
+                loader.Level, loader.Brushes, loader.Triangles, built->Columns, built->Rows, built->Cell,
+                static_cast<unsigned>(built->Spans.size()), (built->First.size() * 4. + built->Spans.size() * sizeof(Map_Field_Span)) / 1048576.,
+                loader.Spawns_On_Floor, loader.Spawns, loader.Build_Ms);
+        else Statistics_Log("MAP FIELD -> %s | could not decode (%s) | circle strafe uses hull traces only", loader.Level, loader.Path[0]);
+    }
+    if (level[0] == 0 || std::strlen(level) >= sizeof(loader.Requested)) return nullptr;
+    if (std::strcmp(level, loader.Requested) != 0 && loader.Building == 0)
+    {
+        std::strncpy(loader.Requested, level, sizeof(loader.Requested) - 1);
+        loader.Requested[sizeof(loader.Requested) - 1] = 0;
+        const char* directory = Engine_Game_Directory();
+        snprintf(loader.Path[0], MAX_PATH, "%s\\%s", directory, level);
+        snprintf(loader.Path[1], MAX_PATH, "%s\\download\\%s", directory, level);
+        InterlockedExchange(&loader.Building, 1);
+        HANDLE thread = CreateThread(nullptr, 0, Map_Field_Build_Thread, nullptr, 0, nullptr);
+        if (thread != nullptr) { SetThreadPriority(thread, THREAD_PRIORITY_BELOW_NORMAL); CloseHandle(thread); }
+        else InterlockedExchange(&loader.Building, 0);
+    }
+    if (loader.Current == nullptr || loader.Disabled || std::strcmp(level, loader.Level) != 0) return nullptr;
+    return loader.Current;
+}
 
-// Copy_Command.hpp entry point: the movement yaw is the accumulated yaw above; the move itself is fixed (forward 0,
-// sidemove -450), as in the reference.
+// The field must agree with where the game says I am: an origin the field calls solid (beyond the grid's edge blur) in
+// a fifth of circle commands means a different or misread map, and the field is dropped for this level.
+void Map_Field_Check(const Map_Field* field, const float* origin)
+{
+    auto& loader = Map_Field_Loader;
+    if (field == nullptr || loader.Disabled) return;
+    if (field->Hit(origin[0], origin[1], origin[2] + 1.f) != nullptr) ++loader.Inside; else ++loader.Outside;
+    if (loader.Inside >= 40 && loader.Inside * 4 > loader.Outside)
+    {
+        loader.Disabled = true;
+        Statistics_Log("MAP FIELD -> %s disagrees with my position (%u of %u commands inside its solid) | dropped for this map",
+            loader.Level, loader.Inside, loader.Inside + loader.Outside);
+    }
+}
+
+// r12.9.32 in-air duck lift, measured: a duck pressed in the air moves the origin up so the head stays put (Source's
+// FinishDuck). Measured from the game's own prediction of each command; 9 units (half the hull difference) until seen.
+float Circle_Duck_Lift = 0.f;
+unsigned int Circle_Duck_Lift_Samples = 0;
+bool Circle_Strafe_Duck = false;
+
+float Circle_Duck_Lift_Planned() { return Circle_Duck_Lift_Samples != 0 ? Circle_Duck_Lift : 9.f; }
+
+void Circle_Duck_Note(int flags_before, bool air_before, float z_before, float vz_before,
+    int flags_after, bool air_after, float z_after, float vz_after, float interval)
+{
+    if ((flags_before & 2) != 0 || (flags_after & 2) == 0 || !air_before || !air_after) return;
+    if (!Prediction_Time_Finite(z_before) || !Prediction_Time_Finite(z_after) || !Prediction_Time_Finite(vz_before)
+        || !Prediction_Time_Finite(vz_after) || !(interval > 0.f)) return;
+    const float lift = (z_after - z_before) - .5f * (vz_before + vz_after) * interval;
+    if (lift < -1.f || lift > 20.f) return;
+    Circle_Duck_Lift = Circle_Duck_Lift_Samples == 0 ? lift : Circle_Duck_Lift * .7f + lift * .3f;
+    Circle_Duck_Lift = std::clamp(Circle_Duck_Lift, 0.f, 18.f);
+    if (Circle_Duck_Lift_Samples++ == 0)
+        Statistics_Log("CIRCLE DUCK LIFT -> an in-air duck raised my origin %.1f units", lift);
+}
+
+struct Circle_Strafe_Adaptive_Runtime
+{
+    Circle_Steering_State Steering;
+    Adaptive_Circle_Control Control;
+    int Command = 0;
+    float Last_Time = -100.f, Reported = 0.f;
+    unsigned int Commands = 0, Traces = 0, Limited = 0, Reversals = 0, Tight = 0;
+    unsigned int Blocked = 0, Braking = 0, Wall_Escapes = 0, Launch_Escapes = 0, Zero_Clearance = 0;
+    unsigned int Far_Picks = 0, Ducks = 0, Field_Commands = 0;
+    double Total_Ms = 0., Maximum_Ms = 0., Strength_Sum = 0.;
+    unsigned int Modulation_Step = 0;
+};
+Circle_Strafe_Adaptive_Runtime Circle_Adaptive;
+
 void Circle_Strafe_Apply(void* player, const float* origin, const float* velocity,
     float interval, float now, float& move_yaw, float& forward, float& side_move)
 {
-    move_yaw = Circle_Strafe_Movement_Yaw(player, origin, velocity, move_yaw, interval, now);
-    forward = 0.f;
-    side_move = -450.f;
+    auto& state = Circle_Adaptive;
+    if (Circle_Strafe_Was_Down && state.Command == V7_Command.Input)
+    {
+        move_yaw = state.Control.Yaw; forward = state.Control.Forward; side_move = state.Control.Side_Move;
+        return;
+    }
+    Adaptive_Circle_Input input;
+    for (int axis = 0; axis < 3; ++axis) { input.Origin[axis] = origin[axis]; input.Velocity[axis] = velocity[axis]; }
+    input.View_Yaw = move_yaw; input.Interval = interval;
+    const float maximum = *reinterpret_cast<const float*>(reinterpret_cast<unsigned int>(player) + 0xDA0);
+    input.Wish_Speed = Prediction_Time_Finite(maximum) && maximum > 0.f ? std::clamp(maximum, 1.f, 450.f) : 250.f;
+    input.Air_Accelerate = Strafe_Get_Air_Accelerate(); input.Friction = Strafe_Surface_Friction(player);
+    input.Height = (*reinterpret_cast<const int*>(reinterpret_cast<unsigned int>(player) + 0x2B4) & 2) ? 54.f : 72.f;
+    input.Grounded = *reinterpret_cast<void**>(reinterpret_cast<unsigned int>(player) + 456) != INVALID_HANDLE_VALUE;
+    if (!Adaptive_Circle_Valid(input) || !Prediction_Time_Finite(now))
+    {
+        // Cannot plan: keep the strafe going on the plain perpendicular push rather than let go of the move keys
+        Circle_Strafe_Was_Down = 0; Circle_Strafe_Duck = false;
+        const float speed = std::hypot(velocity[0], velocity[1]);
+        if (Prediction_Time_Finite(speed) && speed >= 30.f)
+        { move_yaw = std::atan2(velocity[1], velocity[0]) * 57.2957795f; forward = 0.f; side_move = -450.f; }
+        return;
+    }
+    const bool pressed = !Circle_Strafe_Was_Down
+        || static_cast<unsigned int>(V7_Command.Input) - static_cast<unsigned int>(state.Command) != 1u
+        || now < state.Last_Time || now - state.Last_Time > .25f;
+    if (pressed)
+    {
+        state.Steering.Reset();
+        state.Modulation_Step = 0;
+        Statistics_Log("CIRCLE START -> adaptive velocity-relative steering | key %d | speed %.0f | airaccelerate %.1f | friction %.3f",
+            Interface_Circle_Strafe_Key.Integer, std::hypot(velocity[0], velocity[1]), input.Air_Accelerate, input.Friction);
+    }
+    const double start = V7_Now_Ms();
+    const int previous_side = state.Steering.Side;
+    // r12.9.34 (Circle_Strafe_Group_Flip): a new packet group (nothing choked yet), fast in the air, redraws the preferred
+    // turn side. An enemy sees me once per packet; a steady circle is a path his extrapolation follows exactly (tiktok's
+    // misses on me were 2-9 units, his spread), random S-turns are not. Strength 1 gains speed turning either way and the
+    // hull and map checks still refuse a side that is blocked.
+    if (Interface_Circle_Strafe_Group_Flip.Integer != 0 && !input.Grounded && !state.Steering.Recovering
+        && !state.Steering.Duck_Held && *reinterpret_cast<const int*>(540627872) == 0
+        && std::hypot(velocity[0], velocity[1]) >= 400.f)
+    {
+        static unsigned int flip_seed = 0x9E3779B9u;
+        flip_seed ^= static_cast<unsigned int>(V7_Command.Input) * 2654435761u;
+        flip_seed = flip_seed * 1664525u + 1013904223u;
+        if ((flip_seed >> 16) & 1u) state.Steering.Side = -state.Steering.Side;
+    }
+    auto trace = [&](const float* from, const float* to, float height, float padding, Adaptive_Circle_Trace& hit)
+    {
+        if (V7_Now_Ms() - start >= 1.0) return false; // up to 192 hull sweeps, about 2 us each
+        float begin[3], end[3];
+        for (int axis = 0; axis < 3; ++axis) { begin[axis] = from[axis]; end[axis] = to[axis]; }
+        Autowall_Trace_Structure native{};
+        // Actual player-solid hull, including player clips, rather than a
+        // contents-solid-only ray or a flat, padded circular approximation.
+        Strafe_Trace_Hull(begin, end, player, height, &native, padding);
+        hit.Fraction = native.Fraction; hit.Normal_Z = native.Normal[2];
+        hit.Normal_X = native.Normal[0]; hit.Normal_Y = native.Normal[1];
+        hit.Solid = native.Start_Solid || native.All_Solid;
+        return true;
+    };
+    const Map_Field* field = Map_Field_Current();
+    Map_Field_Check(field, origin);
+    field = Map_Field_Loader.Disabled ? nullptr : field;
+    const auto steering = state.Steering.Choose(input, trace, now,
+        Interface_Circle_Strafe_Variation.Integer != 0, state.Modulation_Step++, field, Circle_Duck_Lift_Planned());
+    Circle_Strafe_Duck = steering.Duck;
+    state.Far_Picks += steering.Far; state.Ducks += steering.Duck; state.Field_Commands += field != nullptr;
+    const auto& plan = steering.Path;
+    state.Control = steering.Control;
+    state.Command = V7_Command.Input; state.Last_Time = now; Circle_Strafe_Was_Down = 1;
+    move_yaw = state.Control.Yaw; forward = state.Control.Forward; side_move = state.Control.Side_Move;
+    ++state.Commands; state.Traces += plan.Traces; state.Limited += plan.Limited;
+    state.Reversals += previous_side != plan.Side;
+    state.Tight += plan.Strength > 1.f; state.Blocked += plan.Blocked; state.Strength_Sum += plan.Strength;
+    state.Braking += steering.Braking;
+    state.Wall_Escapes += steering.Escaping;
+    state.Launch_Escapes += !steering.Braking && !steering.Escaping && plan.Launch_Offset != 0.f;
+    state.Zero_Clearance += plan.Blocked && plan.Clear_Time <= .001f;
+    const double elapsed = V7_Now_Ms() - start;
+    state.Total_Ms += elapsed; state.Maximum_Ms = (std::max)(state.Maximum_Ms, elapsed);
+    if (pressed || now < state.Reported || now - state.Reported >= 10.f)
+    {
+        Statistics_Log("CIRCLE ADAPTIVE -> side %d strength %.2f | speed %.0f | verified clearance %.0f ms complete %d blocked %d | commands %u hull attempts %u budget stops %u reversals %u tight turns %u avg strength %.2f | selected blocked %u braking %u wall escapes %u launch escapes %u zero clearance %u | last failure %d launch offset %.0f | command avg/max %.3f/%.3f ms | map field %s: %u commands, far picks %u, far clear %.2f s | ducked %u (lift %.1f)",
+            plan.Side, plan.Strength, std::hypot(velocity[0], velocity[1]), plan.Clear_Time * 1000.f,
+            plan.Complete, plan.Blocked, state.Commands, state.Traces, state.Limited, state.Reversals, state.Tight, state.Strength_Sum / state.Commands,
+            state.Blocked, state.Braking, state.Wall_Escapes, state.Launch_Escapes, state.Zero_Clearance, plan.Failure, plan.Launch_Offset,
+            state.Total_Ms / state.Commands, state.Maximum_Ms,
+            Map_Field_Loader.Current == nullptr ? "none" : Map_Field_Loader.Disabled ? "dropped" : Map_Field_Loader.Level,
+            state.Field_Commands, state.Far_Picks, steering.Far_Clear, state.Ducks, Circle_Duck_Lift_Planned());
+        state.Reported = now; state.Commands = state.Traces = state.Limited = state.Reversals = state.Tight = 0;
+        state.Blocked = state.Braking = state.Wall_Escapes = state.Launch_Escapes = state.Zero_Clearance = 0;
+        state.Far_Picks = state.Ducks = state.Field_Commands = 0;
+        state.Total_Ms = state.Maximum_Ms = state.Strength_Sum = 0.;
+    }
 }

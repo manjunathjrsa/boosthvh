@@ -31,6 +31,7 @@ Weapon_Aim_Cache Weapon_Aim_Results;
 std::uintptr_t Current_Weapon_Aim_Key;
 
 Combat_Wait_Budget Combat_Waits[65];
+Combat_Wait_Budget Combat_Long_Lead_Waits[65]; // r12.9.29: Combat_Long_Lead_Hold
 Combat_Command_Timing Combat_Current_Timing;
 const char* Combat_Block_Reason = "idle";
 int Combat_Selected_Record_Age = -1;

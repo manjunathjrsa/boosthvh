@@ -21,6 +21,7 @@ def main():
     parser.add_argument('--game',type=Path,default=Path('C:/Program Files (x86)/Counter-Strike Source'))
     parser.add_argument('--timeout',type=int,default=90)
     parser.add_argument('--prepare-only',action='store_true')
+    parser.add_argument('--video',choices=('none','textmode','window'),default='textmode',help='graphics start-up mode of the fixture game')
     args=parser.parse_args()
     out=ROOT/'build/offline-v34'; game=out/'cstrike';game.mkdir(parents=True,exist_ok=True)
     for dll,stamp,size in [('bin/engine.dll',0x4b1867fc,0x5ef000),('cstrike/bin/server.dll',0x4a959276,0x642000)]:
@@ -34,10 +35,12 @@ def main():
     (out/'build.log').write_text(built.stdout+built.stderr,encoding='utf-8')
     if built.returncode:raise RuntimeError(built.stdout+built.stderr)
     addons=game/'addons';addons.mkdir(exist_ok=True);shutil.copy2(plugin,addons/plugin.name)
+    # The engine resolves plugin_load names through the bin folder next to hl2.exe (a path or addons/ prefix is refused)
+    for game_bin in (out/'bin',game/'bin'):game_bin.mkdir(exist_ok=True);shutil.copy2(plugin,game_bin/plugin.name)
     other_addons=out/'addons';other_addons.mkdir(exist_ok=True);shutil.copy2(plugin,other_addons/plugin.name)
     cfg=game/'cfg';cfg.mkdir(exist_ok=True)
     (cfg/'autoexec.cfg').write_text('// Isolated fixture: do not execute the installed custom autoexec.\n',encoding='ascii')
-    (cfg/'offline_fixture.cfg').write_text('developer 2\nsv_lan 1\nmaxplayers 4\nplugin_load "'+str(plugin).replace('\\','/')+'"\nmap de_dust2\n',encoding='ascii')
+    (cfg/'offline_fixture.cfg').write_text('developer 2\nsv_lan 1\nmaxplayers 4\nplugin_load offline_v34\nmap de_dust2\n',encoding='ascii')
     # First search path owns writes; installed assets are mounted as search-only paths.
     paths=[str(game),str(args.game/'cstrike'),str(args.game/'hl2')]
     info='"GameInfo"\n{ game "v34 offline fixtures" type multiplayer_only FileSystem { SteamAppId 240 SearchPaths {\n'
@@ -51,7 +54,7 @@ def main():
         error_log=out/'launcher-error.txt'
         if error_log.exists():error_log.rename(out/('launcher-error-'+str(time.time_ns())+'.txt'))
         startup=subprocess.STARTUPINFO();startup.dwFlags|=subprocess.STARTF_USESHOWWINDOW;startup.wShowWindow=0
-        cmd=[str(args.game/'hl2.exe'),'-game',str(game),'-insecure','-novid','-nosound','-textmode','-noshaderapi',
+        cmd=[str(args.game/'hl2.exe'),'-game',str(game),'-insecure','-novid','-nosound']+{'textmode':['-textmode','-noshaderapi'],'window':['-sw','-w','640','-h','480','-noborder'],'none':[]}[args.video]+[
              '-console','-condebug','-dev','-nojoy','-port','27965','+developer','2','+sv_lan','1','+maxplayers','4',
              '+exec','offline_fixture.cfg']
         child_env=os.environ.copy()

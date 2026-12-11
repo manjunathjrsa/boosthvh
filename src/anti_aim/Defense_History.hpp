@@ -1,7 +1,16 @@
 #pragma once
 
 #include <cstddef>
+#include <bit>
+#include <type_traits>
 #include "../aim/Combat_Angles.hpp"
+
+constexpr bool Defense_History_Time_Valid(float time)
+{
+    if (std::is_constant_evaluated())
+        return (std::bit_cast<std::uint32_t>(time) & 0x7f800000u) != 0x7f800000u && time >= 0.f;
+    return Combat_Angle_Finite(time) && time >= 0.f;
+}
 
 struct Defense_Configuration
 {
@@ -98,6 +107,7 @@ struct Defense_Context
     bool Clone_Pitch_Down = false;
     bool Clone_Duck = false;
     float Clone_Side = 0.f;
+    unsigned int Input_Command = 0; // Diagnostic identity of the staged final input.
 };
 
 inline bool Defense_Commit_Animation(bool submitted_known, const Defense_Context& context, float* angles)
@@ -121,12 +131,15 @@ struct Defense_History
     constexpr void Record_Context(const Defense_Context& context)
     {
         const float time = context.Time;
+        // An unreadable submission time ends the usable history interval.
+        if (!Defense_History_Time_Valid(time)) { Reset(); return; }
         if (Count && time < Entries[(Next - 1) % 256].Time) Reset();
         Entries[Next++ % 256] = context;
         if (Count < 256) ++Count;
     }
     constexpr bool Find(float time, Defense_Context& out, float maximum_age = .1f) const
     {
+        if (!Defense_History_Time_Valid(time) || !Defense_History_Time_Valid(maximum_age)) return false;
         for (unsigned int back = 1; back <= Count; ++back)
         {
             const auto& entry = Entries[(Next - back) % 256];
@@ -143,7 +156,7 @@ struct Defense_History
     // Unknown history and gaps over 250 ms keep their mass unassigned.
     template <typename Visitor> constexpr void Visit(float start, float end, Visitor visitor) const
     {
-        if (end <= start) return;
+        if (!Defense_History_Time_Valid(start) || !Defense_History_Time_Valid(end) || end <= start) return;
         float next = end;
         for (unsigned int back = 1; back <= Count; ++back)
         {
@@ -182,6 +195,7 @@ struct Defense_Submission_History
         entry.Command = command;
         entry.Valid = true;
         entry.Context = context;
+        entry.Context.Input_Command = command;
         for (int axis = 0; axis < 3; ++axis) entry.Origin[axis] = origin[axis];
     }
     constexpr bool Submit(unsigned int first, unsigned int end, float time,

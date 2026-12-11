@@ -130,6 +130,21 @@ struct Classic_Defense_Feedback
     }
 };
 
+// r12.9.29: the pitch a slow shot at me is evidence for. A per-group pitch draw (Classic_Pitch_Draw_Applies) makes the
+// window around a shot span groups of both pitches, so Pitch_Known is false and the learner would never see the very
+// shots it matters for. The packet my client sent the shot against is one group's pitch at one speed: when the window is
+// not pitch evidence only because it mixed pitches (not because a packet in it was fast), that packet is. Returns -1
+// (no evidence), 0 (up) or 1 (down).
+inline int Classic_Pitch_Evidence(const Classic_Defense_Feedback& window, bool packet_known, const Defense_Context& packet,
+    unsigned int configuration)
+{
+    if (window.Pitch_Known) return window.Pitch_Down;
+    if (window.Pitch_Fast || !packet_known) return -1;
+    if (packet.Configuration != configuration || !packet.Classic || packet.Firing) return -1;
+    if (!Prediction_Time_Finite(packet.Speed) || packet.Speed >= Classic_Pitch_Evidence_Speed) return -1;
+    return packet.Classic_Pitch_Down == 0 || packet.Classic_Pitch_Down == 1 ? packet.Classic_Pitch_Down : -1;
+}
+
 struct Classic_Defense_Statistics
 {
     struct Row

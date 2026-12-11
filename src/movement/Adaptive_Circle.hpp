@@ -17,6 +17,7 @@ struct Adaptive_Circle_Trace
 {
     float Fraction = 1.f, Normal_Z = 0.f;
     bool Solid = false;
+    float Normal_X = 0.f, Normal_Y = 0.f;
 };
 
 struct Adaptive_Circle_Control
@@ -30,6 +31,8 @@ struct Adaptive_Circle_Plan
     float Strength = 1.f, Clear_Time = 0.f, Launch_Offset = 0.f;
     int Traces = 0, Candidates = 0, Failure = 0; // 1 solid start, 2 invalid trace, 3 wall, 4 ceiling, 5 landing sweep
     bool Complete = false, Blocked = false, Limited = false;
+    // Where the forecast ended (the horizon, or the last clear command before an obstruction)
+    float End_Position[3]{}, End_Velocity[3]{};
 };
 
 inline bool Adaptive_Circle_Valid(const Adaptive_Circle_Input& in)
@@ -57,8 +60,12 @@ inline Adaptive_Circle_Control Adaptive_Circle_Wish(const Adaptive_Circle_Input&
     // on high-airaccelerate servers without a modeled loss of horizontal speed.
     const float neutral = (std::max)(acceleration, (std::min)({2.f * cap,
         in.Air_Accelerate * in.Wish_Speed * in.Interval * in.Friction, speed * .34729636f}));
+    // Strength 2 turns at constant speed. Above it the wish points further back and bleeds speed for a tighter turn, up to
+    // four caps of impulse (strength 4): the graded step between the constant-speed turn and an all-out brake (r12.9.30).
+    const float bleed = (std::max)(neutral, (std::min)(in.Air_Accelerate * in.Wish_Speed * in.Interval * in.Friction, 4.f * cap));
     const float impulse = strength <= 1.f ? acceleration * std::clamp(strength, 0.f, 1.f)
-        : acceleration + (neutral - acceleration) * std::clamp(strength - 1.f, 0.f, 1.f);
+        : strength <= 2.f ? acceleration + (neutral - acceleration) * std::clamp(strength - 1.f, 0.f, 1.f)
+        : neutral + (bleed - neutral) * (std::min)(strength - 2.f, 2.f) * .5f;
     const float angle = std::acos(std::clamp((cap - impulse) / speed, -1.f, 1.f)) * 57.2957795f;
     const float heading = std::atan2(velocity[1], velocity[0]) * 57.2957795f;
     const float sign = side < 0 ? -1.f : 1.f;
@@ -171,8 +178,23 @@ inline bool Adaptive_Circle_Forecast(const Adaptive_Circle_Input& in, int ticks,
             if (!valid(hit) || hit.Solid) { path.Blocked = true; path.Failure = hit.Solid ? 1 : 2; break; }
             if (hit.Fraction < 1.f)
             {
-                if (hit.Normal_Z < .7f || end[2] > position[2])
-                { path.Clear_Time += hit.Fraction * in.Interval; path.Blocked = true; path.Failure = hit.Normal_Z < -.7f ? 4 : 3; break; }
+                if (std::fabs(hit.Normal_Z) < .7f)
+                { path.Clear_Time += hit.Fraction * in.Interval; path.Blocked = true; path.Failure = 3; break; }
+                if (hit.Normal_Z < 0.f || end[2] > position[2])
+                {
+                    // r12.9.32: a ceiling bonk, or a walkable slope met while rising, clips the velocity along the surface
+                    // (Source's TryPlayerMove) and the arc goes on; only walls end a path. Low ceilings (44% of
+                    // cs_office_hvh's floor, 21% of cs_italy_hvh's, by tools/map_survey) are not dead ends.
+                    for (int axis = 0; axis < 3; ++axis) position[axis] += (end[axis] - position[axis]) * hit.Fraction;
+                    position[2] += hit.Normal_Z < 0.f ? -.03125f : .03125f;
+                    const float normal[3] = {Prediction_Time_Finite(hit.Normal_X) ? hit.Normal_X : 0.f,
+                        Prediction_Time_Finite(hit.Normal_Y) ? hit.Normal_Y : 0.f, hit.Normal_Z};
+                    const float into = next_velocity[0] * normal[0] + next_velocity[1] * normal[1] + next_velocity[2] * normal[2];
+                    if (into < 0.f) for (int axis = 0; axis < 3; ++axis) next_velocity[axis] -= normal[axis] * into;
+                    for (int axis = 0; axis < 3; ++axis) velocity[axis] = next_velocity[axis];
+                    ++completed; path.Clear_Time += in.Interval;
+                    continue;
+                }
                 for (int axis = 0; axis < 3; ++axis) position[axis] += (end[axis] - position[axis]) * hit.Fraction;
                 position[2] += .03125f;
                 float landed_end[3] = {end[0], end[1], position[2]};
@@ -189,6 +211,7 @@ inline bool Adaptive_Circle_Forecast(const Adaptive_Circle_Input& in, int ticks,
         }
     }
     path.Complete = completed == ticks;
+    for (int axis = 0; axis < 3; ++axis) { path.End_Position[axis] = position[axis]; path.End_Velocity[axis] = velocity[axis]; }
     return true;
 }
 
@@ -346,6 +369,10 @@ struct Adaptive_Circle_State
 
 constexpr float Adaptive_Circle_Prespeed_Air_Gain = 900.f;
 constexpr float Adaptive_Circle_Prespeed_Maximum_Time = .5f;
+
+// The ground run is for the first jump out of a standstill. After the circle has left the ground once, a landing is a bhop
+// landing: running there only adds a tick of friction (Strafe.hpp, Circle_Prespeed_Flown).
+inline bool Adaptive_Circle_Prespeed_Flown(bool flown, bool grounded) { return flown || !grounded; }
 
 inline bool Adaptive_Circle_Prespeed_Continue(bool grounded, float speed, float maximum_speed, bool gain_measured,
     float last_gain, float ground_time, bool path_clear)

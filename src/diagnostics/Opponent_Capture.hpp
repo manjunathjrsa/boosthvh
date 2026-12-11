@@ -150,12 +150,15 @@ inline void Opponent_Capture_Event(void* event, const char* type, int local)
     }
     if (!eye_known) eye[0] = eye[1] = eye[2] = 0.f;
     Defense_Context mine;
-    const bool historical = Defense_Packet_History.Find(Statistics_Anti_Aim_Lag(), mine, .25f) && mine.Eye_Angles_Known;
-    Statistics_Log("OPP CAP JSON -> {\"kind\":\"%s\",\"run\":\"%016llX\",\"session\":%u,\"slot\":%d,\"generation\":%u,\"name\":\"%s\",\"seq\":%u,\"real\":%.6f,\"userid\":%d,\"attacker\":%d,\"victim\":%d,\"local\":%d,\"latest_fire\":%u,\"fire_age\":%.4f,\"weapon\":\"%s\",\"damage\":%d,\"hitgroup\":%d,\"headshot\":%d,\"impact_valid\":%d,\"impact\":[%.4f,%.4f,%.4f],\"eye_valid\":%d,\"eye_estimate\":[%.3f,%.3f,%.3f],\"my_history\":%d,\"my_pitch\":%.3f,\"my_yaw\":%.3f,\"my_choked\":%d,\"my_movement\":%d,\"my_firing\":%d,\"my_model\":%d,\"my_guided\":%d,\"my_configured\":%d,\"my_mixed\":%d,\"dropped\":%u}",
+    const float history_time = Statistics_Anti_Aim_Lag();
+    const bool historical = Defense_Packet_History.Find(history_time, mine, .25f) && mine.Eye_Angles_Known;
+    Statistics_Log("OPP CAP JSON -> {\"kind\":\"%s\",\"run\":\"%016llX\",\"session\":%u,\"slot\":%d,\"generation\":%u,\"name\":\"%s\",\"seq\":%u,\"real\":%.6f,\"userid\":%d,\"attacker\":%d,\"victim\":%d,\"local\":%d,\"latest_fire\":%u,\"fire_age\":%.4f,\"weapon\":\"%s\",\"damage\":%d,\"hitgroup\":%d,\"headshot\":%d,\"impact_valid\":%d,\"impact\":[%.4f,%.4f,%.4f],\"eye_valid\":%d,\"eye_estimate\":[%.3f,%.3f,%.3f],\"my_history\":%d,\"my_pitch\":%.3f,\"my_yaw\":%.3f,\"my_choked\":%d,\"my_movement\":%d,\"my_firing\":%d,\"my_model\":%d,\"my_guided\":%d,\"my_configured\":%d,\"my_mixed\":%d,\"my_input\":%u,\"my_configuration\":%u,\"my_history_age\":%.4f,\"my_speed\":%.3f,\"dropped\":%u}",
         type, Opponent_Capture_Run(), V7_Session, opponent, slot.Generation, slot.Name, ++Opponent_Capture.Events, now,
         opponent == attacker ? attacker_id : userid, attacker, (hurt || death) ? victim : 0, local,
         slot.Fires, now - slot.Fire_Time, weapon, hurt ? integer(event, "dmg_health", 0) : 0,
         hurt ? integer(event, "hitgroup", 0) : 0, death ? integer(event, "headshot", 0) : 0,
         exact_impact, point[0], point[1], point[2], eye_known, eye[0], eye[1], eye[2], historical, mine.Eye_Angles[0], mine.Eye_Angles[1],
-        mine.Choked, mine.Movement, mine.Firing, mine.AA_Model_Mode, mine.AA_Model_Guided, mine.AA_Model_Configured, mine.AA_Model_Mode_Mixed, Opponent_Capture.Dropped);
+        mine.Choked, mine.Movement, mine.Firing, mine.AA_Model_Mode, mine.AA_Model_Guided, mine.AA_Model_Configured, mine.AA_Model_Mode_Mixed,
+        historical ? mine.Input_Command : 0u, historical ? mine.Configuration : 0u,
+        historical ? history_time - mine.Time : -1.f, historical ? mine.Speed : -1.f, Opponent_Capture.Dropped);
 }

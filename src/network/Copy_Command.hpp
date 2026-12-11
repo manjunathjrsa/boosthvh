@@ -123,6 +123,8 @@ void __thiscall Redirected_Copy_Command(void* Unknown_Parameter, Command_Structu
 
 			Circle_Strafe_Was_Down = 0;
 
+			Circle_Strafe_Duck = false;
+
 			Circle_Prespeed_Reset();
 		}
 
@@ -216,7 +218,8 @@ void __thiscall Redirected_Copy_Command(void* Unknown_Parameter, Command_Structu
 
 			// The traces only when this mode would hold at this speed
 
-			if (Takeoff_Jump && Boost_Combat_Policy::Takeoff_Guard_Blocks(Interface_Takeoff_Guard.Integer, true, Takeoff_Speed, true)
+			// Not for the circle strafe (r12.9.31): holding its jump back keeps him on the ground, where friction stops the circle
+			if (Takeoff_Jump && Circle_Strafe != 1 && Boost_Combat_Policy::Takeoff_Guard_Blocks(Interface_Takeoff_Guard.Integer, true, Takeoff_Speed, true)
 				&& V7_Enemy_Sees_Me(Local_Player, &Guard_Who))
 			{
 				Command->Buttons &= ~2;
@@ -555,11 +558,24 @@ void __thiscall Redirected_Copy_Command(void* Unknown_Parameter, Command_Structu
 					Command->Buttons |= 4;
 				}
 			}
+
+			// r12.9.32: the circle strafe's climb tucks the legs in the air (Circle_Steering.hpp); after Fake_Duck so it
+			// is not overwritten
+
+			if (Circle_Strafe == 1 && Circle_Strafe_Duck)
+			{
+				Command->Buttons |= 4;
+			}
 		}
 
         float Before_Prediction_Velocity[3] = {Velocity[0], Velocity[1], Velocity[2]};
+        const __int32 Before_Prediction_Flags = *(__int32*)((unsigned __int32)Local_Player + 692);
+        const bool Before_Prediction_Air = *(void**)((unsigned __int32)Local_Player + 456) == INVALID_HANDLE_VALUE;
 		Predict(0);
         Circle_Prespeed_Note(Before_Prediction_Velocity, Velocity);
+        Circle_Duck_Note(Before_Prediction_Flags, Before_Prediction_Air, Local_Previous_Origin[2], Before_Prediction_Velocity[2],
+            *(__int32*)((unsigned __int32)Local_Player + 692), *(void**)((unsigned __int32)Local_Player + 456) == INVALID_HANDLE_VALUE,
+            Local_Origin[2], Velocity[2], (*(Global_Variables_Structure**)607726732)->Interval_Per_Tick);
         float Shot_Displacement_Turn = 0.f;
         const float Before_Speed = std::hypot(Before_Prediction_Velocity[0],Before_Prediction_Velocity[1]);
         const float After_Speed = std::hypot(Velocity[0],Velocity[1]);
@@ -622,6 +638,8 @@ void __thiscall Redirected_Copy_Command(void* Unknown_Parameter, Command_Structu
         AA_Model.Observe_Mode(AA_Effective_Mode);
 		Fakelag_Structure Fakelag;
 
+		Fakelag_Send_Reason = 0;
+
 		Fakelag_Decide(Local_Player, Local_Origin, Local_Previous_Origin, Velocity, Choked_Commands, Send_Packet, Force_Send_Packet, &Fakelag);
 
 		// r12.9.20 jump fix: the choke (Lag_Exploit's long groups most of all) batches a whole packet group into one
@@ -638,14 +656,18 @@ void __thiscall Redirected_Copy_Command(void* Unknown_Parameter, Command_Structu
 			const float Jump_Dz = Local_Origin[2] - Fakelag.Previous_Networked_Origin[2];
 			const float Jump_Dist_Sq = Jump_Dx * Jump_Dx + Jump_Dy * Jump_Dy + Jump_Dz * Jump_Dz;
 			const float Jump_Speed = __builtin_hypotf(Velocity[0], Velocity[1]);
+			// r12.9.33: only for the lag exploits it was written for. The server runs every usercmd of a packet on its own,
+			// buttons included, so a jump inside a choked group is not lost (21-command groups fit one packet, and no
+			// COMMANDS LOST in any log); breaking on every takeoff and landing cut every bhop group short.
+			(void)Jump_Dist_Sq; (void)Jump_Speed;
 			const bool Jump_Fix_Allowed = Interface_Lag_Exploit.Integer == 1
-				|| Interface_Lag_Exploit_Desync.Integer > 0
-				|| Jump_Dist_Sq > 4096.f
-				|| (Jump_Speed < 300.f && Choked_Commands >= 2);
+				|| Interface_Lag_Exploit_Desync.Integer > 0;
 
 			if (Move_Type == 2 && Jump_Fix_Grounded && Jump_Fix_Allowed
 				&& (((Command->Buttons & 2) != 0) || Jump_Fix_Was_Grounded == 0))
 			{
+				if (Send_Packet == 0) Fakelag_Send_Reason = 3;
+
 				Send_Packet = 1;
 			}
 
@@ -1143,6 +1165,7 @@ void __thiscall Redirected_Copy_Command(void* Unknown_Parameter, Command_Structu
         {
             V7_Shift.Command(V7_Command.Input, V7_Command.Execution_Tick);
             Send_Packet = V7_Shift.Ordinal == V7_Shift.Extra ? 1 : 0;
+            Fakelag_Send_Reason = 4;
             Force_Send_Packet = 0;
             Fakelag.Planned_Choke = (std::min)(Choked_Commands + (std::max)(0, V7_Shift.Extra - V7_Shift.Ordinal), 21);
         }
@@ -1734,6 +1757,34 @@ void __thiscall Redirected_Copy_Command(void* Unknown_Parameter, Command_Structu
             Defense_Control_Calls = 0; Defense_Control_Time = Defense_Control_Max = 0.;
             Next_Control_Log = Global_Variables->Real_Time + 5.f;
         }
+
+		// r12.9.33: what ended each packet group, and its length (FAKELAG SENDS, every 10 s)
+		{
+			static unsigned __int32 Sends[6], Choked_Sum[6], Short_Groups;
+			static float Sends_Log_Time;
+			if (Send_Packet != 0)
+			{
+				const __int32 Reason = Fakelag_Send_Reason >= 0 && Fakelag_Send_Reason <= 5 ? Fakelag_Send_Reason : 0;
+				Sends[Reason] += 1;
+				Choked_Sum[Reason] += (unsigned __int32)Choked_Commands;
+				Short_Groups += Choked_Commands < 10 ? 1u : 0u;
+			}
+			const float Sends_Now = Global_Variables->Real_Time;
+			if (Sends_Now >= Sends_Log_Time + 10.f || Sends_Now < Sends_Log_Time)
+			{
+				const unsigned __int32 Total = Sends[0] + Sends[1] + Sends[2] + Sends[3] + Sends[4] + Sends[5];
+				if (Total != 0)
+				{
+					auto Average = [&](int Reason) { return Sends[Reason] ? (float)Choked_Sum[Reason] / Sends[Reason] : 0.f; };
+					Statistics_Log("FAKELAG SENDS -> %u packets, %u with under 10 choked | group length reached %u (avg %.1f choked) | shot %u (avg %.1f) | jump fix %u (avg %.1f) | double tap %u (avg %.1f) | peek %u (avg %.1f) | other %u (avg %.1f) | maximum %d full choke %d",
+						Total, Short_Groups, Sends[1], Average(1), Sends[2], Average(2), Sends[3], Average(3), Sends[4], Average(4),
+						Sends[5], Average(5), Sends[0], Average(0), Interface_Maximum_Choked_Commands.Integer, Interface_Classic_Full_Choke.Integer);
+				}
+				for (int Reason = 0; Reason < 6; ++Reason) Sends[Reason] = Choked_Sum[Reason] = 0;
+				Short_Groups = 0;
+				Sends_Log_Time = Sends_Now;
+			}
+		}
 
 		*(__int8*)((unsigned __int32)__builtin_frame_address(0) + 24) = Send_Packet;
 	}

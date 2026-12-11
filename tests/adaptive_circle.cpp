@@ -1,4 +1,4 @@
-#include "../src/movement/Adaptive_Circle.hpp"
+#include "../src/movement/Circle_Steering.hpp"
 #include <cassert>
 #include <cstdio>
 #include <cstring>
@@ -40,11 +40,124 @@ int main()
     auto left_wall = [](const float*, const float* to, float, float, Adaptive_Circle_Trace& hit)
     { if (to[1] > 100.f || to[1] < -.01f) hit.Fraction = 0.f; return true; };
     Adaptive_Circle_State state;
+    const auto open = Circle_Steering_Choose(in, -1, clear);
+    assert(open.Path.Complete && open.Path.Candidates == 1 && open.Path.Side == -1);
+    assert(open.Control.Forward == 0.f && open.Control.Side_Move == 450.f);
+    auto beyond_old_horizon = [](const float* from, const float* to, float, float padding, Adaptive_Circle_Trace& hit)
+    {
+        const float wall = 220.f - padding;
+        if (from[0] > wall) hit.Solid = true;
+        else if (to[0] > wall)
+        { hit.Fraction = (wall - from[0]) / (to[0] - from[0]); hit.Normal_X = -1.f; }
+        return true;
+    };
+    const auto early_turn = Circle_Steering_Choose(in, 1, beyond_old_horizon);
+    assert(early_turn.Path.Strength != 1.f || early_turn.Braking || early_turn.Control.Forward != 0.f);
+    auto wall_at = [](float position)
+    {
+        return [position](const float* from, const float* to, float, float padding, Adaptive_Circle_Trace& hit)
+        {
+            const float wall = position - padding;
+            if (from[0] > wall) hit.Solid = true;
+            else if (to[0] > wall)
+            { hit.Fraction = (wall - from[0]) / (to[0] - from[0]); hit.Normal_X = -1.f; }
+            return true;
+        };
+    };
+    // r12.9.31: a wall three units ahead at 900 u/s cannot be avoided, and nothing may brake for it: the player keeps
+    // strafing (a wish across his velocity, never against it) on the curve that stays clear longest.
+    const auto recovery = Circle_Steering_Choose(in, 1, wall_at(3.f));
+    assert(!recovery.Braking && !recovery.Escaping && recovery.Control.Forward == 0.f && recovery.Path.Traces <= 192);
+    {
+        float velocity[3] = {900.f, 0.f, 0.f};
+        Adaptive_Circle_Accelerate(in, recovery.Control, velocity);
+        assert(std::hypot(velocity[0], velocity[1]) >= 899.99f); // the push does not slow him
+    }
+    Circle_Steering_State held_escape;
+    for (int tick = 0; tick < 40; ++tick)
+    {
+        const auto decision = held_escape.Choose(in, wall_at(3.f), 1.f + tick * .01f);
+        assert(!decision.Escaping && !decision.Braking && decision.Control.Forward == 0.f);
+    }
+    // A slow player pinned against a wall still pushes off it
+    auto pinned = Moving(100.f);
+    const auto pinned_choice = Circle_Steering_Choose(pinned, 1, wall_at(1.f));
+    assert(!pinned_choice.Braking);
+    auto next = pinned;
+    Circle_Steering_State recovery_state;
+    for (int tick = 0; tick < 64; ++tick)
+    {
+        const auto decision = recovery_state.Choose(next, wall_at(3.f), tick * next.Interval);
+        assert(!decision.Braking);
+        Adaptive_Circle_Accelerate(next, decision.Control, next.Velocity);
+        for (int axis = 0; axis < 2; ++axis)
+            next.Origin[axis] += next.Velocity[axis] * next.Interval;
+        assert(next.Origin[0] <= 3.5f);
+    }
+    assert(std::hypot(next.Origin[0], next.Origin[1]) > 10.f);
+    // Match the low-acceleration / low-friction state seen in the runtime log.
+    // Plane distances represent the allowable player-origin bounds after hull expansion.
+    auto corner = [](const float* from, const float* to, float, float padding, Adaptive_Circle_Trace& hit)
+    {
+        for (int axis = 0; axis < 2; ++axis)
+        {
+            const float limit = 32.f - padding;
+            if (from[axis] > limit) { hit.Solid = true; return true; }
+            if (to[axis] > limit)
+            {
+                const float fraction = (limit - from[axis]) / (to[axis] - from[axis]);
+                if (fraction < hit.Fraction)
+                {
+                    hit.Fraction = fraction;
+                    hit.Normal_X = axis == 0 ? -1.f : 0.f;
+                    hit.Normal_Y = axis == 1 ? -1.f : 0.f;
+                }
+            }
+        }
+        return true;
+    };
+    // A corner 32 units away at 250 u/s on a low (21) and a boost (1000) airaccelerate server. Low acceleration cannot always
+    // turn in 32 units, so the wall may be touched (the game then slides him along it), but he is never braked to a stop:
+    // he leaves the corner and is still moving 4 s later.
+    for (float air : {21.f, 1000.f})
+        for (float dt : {.01f, 1.f / 64.f, .02f})
+        {
+            auto moving = Moving(250.f);
+            moving.Air_Accelerate = air; moving.Friction = .25f; moving.Interval = dt;
+            Circle_Steering_State controller;
+            int contacts = 0;
+            const int ticks = static_cast<int>(4.f / dt);
+            for (int tick = 0; tick < ticks; ++tick)
+            {
+                const auto decision = controller.Choose(moving, corner, tick * dt);
+                assert(decision.Path.Traces <= 192 && !decision.Braking);
+                Adaptive_Circle_Accelerate(moving, decision.Control, moving.Velocity);
+                for (int axis = 0; axis < 2; ++axis)
+                {
+                    moving.Origin[axis] += moving.Velocity[axis] * dt;
+                    if (moving.Origin[axis] > 32.f)
+                    { moving.Origin[axis] = 32.f; if (moving.Velocity[axis] > 0.f) moving.Velocity[axis] = 0.f; ++contacts; }
+                }
+            }
+            assert(contacts <= 40);
+            assert(std::hypot(moving.Velocity[0], moving.Velocity[1]) > 60.f); // low airaccelerate cannot regain what the wall took
+            assert(std::hypot(moving.Origin[0], moving.Origin[1]) > 16.f);
+        }
+    const auto refused_side = Circle_Steering_Choose(in, -1,
+        [](const float*, const float*, float, float, Adaptive_Circle_Trace&) { return false; });
+    assert(refused_side.Path.Side == -1 && refused_side.Control.Side_Move == 450.f);
+    const auto launch = Circle_Steering_Choose(Moving(0.f), 1, wall_at(.1f));
+    assert(launch.Path.Complete && launch.Path.Launch_Offset != 0.f && !launch.Braking);
+    const auto untested = Circle_Steering_Choose(in, 1,
+        [](const float*, const float*, float, float, Adaptive_Circle_Trace&) { return false; });
+    assert(untested.Path.Limited && !untested.Path.Complete && untested.Path.Traces == 1);
     auto plan = state.Plan(in, left_wall);
     assert(plan.Complete && plan.Side == 1 && plan.Strength < 1.f && plan.Traces <= 96);
     // A wall immediately to the left requires the other direction.
     auto tight_left = [](const float*, const float* to, float, float, Adaptive_Circle_Trace& hit)
     { if (to[1] > .01f) hit.Fraction = 0.f; return true; };
+    const auto turn_away = Circle_Steering_Choose(in, 1, tight_left);
+    assert(turn_away.Path.Complete && turn_away.Path.Side == -1 && !turn_away.Braking);
     state.Reset(); plan = state.Plan(in, tight_left);
     // r12.9.17: the reversal is tried at full gain before a tight curve.
     assert(plan.Complete && plan.Side == -1 && plan.Strength == 1.f);
@@ -75,11 +188,16 @@ int main()
     in.Origin[2] = 2.f; in.Velocity[2] = -200.f;
     state.Reset(); plan = state.Plan(in, floor);
     assert(plan.Complete && landings && floor_sweeps && descending && rising);
-    // Grounded launch goes up immediately, while a ceiling is a real obstruction.
-    in.Grounded = true; bool went_up = false;
+    // Grounded launch goes up immediately. A ceiling bonk clips the vertical speed and the arc goes on (r12.9.32: Source's
+    // TryPlayerMove; it used to end the path, which made every low ceiling a dead end): never through it.
+    in.Grounded = true; bool went_up = false, through = false;
     auto ceiling = [&](const float* from, const float* to, float height, float, Adaptive_Circle_Trace& hit)
-    { went_up |= to[2] > from[2]; if (to[2] + height > 80.f) { hit.Fraction = 0.f; hit.Normal_Z = -1.f; } return true; };
-    plan = state.Plan(in, ceiling); assert(went_up && plan.Blocked && !plan.Complete);
+    {
+        went_up |= to[2] > from[2]; through |= from[2] + height > 80.01f;
+        if (to[2] + height > 80.f) { hit.Fraction = 0.f; hit.Normal_Z = -1.f; }
+        return true;
+    };
+    plan = state.Plan(in, ceiling); assert(went_up && !through && plan.Complete && !plan.Blocked);
     // Worst-case late obstruction still obeys the global trace cap.
     in = Moving(); calls = 0;
     auto late_wall = [&](const float*, const float* to, float, float, Adaptive_Circle_Trace& hit)
@@ -244,6 +362,78 @@ int main()
         const auto edge_plan = edge_state.Plan(Moving(900.f), front_edge, true, 0);
         assert(edge_plan.Complete && edge_plan.Strength == 1.f);
     }
+
+    // r12.9.30: graded speed bleed. Strength 2 turns at constant speed; above it each step turns tighter for a small, bounded
+    // speed loss (never the all-out brake), and the tightest strength still turns less than a brake.
+    {
+        auto fast = Moving(1000.f);
+        fast.Friction = .25f; fast.Interval = .01f;
+        float previous_turn = 0.f;
+        for (float strength : {1.f, 2.f, 2.5f, 3.f, 3.5f, 4.f})
+        {
+            float velocity[3] = {1000.f, 0.f, 0.f};
+            const auto control = Adaptive_Circle_Wish(fast, velocity, 1, strength);
+            Adaptive_Circle_Accelerate(fast, control, velocity);
+            const float speed = std::hypot(velocity[0], velocity[1]);
+            const float turn = std::atan2(velocity[1], velocity[0]);
+            assert(std::fabs(turn) > previous_turn - 1e-6f);
+            previous_turn = std::fabs(turn);
+            if (strength <= 2.f) assert(speed >= 999.99f);
+            assert(speed > 995.f); // four caps of impulse bleed a few u/s per command at most
+        }
+        assert(previous_turn > .06f); // 4: well over the 0.03 rad of the natural turn
+    }
+
+    // A square room 700 wide, entered at 1100 u/s: the circle (770 wide at the natural rate) does not fit, so it must tighten
+    // up to the constant-speed turn and bleed what is left, not brake or escape against the wall. Before the graded bleed this
+    // room dropped the player from 1100 to about 840 u/s.
+    {
+        constexpr float half = 350.f;
+        auto room = [](const float* from, const float* to, float, float padding, Adaptive_Circle_Trace& hit)
+        {
+            const float limit = half - 16.f - padding;
+            float best = 1.f, nx = 0.f, ny = 0.f;
+            for (int axis = 0; axis < 2; ++axis)
+                for (int sign = -1; sign <= 1; sign += 2)
+                {
+                    const float wall = sign * limit;
+                    const bool outside_to = sign > 0 ? to[axis] > wall : to[axis] < wall;
+                    if (!outside_to) continue;
+                    const bool outside_from = sign > 0 ? from[axis] > wall : from[axis] < wall;
+                    if (outside_from) { hit.Solid = true; return true; }
+                    const float fraction = (wall - from[axis]) / (to[axis] - from[axis]);
+                    if (fraction < best) { best = fraction; nx = ny = 0.f; (axis == 0 ? nx : ny) = -static_cast<float>(sign); }
+                }
+            hit.Fraction = best; hit.Normal_X = nx; hit.Normal_Y = ny;
+            return true;
+        };
+        for (float start : {600.f, 1100.f})
+            for (float heading : {0.f, 40.f, 135.f, -100.f})
+            {
+                Adaptive_Circle_Input flight;
+                flight.Air_Accelerate = 1000.f; flight.Friction = .25f; flight.Interval = .01f; flight.Origin[2] = 100.f;
+                flight.Velocity[0] = start * std::cos(heading * .0174532925f); flight.Velocity[1] = start * std::sin(heading * .0174532925f);
+                Circle_Steering_State steering;
+                float lowest = 1e9f;
+                for (int tick = 0; tick < 1500; ++tick)
+                {
+                    const auto result = steering.Choose(flight, room, tick * .01f, true, static_cast<unsigned>(tick));
+                    Adaptive_Circle_Accelerate(flight, result.Control, flight.Velocity);
+                    for (int axis = 0; axis < 2; ++axis)
+                    {
+                        flight.Origin[axis] += flight.Velocity[axis] * .01f;
+                        assert(std::fabs(flight.Origin[axis]) < half - 16.f + 1.5f); // never more than a graze of a wall (envelope rounding)
+                    }
+                    if (tick > 300) lowest = (std::min)(lowest, std::hypot(flight.Velocity[0], flight.Velocity[1]));
+                }
+                assert(lowest > start * .85f); // keeps the speed it came in with
+            }
+    }
+
+    // Ground pre-speed only before the first flight
+    assert(!Adaptive_Circle_Prespeed_Flown(false, true));
+    assert(Adaptive_Circle_Prespeed_Flown(false, false));
+    assert(Adaptive_Circle_Prespeed_Flown(true, true));
 
     std::puts("Adaptive circle: recovery launch directions, stable verified tight turns, speed retention and bounded obstacle forecasts passed");
 }

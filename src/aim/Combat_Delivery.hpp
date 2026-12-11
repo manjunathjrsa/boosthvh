@@ -137,6 +137,25 @@ struct Combat_Wait_Budget
     }
 };
 
+// r12.9.29: a forecast two of his packet cycles long is not worth firing when a one-cycle forecast is a few ticks away.
+// 12-10 sessions (646 shots, 614 of them forecasts, lag compensation broken or no record), by the lead the forecast used:
+// 100-149 ms 11.7% hit (77 shots), 150-199 ms 20.1% (189), 200-249 ms 8.2% (292), 250+ ms 9.1% (56). The 200 ms bucket is
+// the second cycle of a 7-tick choke. The next packet of his resets the age, so the lead falls back to one cycle: hold
+// while the lead is over 1.75 cycles (never under 120 ms), for at most one cycle (0.12 s at most), then fire as before.
+// Nothing is held for a forecast that is already short, and an exhausted hold never blocks a shot.
+inline float Combat_Long_Lead_Limit(float cycle)
+{
+    if (!Prediction_Time_Finite(cycle) || cycle <= 0.f) return 0.12f;
+    return std::clamp(1.75f * cycle, 0.12f, 0.35f);
+}
+
+inline bool Combat_Long_Lead_Hold(Combat_Wait_Budget& wait, float lead, float cycle, float now)
+{
+    if (!Prediction_Time_Finite(lead) || !Prediction_Time_Finite(now) || lead <= Combat_Long_Lead_Limit(cycle)) return false;
+    const float budget = Prediction_Time_Finite(cycle) ? std::clamp(cycle, 0.03f, 0.12f) : 0.06f;
+    return wait.Hold(now, budget);
+}
+
 inline bool Combat_Feedback_Complete(bool has_feedback, float now, float fired, float timeout)
 {
     // A newer shot's event cannot prove what happened to this shot.

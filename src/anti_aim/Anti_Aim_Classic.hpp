@@ -551,6 +551,34 @@ struct Classic_Group_Rhythm
     }
 };
 
+// r12.9.33 full choke (Classic_Full_Choke 1, the default). The 64-unit break send ended fast groups after 4-6 commands
+// and Classic_Mid_Choke capped slow ones at 3-6 (12-11 log: 2/3 of packets carried 4-7 choked commands, caps moving
+// 4/5/6/8): long groups at every speed instead. A group's length is drawn at its start from the top of the range,
+// [Maximum - Spread, Maximum] (Spread 2, never under Minimum), and is not the length of the group before when another
+// length is possible, so the rhythm is neither short nor fixed. 21 is the ceiling: 15 new and 7 backup commands per
+// packet (Send_Move.hpp); older logs show 13,696 packets sent at 21 and no COMMANDS LOST.
+inline int Classic_Full_Choke_Target(int Minimum, int Maximum, int Last_Length, unsigned int Random_U32, int Spread = 2)
+{
+    const int High = std::clamp(Maximum, 0, 21);
+    const int Low = std::clamp((std::max)(Minimum, High - (std::max)(Spread, 0)), 0, High);
+    const int Count = High - Low + 1;
+    int Target = Low + static_cast<int>(Random_U32 % static_cast<unsigned int>(Count));
+    if (Count > 1 && Target == Last_Length)
+        Target = Low + static_cast<int>((Target - Low + 1 + (Random_U32 >> 8) % static_cast<unsigned int>(Count - 1)) % Count);
+    return Target;
+}
+
+// Send on the command that ends the group: Choked commands are already choked, the group carries Target of them. The
+// networked origin is stored on a send, as Classic_Choke_Decide does.
+inline Classic_Choke_Result Classic_Full_Choke_Decide(int Choked, int Target, const float* Origin, float* Networked)
+{
+    Classic_Choke_Result Result;
+    Result.Send = Choked >= Target;
+    Result.Predicted_Send = !Result.Send && Choked + 1 >= Target;
+    if (Result.Send) for (int Axis = 0; Axis != 3; ++Axis) Networked[Axis] = Origin[Axis];
+    return Result;
+}
+
 // The commands the break needs at this speed (the Exact rule of Classic_Choke_Decide sends on the command whose own
 // end is past 64 + Margin units, so the packet carries ceil((64 + Margin) / step) commands, one of them the sent one)
 inline int Classic_Natural_Choked(float Speed, float Interval, float Margin, int Minimum)
@@ -562,6 +590,22 @@ inline int Classic_Natural_Choked(float Speed, float Interval, float Margin, int
     const float Ticks = std::ceil((64.f + (std::max)(Margin, 0.f)) / Step);
     if (!(Ticks < 64.f)) return -1;
     return (std::max)(Minimum, static_cast<int>(Ticks) - 1);
+}
+
+// r12.9.34 speed-adaptive full choke (Classic_Full_Choke 2, the default). Pooled logs, enemy shots at me by my state
+// and packet group length:
+//   air 600+ u/s, lag compensation broken: 1-4 choked 17.5% hit (1,193 shots), 5-7 16.3% (9,024), 8-12 22.2%
+//   (1,773), 13-17 39% (28), 18-21 24% (21);
+//   standing, intact: 1-4 30.4%, 5-7 42.4%, 13-17 19.5%, 18-21 18.8% (730); moving under 300: 18-21 lowest too.
+// Fast, every command past the break is a command the server shows me frozen on a spot a low-ping enemy hits directly
+// (his window is the group's duration minus his RTT); a group that ends at the break makes him extrapolate instead.
+// Slow, the break is out of reach and a long group is the anti-aim's best cover. So: a group whose break fits with room
+// (natural length + 3 <= Maximum) is a fast group (the 64-unit break rule, per-shooter extra, no repeated length);
+// any other group is a full-choke group (19-21 at Maximum 21). Classic_Mid_Choke's 3-6 slow caps are never used.
+inline bool Classic_Adaptive_Fast_Group(float Speed, float Interval, float Margin, int Maximum)
+{
+    const int Natural = Classic_Natural_Choked(Speed, Interval, Margin, 0);
+    return Natural >= 0 && Natural + 3 <= std::clamp(Maximum, 0, 21);
 }
 
 // The extra commands of a group about to start (Fakelag.hpp). Learned_Level: the faced shooter's level
@@ -584,6 +628,15 @@ inline int Classic_Group_Extra(const Classic_Group_Rhythm& Rhythm, float Speed, 
 // 12-05..08 sessions), pitch up all session: the pitch learner saw 7 of darkCEO's 39 standing shots (its windows mixed
 // speeds) and never switched. Whatever he has learned of the pitch I hold, a fixed pitch stays learned, so a standing
 // group draws it: 50/50 until he has hit my head, then 65% for the pitch the learner moved to.
+// r12.9.29: which groups draw their pitch. Standing was the only one; the 12-10 sessions (353 shots at me) put the next
+// largest exposure in the slow, lag-compensation-intact air/ground groups: 36 slow shots, 9 head hits (25%) against 6% for
+// the fast ones, with the pitch up on 31 of the 36 (the learner's fixed answer). Fast groups keep the learner: the pitch made
+// no difference there (Classic_Pitch_Evidence_Speed).
+inline bool Classic_Pitch_Draw_Applies(int Movement, bool Intact)
+{
+    return Movement == 0 || Intact;
+}
+
 inline bool Classic_Standing_Pitch_Draw(bool Seen_Head, bool Learned_Down, unsigned int Random_U32)
 {
     const float Prob_Down = !Seen_Head ? 0.5f : (Learned_Down ? 0.65f : 0.35f);

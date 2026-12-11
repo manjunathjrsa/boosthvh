@@ -10,25 +10,25 @@ import json
 import math
 from pathlib import Path
 
+if __package__:
+    from .diagnostic_geometry import validate_bone_matrix
+else:
+    from diagnostic_geometry import validate_bone_matrix
+
 
 def inspect(record):
     if record.get("kind") != "native-client-cache":
         raise ValueError("expected a native client cache capture")
     low, high, matrix = record["min"], record["max"], record["matrix"]
-    if len(low) != 3 or len(high) != 3 or len(matrix) != 12:
+    if len(low) != 3 or len(high) != 3:
         raise ValueError("invalid head OBB dimensions")
-    values = [*low, *high, *matrix, record["native_feet"],
+    validate_bone_matrix(matrix)
+    values = [*low, *high, record["native_feet"],
               record["processing_estimate"], record["observer_estimate"]]
     if not all(math.isfinite(value) for value in values):
         raise ValueError("nonfinite native head box")
-    if any(a > b for a, b in zip(low, high)):
-        raise ValueError("reversed native head bounds")
-    # Reject collapsed/invalid cached transforms rather than exporting a
-    # plausible-looking synthetic head box.
-    a, b, c, _, d, e, f, _, g, h, i, _ = matrix
-    determinant = a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g)
-    if not .9 <= abs(determinant) <= 1.1:
-        raise ValueError("nonrigid or invalid native bone matrix")
+    if any(a >= b for a, b in zip(low, high)):
+        raise ValueError("collapsed or reversed native head bounds")
     corners = []
     for point in itertools.product(*zip(low, high)):
         corners.append([sum(matrix[row * 4 + col] * point[col] for col in range(3))

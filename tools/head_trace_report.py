@@ -5,14 +5,20 @@ import json
 import math
 from pathlib import Path
 
+if __package__:
+    from .diagnostic_geometry import validate_bone_matrix
+else:
+    from diagnostic_geometry import validate_bone_matrix
+
 def key(row):return tuple(row[k] for k in ['run','session','serial','target','epoch','revision'])
 def first_hit(ray,boxes):
     if not math.isfinite(ray['range']) or ray['range']<=0:raise ValueError('invalid range')
     if len(ray['eye'])!=3 or len(ray['ray'])!=3 or not .999<=sum(v*v for v in ray['ray'])<=1.001:raise ValueError('invalid ray')
     nearest=None
     for box in boxes:
-        if len(box['matrix'])!=12 or len(box['min'])!=3 or len(box['max'])!=3:raise ValueError('invalid box shape')
-        if not all(math.isfinite(v) for v in [*box['matrix'],*box['min'],*box['max'],*ray['eye'],*ray['ray'],ray['range']]):raise ValueError('nonfinite')
+        if len(box['min'])!=3 or len(box['max'])!=3:raise ValueError('invalid box shape')
+        validate_bone_matrix(box['matrix'])
+        if not all(math.isfinite(v) for v in [*box['min'],*box['max'],*ray['eye'],*ray['ray'],ray['range']]):raise ValueError('nonfinite')
         enter,leave=0.,ray['range'];hit=True;m=box['matrix']
         for axis in range(3):
             if box['min'][axis]>=box['max'][axis]:raise ValueError('collapsed box')

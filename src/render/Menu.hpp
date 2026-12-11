@@ -139,6 +139,7 @@ Menu_Item_Structure Menu_Items[] =
     {3,L"Choke",nullptr,7,0,0,0,nullptr},
     {3,L"Minimum choked commands",&Interface_Minimum_Choked_Commands,1,0,21,1,nullptr},
     {3,L"Maximum choked commands",&Interface_Maximum_Choked_Commands,1,1,21,1,nullptr},
+    {3,L"Full choke (0 off, 1 always, 2 slow only)",&Interface_Classic_Full_Choke,1,0,2,1,nullptr},
     {3,L"Short choke when slow (<64u)",&Interface_Classic_Mid_Choke,0,0,1,1,nullptr},
     {3,L"Max extra choke past 64 (per shooter)",&Interface_Anti_Aim_Classic_Jitter,1,0,6,1,nullptr},
     {3,L"Diagnostics",nullptr,7,0,0,0,nullptr},
@@ -191,6 +192,7 @@ Menu_Item_Structure Menu_Items[] =
     {7,L"Adaptive circle strafe",&Interface_Circle_Strafe,0,0,1,1,nullptr},
     {7,L"Circle strafe key",&Interface_Circle_Strafe_Key,5,0,254,1,nullptr},
     {7,L"Circle turn variation",&Interface_Circle_Strafe_Variation,0,0,1,1,nullptr},
+    {7,L"Circle side flip per packet",&Interface_Circle_Strafe_Group_Flip,0,0,1,1,nullptr},
     {7,L"Statistics",nullptr,7,0,0,0,nullptr},
     {7,L"View statistics",nullptr,2,0,0,0,Get_Statistics},
     {7,L"Reset statistics",nullptr,2,0,0,0,Reset_Statistics}

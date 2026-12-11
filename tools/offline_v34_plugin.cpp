@@ -131,6 +131,49 @@ public:
     virtual int NetworkIDValidated(const char*,const char*){return 0;}
     virtual void OnQueryCvarValueFinished(int,void*,int,const char*,const char*){}
 } Plugin;
+// Diagnostic: records an access violation of the engine (module, offset and the return addresses on the stack) to
+// <V34_OFFLINE_OUTPUT>/fixture-crash.txt, so a startup crash of the isolated game can be placed
+static LONG CALLBACK Crash_Logger(EXCEPTION_POINTERS* info)
+{
+    if(info->ExceptionRecord->ExceptionCode!=EXCEPTION_ACCESS_VIOLATION)return EXCEPTION_CONTINUE_SEARCH;
+    char root[MAX_PATH]{},path[MAX_PATH]{};
+    if(!GetEnvironmentVariableA("V34_OFFLINE_OUTPUT",root,MAX_PATH))return EXCEPTION_CONTINUE_SEARCH;
+    std::snprintf(path,sizeof(path),"%s/fixture-crash.txt",root);FILE* file=nullptr;
+    if(fopen_s(&file,path,"a")||!file)return EXCEPTION_CONTINUE_SEARCH;
+    auto describe=[&](const void* address)
+    {
+        HMODULE module=nullptr;char name[MAX_PATH]="?";
+        if(GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,static_cast<LPCSTR>(address),&module))GetModuleFileNameA(module,name,MAX_PATH);
+        const char* base=std::strrchr(name,'\\');
+        std::fprintf(file,"  %p %s+%x\n",address,base?base+1:name,static_cast<unsigned>(reinterpret_cast<const char*>(address)-reinterpret_cast<const char*>(module)));
+    };
+    std::fprintf(file,"access violation: write %lu address %p\n",static_cast<unsigned long>(info->ExceptionRecord->ExceptionInformation[0]),
+        reinterpret_cast<void*>(info->ExceptionRecord->ExceptionInformation[1]));
+    describe(info->ExceptionRecord->ExceptionAddress);
+    const auto* stack=reinterpret_cast<const unsigned*>(info->ContextRecord->Esp);
+    int shown=0;
+    for(int slot=0;slot<512&&shown<24;++slot)
+    {
+        unsigned value=0;
+        if(!ReadProcessMemory(GetCurrentProcess(),stack+slot,&value,sizeof(value),nullptr))break;
+        MEMORY_BASIC_INFORMATION memory{};
+        if(VirtualQuery(reinterpret_cast<void*>(static_cast<uintptr_t>(value)),&memory,sizeof(memory))&&memory.State==MEM_COMMIT
+            &&(memory.Protect&(PAGE_EXECUTE|PAGE_EXECUTE_READ|PAGE_EXECUTE_READWRITE))&&memory.Type==MEM_IMAGE){describe(reinterpret_cast<void*>(static_cast<uintptr_t>(value)));++shown;}
+    }
+    std::fclose(file);
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+extern "C" BOOL WINAPI DllMain(HINSTANCE,DWORD reason,LPVOID)
+{
+    if(reason==DLL_PROCESS_ATTACH)
+    {
+        AddVectoredExceptionHandler(1,Crash_Logger);
+        char root[MAX_PATH]{},path[MAX_PATH]{};FILE* file=nullptr;
+        if(GetEnvironmentVariableA("V34_OFFLINE_OUTPUT",root,MAX_PATH)){std::snprintf(path,sizeof(path),"%s/fixture-crash.txt",root);
+            if(!fopen_s(&file,path,"a")&&file){std::fprintf(file,"attached to pid %lu\n",GetCurrentProcessId());std::fclose(file);}}
+    }
+    return TRUE;
+}
 extern "C" __declspec(dllexport) void* CreateInterface(const char* name,int* code)
 {
     Breadcrumb(name);

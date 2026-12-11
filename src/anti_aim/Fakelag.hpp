@@ -10,6 +10,10 @@
 
 float Local_Networked_Origin[3];
 
+// r12.9.33: why this command's packet goes out, for the FAKELAG SENDS log (Copy_Command.hpp): 0 unknown, 1 the group
+// reached its length, 2 a shot (Alternative / Hide_Shot), 3 the jump fix, 4 a double-tap burst, 5 the peek send
+__int32 Fakelag_Send_Reason;
+
 struct Fakelag_Structure
 {
 	__int8 Predicted_Send_Packet;
@@ -103,8 +107,19 @@ void Fakelag_Decide(void* Local_Player, float* Local_Origin, float* Local_Previo
 		static unsigned __int32 Rhythm_Groups, Rhythm_Repeats;
 		const auto* Classic_Clock = *(Global_Variables_Structure**)607726732;
 		const float Classic_Speed = __builtin_hypotf(Velocity[0], Velocity[1]);
+		// r12.9.33 (Anti_Aim_Classic.hpp Classic_Full_Choke_Target): long groups at every speed, no 64-unit send
+		// r12.9.34 (Anti_Aim_Classic.hpp Classic_Adaptive_Fast_Group): mode 2 decides at each group's start whether this
+		// group ends at the 64-unit break (fast) or is held near the maximum (slow, standing)
+		static bool Classic_Group_Fast = false;
+		const __int32 Classic_Full_Mode = Interface_Classic_Full_Choke.Integer;
+		if (Classic_Full_Mode != 2) Classic_Group_Fast = false;
+		else if (Choked_Commands == 0)
+			Classic_Group_Fast = Classic_Clock && Classic_Adaptive_Fast_Group(Classic_Speed, Classic_Clock->Interval_Per_Tick,
+				Classic_Break_Margin(Prediction_Origin_Margin(Classic_Clock->Real_Time)), Classic_Config_Max);
+		const bool Classic_Full = Classic_Full_Mode == 1 || (Classic_Full_Mode == 2 && !Classic_Group_Fast);
 
-		if (Choked_Commands == 0 || Classic_Group_Cap > Classic_Config_Max || Classic_Group_Cap < Classic_Minimum
+		if (Classic_Full || Classic_Full_Mode == 2) Classic_Group_Cap = Classic_Config_Max;
+		else if (Choked_Commands == 0 || Classic_Group_Cap > Classic_Config_Max || Classic_Group_Cap < Classic_Minimum
 			|| (Interface_Classic_Mid_Choke.Integer == 1 && Classic_Speed >= 480.f && Classic_Group_Cap < (std::min)(14, Classic_Config_Max)))
 		{
 			if (Interface_Classic_Mid_Choke.Integer == 1 && Classic_Config_Max > 0)
@@ -147,6 +162,8 @@ void Fakelag_Decide(void* Local_Player, float* Local_Origin, float* Local_Previo
 
 			Send_Packet = 1;
 
+			Fakelag_Send_Reason = 2;
+
 			Classic_Rhythm.Note_Send(Choked_Commands);
 
 			return;
@@ -158,8 +175,12 @@ void Fakelag_Decide(void* Local_Player, float* Local_Origin, float* Local_Previo
 		// (Anti_Aim_Classic.hpp). 0 is the old source's send on the first command past 64 units.
 
 		static __int32 Classic_Extra_Left;
+		static __int32 Classic_Full_Target = -1;
 
-		if (Choked_Commands == 0)
+		if (Classic_Full && (Choked_Commands == 0 || Classic_Full_Target < Classic_Minimum || Classic_Full_Target > Classic_Maximum))
+			Classic_Full_Target = Classic_Full_Choke_Target(Classic_Minimum, Classic_Maximum, Classic_Rhythm.Last, Choke_Random_U32());
+
+		if (Choked_Commands == 0 && !Classic_Full)
 		{
 			// r12.9.16: the faced shooter's learned level (Anti_Bruteforce.hpp), capped by Anti_Aim_Classic_Jitter.
 			// When moving fast in air/bhop (>= 305 u/s), add occasional 0..1 extra tick cycle jitter when enabled so
@@ -178,7 +199,8 @@ void Fakelag_Decide(void* Local_Player, float* Local_Origin, float* Local_Previo
 		// when the speed moved since Classic_Group_Extra drew this group's extra commands
 		const __int32 Classic_Avoid_Length = Classic_Speed >= 305.f && Interface_Anti_Aim_Classic_Jitter.Integer >= 1
 			&& Classic_Clock->Interval_Per_Tick > 0.f && Classic_Clock->Interval_Per_Tick <= 0.1f ? Classic_Rhythm.Last : -1;
-		if (Classic_Speed >= 305.f && Classic_Clock->Interval_Per_Tick > 0.f)
+		if (Classic_Full) Fakelag->Planned_Choke = Classic_Full_Target;
+		else if (Classic_Speed >= 305.f && Classic_Clock->Interval_Per_Tick > 0.f)
 		{
 			const int Break_Ticks = static_cast<int>(std::ceil((64.f + Classic_Margin) / (Classic_Speed * Classic_Clock->Interval_Per_Tick)));
 			int Planned = Break_Ticks + Classic_Extra_Left;
@@ -186,7 +208,9 @@ void Fakelag_Decide(void* Local_Player, float* Local_Origin, float* Local_Previo
 			Fakelag->Planned_Choke = std::clamp(Planned, Classic_Minimum, Classic_Maximum);
 		}
 
-		const Classic_Choke_Result Classic = Classic_Choke_Decide(Choked_Commands, Classic_Minimum, Classic_Maximum, Local_Previous_Origin, Local_Origin, Local_Networked_Origin, &Classic_Extra_Left, Classic_Margin, Classic_Avoid_Length);
+		const Classic_Choke_Result Classic = Classic_Full
+			? Classic_Full_Choke_Decide(Choked_Commands, Classic_Full_Target, Local_Origin, Local_Networked_Origin)
+			: Classic_Choke_Decide(Choked_Commands, Classic_Minimum, Classic_Maximum, Local_Previous_Origin, Local_Origin, Local_Networked_Origin, &Classic_Extra_Left, Classic_Margin, Classic_Avoid_Length);
 
 		{
 			static unsigned __int32 Break_Sends, Cap_Sends;
@@ -227,6 +251,7 @@ void Fakelag_Decide(void* Local_Player, float* Local_Origin, float* Local_Previo
 		}
 
 		Send_Packet = (Classic.Send || Peek_Reset) ? 1 : 0;
+		Fakelag_Send_Reason = Classic.Send ? 1 : Peek_Reset ? 5 : 0;
 
 		if (Send_Packet != 0)
 		{

@@ -346,7 +346,9 @@ void Flush_Shots_At_Me()
                 }
             }
             const bool Side_Learned = Interface_Anti_Aim_Classic.Integer == 1 && Classic_Epoch && Classic.Side_Known && !Classic_Global_Defense_Enabled();
-            const bool Pitch_Learned = Interface_Anti_Aim_Classic.Integer == 1 && Classic_Epoch && Classic.Pitch_Known
+            const int Pitch_Evidence = Classic_Epoch ? Classic_Pitch_Evidence(Classic, Shot->Packet_Known, Shot->Packet_Context,
+                Defense_Configuration_State.Epoch) : -1;
+            const bool Pitch_Learned = Interface_Anti_Aim_Classic.Integer == 1 && Classic_Epoch && Pitch_Evidence >= 0
                 && Interface_Classic_Fake_Up.Integer == 1 && Interface_Classic_Pitch_Learner.Integer == 1 && !Classic_Global_Defense_Enabled();
             // r12.9.12: Classic_Pitch_Defense is retired (Anti_Bruteforce.hpp); its learner no longer observes
 			if (Side_Learned)
@@ -374,7 +376,7 @@ void Flush_Shots_At_Me()
 
 			if (Pitch_Learned)
 			{
-				const bool Pitch_Was_Down = Classic.Pitch_Down != 0;
+				const bool Pitch_Was_Down = Pitch_Evidence != 0;
 
 				const bool Pitch_Head = Shot->Hurt == 1 && Shot->Head;
 
@@ -403,7 +405,7 @@ void Flush_Shots_At_Me()
                     Enemy, Classic_Defense_Cohort_Name(Cohort), Defense_Configuration_State.Epoch, Classic.Configuration,
                     (Classic.End - Classic.Start) * 1000.f, Classic.Coverage,
                     Side_Learned ? (Classic.Side > 0.f ? "+1" : "-1") : "unknown/mixed",
-                    Pitch_Learned ? (Classic.Pitch_Down ? "down" : "up") : "unknown/mixed",
+                    Pitch_Learned ? (Pitch_Evidence != 0 ? "down" : "up") : "unknown/mixed",
                     Row.Observations, Row.Hurts, Row.Heads, Row.Deaths, static_cast<unsigned long long>(Row.Damage),
                     Row.Side_Learned, Row.Pitch_Learned);
             }
