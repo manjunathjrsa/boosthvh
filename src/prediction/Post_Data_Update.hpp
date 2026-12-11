@@ -377,8 +377,11 @@ void Prediction_Check_On_Update(__int32 Number, float Simulation_Time, const flo
 
 		// Learn timing bias along the motion path whenever packet count matched (both distribution and rhythm).
 		if (Check->Real_Domain == 0 && Check->Packets == Check->Predicted_Packets && Check->Predicted_Packets > 0 && Check->Predicted_Packets <= 12)
+		{
 			Players_Data[Number].Prediction_Lead_Calibration.Observe(Along, Side, Check->Speed,
                 Check->Interval, Check->Applied_Correction);
+			Prediction_Global_Lead_Calibration().Observe(Along, Side, Check->Speed, Check->Interval, Check->Applied_Correction);
+		}
 
 		// Where my bullet passed his real spot: the point of the ray closest (across) to the vertical line through his real
 		// feet, how far from that line and how high above his feet, next to the head height it was aimed at.

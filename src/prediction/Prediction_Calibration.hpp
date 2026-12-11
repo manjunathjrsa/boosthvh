@@ -81,3 +81,39 @@ struct Prediction_Calibration
             ? std::clamp(Bias_Ticks, -3.5f, 3.5f) : 0.f;
     }
 };
+
+// r12.9.34: the lead bias shared by every enemy, used until an enemy's own calibration is ready. A per-enemy one needs 3
+// graded checks with the packet count right, and resets when he dies, so in practice it was almost never applied
+// (12-11 log: 549 of ~640 shots at "0 samples"). Yet the logs agree on the sign: his real feet were behind my forecast
+// along his motion, median 17 units with the count right (1,383 checks in 13 logs) and 22 graded by arrival; the
+// per-enemy calibrations that did converge learned -1.0 to -1.5 ticks. Starts at -1.5 ticks with the weight of four
+// samples and keeps learning from every enemy's graded checks.
+inline Prediction_Calibration Prediction_Global_Lead_Prior()
+{
+    Prediction_Calibration prior;
+    prior.Bias_Ticks = -1.5f;
+    prior.Error_Ticks = 1.f;
+    prior.Samples = 4;
+    return prior;
+}
+
+inline Prediction_Calibration& Prediction_Global_Lead_Calibration()
+{
+    static Prediction_Calibration global = Prediction_Global_Lead_Prior();
+    return global;
+}
+
+inline float Prediction_Lead_Ticks(const Prediction_Calibration& own)
+{
+    return own.Samples >= 3 && own.Error_Ticks <= 2.5f ? own.Applied_Ticks()
+        : Prediction_Global_Lead_Calibration().Applied_Ticks();
+}
+
+// The whole-tick shift the rhythm forecast (Aimbot.hpp) takes from a calibration: a lead of Proposed ticks moves by the
+// rounded bias, never under one tick (0 stays 0: no packet expected)
+inline int Prediction_Rhythm_Shifted(int proposed, float calibration_ticks)
+{
+    if (proposed <= 0 || !Prediction_Calibration_Finite(calibration_ticks)) return proposed;
+    const int shift = static_cast<int>(std::lround(std::clamp(calibration_ticks, -3.5f, 3.5f)));
+    return (std::max)(1, proposed + shift);
+}

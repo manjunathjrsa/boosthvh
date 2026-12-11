@@ -1071,7 +1071,8 @@ void Aimbot_Scan_And_Fire(Command_Structure* Command, void* Local_Player, void* 
 
 	float Temporal_Speed = __builtin_sqrtf(Speed * Speed + Candidate_Data->Update_Velocity[2] * Candidate_Data->Update_Velocity[2]);
 
-	float Lead_Calibration_Ticks = Candidate_Data->Prediction_Lead_Calibration.Applied_Ticks();
+	// r12.9.34: the shared lead bias until his own calibration is ready (Prediction_Calibration.hpp)
+	float Lead_Calibration_Ticks = Prediction_Lead_Ticks(Candidate_Data->Prediction_Lead_Calibration);
 
 	constexpr __int8 Lead_Head = 1;
 
@@ -1275,6 +1276,7 @@ void Aimbot_Scan_And_Fire(Command_Structure* Command, void* Local_Player, void* 
 
 			// r12.9.19 rhythm lead (Boost_Combat_Policy::Rhythm_Lead_Ticks): the tick aimed at, -1 = not used
 			__int32 Rhythm_Tick = -1;
+			float Rhythm_Applied_Shift = 0.f; // r12.9.34: the calibration ticks the rhythm forecast applied
 			float Rhythm_Phase_Logged = -1.f;
 			float Steady_Change_Logged = -1.f;
 
@@ -1508,7 +1510,12 @@ void Aimbot_Scan_And_Fire(Command_Structure* Command, void* Local_Player, void* 
 
 				Rhythm_Group = Boost_Combat_Policy::Rhythm_Movement_Group_Ticks(Candidate_Data->Cycle_History, Candidate_Data->Cycle_History_Count);
 
-				const __int32 Rhythm_Proposed = Boost_Combat_Policy::Rhythm_Lead_Ticks(Elapsed_Ticks, Rhythm_Group);
+				// r12.9.34: the rhythm forecast takes the lead calibration too (whole ticks); it never did, and 12-11 it ran
+				// 19 ticks where his last packet before my shot had left him after 16 (Prediction_Rhythm_Shifted)
+				const __int32 Rhythm_Unshifted = Boost_Combat_Policy::Rhythm_Lead_Ticks(Elapsed_Ticks, Rhythm_Group);
+				const __int32 Rhythm_Proposed = Pose_Model_Active ? Rhythm_Unshifted
+					: (std::min)(Elapsed_Ticks, Prediction_Rhythm_Shifted(Rhythm_Unshifted, Lead_Calibration_Ticks));
+				Rhythm_Applied_Shift = static_cast<float>(Rhythm_Proposed - Rhythm_Unshifted);
 
 				__int32 Peak_Tick = 0;
 				for (int Tick = 1; Tick <= Elapsed_Ticks; ++Tick)
@@ -1872,7 +1879,7 @@ void Aimbot_Scan_And_Fire(Command_Structure* Command, void* Local_Player, void* 
             const float Check_Phase = Turn * Lead;
             float Check_Velocity[3] = {Start_Velocity[0]*std::cos(Check_Phase)-Start_Velocity[1]*std::sin(Check_Phase),
                 Start_Velocity[0]*std::sin(Check_Phase)+Start_Velocity[1]*std::cos(Check_Phase), Start_Velocity[2]};
-			Prediction_Check_Add(Candidate_Number, Candidate_Data->Update_Simulation_Time, Candidate_Data->Update_Origin, Feet, Check_Velocity, Phase.Cycles, Cycle, Combat_Current_Timing.Execution_Time, Global_Variables->Real_Time, Eye_Position, Direction, Aim_Point[2] - Render_Origin[2], (Rhythm_Tick >= 0 && !Pose_Model_Active) ? 0.f : (Distribution == 1 || Phase.Cycles != 0) ? Lead_Calibration_Ticks : 0.f, Recorded_Shot->Serial, Rhythm_Tick >= 0);
+			Prediction_Check_Add(Candidate_Number, Candidate_Data->Update_Simulation_Time, Candidate_Data->Update_Origin, Feet, Check_Velocity, Phase.Cycles, Cycle, Combat_Current_Timing.Execution_Time, Global_Variables->Real_Time, Eye_Position, Direction, Aim_Point[2] - Render_Origin[2], (Rhythm_Tick >= 0 && !Pose_Model_Active) ? Rhythm_Applied_Shift : (Distribution == 1 || Phase.Cycles != 0) ? Lead_Calibration_Ticks : 0.f, Recorded_Shot->Serial, Rhythm_Tick >= 0);
 
 			// What the prediction assumed, next to the MY SHOT line, so the next log can tell timing
 			// errors from path errors
