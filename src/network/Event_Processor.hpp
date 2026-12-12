@@ -1,3 +1,4 @@
+#include "../anti_aim/Defense_Sampling.hpp"
 extern __int8 Circle_Strafe_Was_Down;
 float Shot_Time;
 void Prediction_Check_Reset(int Number);
@@ -191,10 +192,20 @@ struct Shot_At_Me_Structure
 };
 
 Shot_At_Me_Structure Shots_At_Me[65];
+Defense_Fire_Timeline Incoming_Fire[65];
+struct Incoming_Impact
+{
+    float Time = -1.f, Position[3]{};
+    unsigned Generation = 0;
+};
+Incoming_Impact Incoming_Impacts[65][8];
+unsigned Incoming_Impact_Count[65]{};
+
 
 void Event_Reset_Incoming_Shot(int Number)
 {
-    if (Number > 0 && Number < 65) Shots_At_Me[Number] = {};
+    if (Number > 0 && Number < 65)
+    { Shots_At_Me[Number] = {}; Incoming_Fire[Number].Reset(); Incoming_Impact_Count[Number] = 0; }
     Anti_Aim_Classic_Sides.Reset(Number);
     Anti_Aim_Classic_Reset_Shooter_Side(Number);
     Anti_Aim_Classic_Pitches.Reset(Number);
@@ -203,7 +214,7 @@ void Event_Reset_Incoming_Shot(int Number)
     Fake_Clone_State.Reset_Enemy(Number);
 }
 
-void Note_Shot_At_Me(__int32 Enemy, __int8 Hurt, float Distance, bool Head = false, int Damage = 0, bool Fatal = false)
+void Note_Shot_At_Me(__int32 Enemy, __int8 Hurt, float Distance, bool Head = false, int Damage = 0, bool Fatal = false, float Feedback_Time = -1.f)
 {
     V7_Last_Incoming = (*(Global_Variables_Structure**)607726732)->Real_Time;
     if (Enemy <= 0 || Enemy >= 65) return;
@@ -217,7 +228,8 @@ void Note_Shot_At_Me(__int32 Enemy, __int8 Hurt, float Distance, bool Head = fal
 		Shot->Hurt = 0;
 
 		Shot->Distance = Distance;
-        Shot->Feedback_Time = Statistics_Anti_Aim_Lag();
+        Shot->Feedback_Time = Prediction_Time_Finite(Feedback_Time) && Feedback_Time >= 0.f && Feedback_Time <= V7_Last_Incoming
+            ? Feedback_Time : Statistics_Anti_Aim_Lag();
         Shot->Packet_Known = Defense_Packet_History.Find(Shot->Feedback_Time, Shot->Packet_Context, .25f);
         Shot->Side_Feedback.Capture(Defense_Packet_History, Shot->Feedback_Time, Defense_Configuration_State.Epoch);
         // Preserve the existing timestamp estimate; widen its uncertainty by
@@ -241,8 +253,36 @@ void Note_Shot_At_Me(__int32 Enemy, __int8 Hurt, float Distance, bool Head = fal
 	}
 }
 
+// Events in one packet may arrive in either order. Classify only after collecting
+// its fire and impact events; missing/overlapping associations remain unknown.
+void Flush_Incoming_Impacts()
+{
+    const float now = (*(Global_Variables_Structure**)607726732)->Real_Time;
+    for (int enemy = 1; enemy < 65; ++enemy)
+    {
+        unsigned kept = 0;
+        for (unsigned i = 0; i < Incoming_Impact_Count[enemy]; ++i)
+        {
+            const auto impact = Incoming_Impacts[enemy][i];
+            if (impact.Generation != V7_Combat_Generation[enemy] || now < impact.Time || now - impact.Time > .12f) continue;
+            Defense_Fire_Timeline::Entry fire;
+            if (!Incoming_Fire[enemy].Match(impact.Time, impact.Generation, fire))
+            { Incoming_Impacts[enemy][kept++] = impact; continue; }
+            float variation = V7_Network.Valid ? V7_Network.Jitter : 0.f;
+            if (!Prediction_Time_Finite(variation)) variation = 0.f;
+            const float uncertainty = std::clamp(.04f + 2.f * variation, .04f, .15f);
+            float end[3] = {impact.Position[0], impact.Position[1], impact.Position[2]};
+            const float distance = Anti_Bruteforce_Bullet_Distance(now, fire.Eye, end, fire.Feedback, uncertainty);
+            if (Prediction_Time_Finite(distance) && distance <= Interface_Anti_Bruteforce_Distance.Floating_Point)
+                Note_Shot_At_Me(enemy, 0, distance, false, 0, false, fire.Feedback);
+        }
+        Incoming_Impact_Count[enemy] = kept;
+    }
+}
+
 void Flush_Shots_At_Me()
 {
+    Flush_Incoming_Impacts();
 	__int8 Any_Shot = 0;
 
 	__int8 Any_Hurt = 0;
@@ -634,6 +674,7 @@ void Event_Processor_Handle(void* Event)
 							for (auto& Wait : Combat_Waits) Wait.Reset();
 							Break_Lag_History.Reset();
                             Defense_Packet_History.Reset();
+                            for (int i = 1; i < 65; ++i) { Incoming_Fire[i].Reset(); Incoming_Impact_Count[i] = 0; }
                             Defense_Submissions.Reset();
     Defense_Animation.Reset(); Defense_Packets.Reset(); AA_Model.Reset();
                             V7_Shift.Reset(false);
@@ -973,12 +1014,17 @@ void Event_Processor_Handle(void* Event)
 							Visuals_Add_Bullet_Tracer(Shooter_Eye, Impact, 0);
 						}
 
-						float Distance = Anti_Bruteforce_Bullet_Distance((*(Global_Variables_Structure**)607726732)->Real_Time, Shooter_Eye, Impact);
-
-						if (Distance <= Interface_Anti_Bruteforce_Distance.Floating_Point)
-						{
-							Note_Shot_At_Me(Shooter_Number, 0, Distance);
-						}
+                        if (Defense_Vector_Valid(Impact))
+                        {
+                            auto& count = Incoming_Impact_Count[Shooter_Number];
+                            if (count < 8)
+                            {
+                                auto& pending = Incoming_Impacts[Shooter_Number][count++];
+                                pending.Time = (*(Global_Variables_Structure**)607726732)->Real_Time;
+                                pending.Generation = V7_Combat_Generation[Shooter_Number];
+                                for (int axis = 0; axis < 3; ++axis) pending.Position[axis] = Impact[axis];
+                            }
+                        }
 					}
 				}
 
@@ -1014,6 +1060,15 @@ void Event_Processor_Handle(void* Event)
 					if (Shooter_Number > 0 && Shooter_Number < 65)
 					{
 						Players_Data[Shooter_Number].Fire_Real_Time = (*(Global_Variables_Structure**)607726732)->Real_Time;
+                        void* shooter = *(void**)((unsigned)607973860 + ((Shooter_Number - 4097) << 4));
+                        if (shooter)
+                        {
+                            float eye[3]{};
+                            using Eye_Type = void(__thiscall*)(void*, float*);
+                            Eye_Type(604058320)(shooter, eye);
+                            Incoming_Fire[Shooter_Number].Note(Players_Data[Shooter_Number].Fire_Real_Time,
+                                Statistics_Anti_Aim_Lag(), eye, V7_Combat_Generation[Shooter_Number]);
+                        }
 					}
 				}
 			}

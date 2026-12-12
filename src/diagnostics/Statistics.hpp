@@ -201,8 +201,8 @@ struct Statistics_Shot_Structure
 
 	__int8 My_Air;
 
-	// A manual shot was fired while this shot's result was unknown: its bullet_impact / player_hurt events can't be
-	// told apart from this one's, so the shot is logged as UNKNOWN and left out of every counter
+	// Manual fire or an unmatched impact made attribution uncertain: retain the events for reporting,
+	// but log UNKNOWN and exclude the shot from feedback and counters
 	__int8 Ambiguous;
 
 	// Bruteforce index of the resolver angle this shot used (-1: none). When its head hit arrives the resolver goes
@@ -1235,7 +1235,7 @@ void Statistics_Format_My_State(char* Text, __int32 Size)
 
 		if (Age >= 0.f && Age <= 1.5f)
 		{
-			snprintf(Text, Size, "%s, state %.0f ms before death", Statistics_Alive_State_Text, Age * 1000.f);
+			snprintf(Text, Size, "%s, cached sample age %.0f ms", Statistics_Alive_State_Text, Age * 1000.f);
 
 			return;
 		}
@@ -1480,7 +1480,7 @@ void Statistics_Finalize_Shot()
 
 		Statistics_Get_Name(Statistics_Shot.Target, Ambiguous_Name);
 
-		Statistics_Log("MY SHOT    -> %s (#%d) | aim %s | UNKNOWN (manual shot fired before the result arrived, not counted)", Ambiguous_Name, Statistics_Shot.Target, Statistics_Shot.Body == 1 ? "BODY" : "head");
+		Statistics_Log("MY SHOT    -> %s (#%d) | aim %s | UNKNOWN (ambiguous event attribution, not counted)", Ambiguous_Name, Statistics_Shot.Target, Statistics_Shot.Body == 1 ? "BODY" : "head");
 
 		return;
 	}
@@ -1489,8 +1489,8 @@ void Statistics_Finalize_Shot()
 	// marked them serialized) are evidence about the server's clock: one that never left the client says nothing
 	// about the margin. The margin still never goes under Statistics_Fire_Margin_Floor (1).
 
-	// No feedback and I was killed after firing it: the server most likely never ran it (I was already dead there).
-	// Not the server's clock either, so the margin learner leaves it out.
+	// Death receipt after firing does not establish server execution order.
+	// Keep no-feedback shots in this window out of clock learning.
 
 	__int8 No_Feedback = Statistics_Shot.Impact == 0 && Statistics_Shot.Damage == 0;
 
@@ -1535,10 +1535,9 @@ void Statistics_Finalize_Shot()
 
 			// Prediction, stale-record and penetration failures say nothing about his real feet yaw. Previously these
 			// poisoned the resolver table and made a good angle look bad.
-			// r7: extrapolated shots only carry an angle with Resolver_Extrapolated 1; they count when they hit him
-			// (head: the angle was right; body from a head aim: it wasn't), never on a plain miss.
+			// Extrapolated shots only confirm yaw on a registered head hit; body contact cannot isolate yaw.
 			__int8 Resolver_Relevant = Statistics_Shot.Extrapolated == 1
-				? Boost_Combat_Policy::Resolver_Extrapolated_Relevant(Statistics_Shot.Body != 0, Statistics_Shot.Damage != 0)
+				? Boost_Combat_Policy::Resolver_Extrapolated_Relevant(Statistics_Shot.Body != 0, Statistics_Shot.Damage != 0, Head_Hit != 0)
 				: Boost_Combat_Policy::Resolver_Feedback_Relevant(
 					Statistics_Shot.Body != 0, Head_Hit != 0, Miss_Reason, Statistics_Shot.Record_Path != 0,
 					Statistics_Shot.Safe_Covered, Statistics_Shot.Safe_Total);
@@ -1592,7 +1591,7 @@ void Statistics_Finalize_Shot()
 
 			if (Died_Before_Run == 1)
 			{
-				snprintf(Result, sizeof(Result), "UNKNOWN (I died before the server ran it; command serialized %d)", Statistics_Shot.Serialized);
+				snprintf(Result, sizeof(Result), "UNKNOWN (no matched feedback; death received at/after fire; command serialized %d)", Statistics_Shot.Serialized);
 			}
 			else
 			{
@@ -2407,6 +2406,10 @@ void Statistics_On_Local_Impact(float* Point)
 		return;
 	}
 
+	// An unmatched impact breaks the previous impact/hurt association, even in the same frame.
+	Statistics_Last_Event_Serial = 0;
+	Statistics_Last_Event_Real_Time = Now;
+
 	if (Statistics_Pending_Count() != 0)
 	{
 		Statistics_Unmatched_Impacts += 1;
@@ -2467,6 +2470,9 @@ Statistics_Shot_Structure* Statistics_On_Local_Hurt(__int32 Victim, __int32 Hitg
 		Shot->Event_Real_Time = Now;
 	}
 
+	// Keep fallback damage reportable, but never promote it back to verified feedback.
+	Shot->Ambiguous |= Statistics_Last_Event_Real_Time == Now && Statistics_Last_Event_Serial == 0;
+
 	Shot->Hitgroup = Hitgroup;
 
 	Shot->Head |= Hitgroup == 1;
@@ -2475,11 +2481,15 @@ Statistics_Shot_Structure* Statistics_On_Local_Hurt(__int32 Victim, __int32 Hitg
 
 	Shot->Impact = 1;
 
-	Statistics_Last_Event_Serial = Shot->Serial;
+	// Only a new matched impact or frame may clear unmatched-impact provenance.
+	if (Statistics_Last_Event_Real_Time != Now || Statistics_Last_Event_Serial != 0)
+	{
+		Statistics_Last_Event_Serial = Shot->Serial;
 
-	Statistics_Last_Event_Real_Time = Now;
+		Statistics_Last_Event_Real_Time = Now;
+	}
 
-	return Shot;
+	return Shot->Ambiguous == 0 ? Shot : nullptr;
 }
 
 // A death follows the hurt that caused it
@@ -2515,7 +2525,7 @@ Statistics_Shot_Structure* Statistics_On_Local_Kill(__int32 Victim)
 		Shot->Killed = 1;
 	}
 
-	return Shot;
+	return Shot != nullptr && Shot->Ambiguous == 0 ? Shot : nullptr;
 }
 
 // Enemy shots at me (tracked per Anti_Bruteforce angle): only bullets that passed near my head or hurt me,
@@ -2638,7 +2648,7 @@ void Statistics_On_Shot_At_Me(__int32 Enemy, __int8 Hurt, float Distance)
 
 	Statistics_Format_Speed_Before(Speed_Text, sizeof(Speed_Text));
 
-	Statistics_Log("SHOT AT ME -> %s (#%d) | %s | my anti-aim angle when he fired %s | %s%s", Name, Enemy, Result_Text, Angle_Text, State_Text, Speed_Text);
+	Statistics_Log("SHOT AT ME -> %s (#%d) | %s | legacy arm estimate %s | %s%s", Name, Enemy, Result_Text, Angle_Text, State_Text, Speed_Text);
 }
 
 void Statistics_On_Hurt_By(__int32 Enemy, __int32 Hitgroup, __int32 Damage)
@@ -2679,7 +2689,7 @@ void Statistics_On_Hurt_By(__int32 Enemy, __int32 Hitgroup, __int32 Damage)
 
 	Statistics_Format_Speed_Before(Speed_Text, sizeof(Speed_Text));
 
-	Statistics_Log("HURT BY    -> %s (#%d) | my anti-aim angle when he fired %s | %s, %d dmg | %s%s", Name, Enemy, Angle_Text, Statistics_Hitgroup_Name(Hitgroup), Damage, State_Text, Speed_Text);
+	Statistics_Log("HURT BY    -> %s (#%d) | legacy arm estimate %s | %s, %d dmg | %s%s", Name, Enemy, Angle_Text, Statistics_Hitgroup_Name(Hitgroup), Damage, State_Text, Speed_Text);
 }
 
 void Statistics_On_Killed_By(__int32 Enemy, __int8 Headshot)
@@ -2696,7 +2706,7 @@ void Statistics_On_Killed_By(__int32 Enemy, __int8 Headshot)
 
 	Statistics_Format_Angle(Angle_Text, sizeof(Angle_Text), Statistics_Last_Hurt_Has_Angle, Statistics_Last_Hurt_Angle);
 
-	Statistics_Log("KILLED BY  -> %s (#%d) | my anti-aim angle when he fired %s | %s", Name, Enemy, Angle_Text, Headshot == 1 ? "headshot" : "body");
+	Statistics_Log("KILLED BY  -> %s (#%d) | legacy arm estimate %s | %s", Name, Enemy, Angle_Text, Headshot == 1 ? "headshot" : "body");
 }
 
 // Performance: how long the cheat's own work takes, and the game's frame rate.
@@ -3045,7 +3055,7 @@ void Get_Statistics()
 		}
 	}
 
-	Statistics_Print("Anti-aim (enemy shots that passed near me or hit me, per Anti_Bruteforce angle)");
+	Statistics_Print("Anti-aim (enemy shots that passed near me or hit me, per legacy arm estimate)");
 
 	Statistics_Print("              state  angle  fired   hurt   head deaths  hurt%%  head%%");
 

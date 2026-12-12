@@ -292,8 +292,7 @@ Interface_Structure Interface_Circle_Strafe_Key;
 
 Interface_Structure Interface_Circle_Strafe_Variation;
 
-// r12.9.34: at each new packet group, fast in the air, the circle strafe's preferred turn side is redrawn (Strafe.hpp),
-// so the path an enemy sees one packet at a time is no steady circle he can extrapolate
+// Legacy config keys retained for saved configs; turn search does not use random modulation.
 Interface_Structure Interface_Circle_Strafe_Group_Flip;
 
 Interface_Structure Interface_Target_On_Simulation;
@@ -562,8 +561,8 @@ void Implement_Extended_Interface()
 
 	Create_Interface(Pointer_Name(Interface_Circle_Strafe_Key), (char*)"67", nullptr);
 
-	Create_Interface(Pointer_Name(Interface_Circle_Strafe_Variation), (char*)"1", nullptr);
-	Create_Interface(Pointer_Name(Interface_Circle_Strafe_Group_Flip), (char*)"1", nullptr);
+	Create_Interface(Pointer_Name(Interface_Circle_Strafe_Variation), (char*)"0", nullptr);
+	Create_Interface(Pointer_Name(Interface_Circle_Strafe_Group_Flip), (char*)"0", nullptr);
 
 	Create_Interface(Pointer_Name(Interface_Target_On_Simulation), (char*)"3", nullptr);
 
@@ -573,15 +572,14 @@ void Implement_Extended_Interface()
 
 	Create_Interface(Pointer_Name(Interface_Anti_Aim_Multi), (char*)"1", nullptr);
 
-	// Twenty-third round: off by default. While it held a side, enemies hit my head 13 times in 119 shots (10.9%)
-	// against 29 in 326 (8.9%) without, in the same sessions; it changes the eye yaw they can see, not the hidden side
+	// Shared penetration-aware cover sampling is enabled with the predictive-defense default profile.
 
 	Create_Interface(Pointer_Name(Interface_Freestanding), (char*)"0", nullptr);
 
 	Create_Interface(Pointer_Name(Interface_Anti_Aim_Learn), (char*)"1", nullptr);
     Create_Interface(Pointer_Name(Interface_Anti_Aim_Side_Learn), (char*)"1", nullptr);
     Create_Interface(Pointer_Name(Interface_Defense_Controller), (char*)"1", nullptr);
-    // 0 by default so normal Classic Segregation AA (2.8% baseline) + smooth bhop runs without observer solver overhead.
+    // Separate native/observer solver stays off; Predictive defense uses Defense_Controller.
     Create_Interface(Pointer_Name(Interface_AA_Model_Mode), (char*)"0", nullptr);
     Create_Interface(Pointer_Name(Interface_AA_Model_Air_Mode), (char*)"0", nullptr);
     Create_Interface(Pointer_Name(Interface_AA_Model_Probe), (char*)"0", nullptr);
@@ -589,8 +587,8 @@ void Implement_Extended_Interface()
     Create_Interface(Pointer_Name(Interface_Opponent_Capture_Name), (char*)"Maxpro,Night1717,darkniger,Kaise", nullptr);
     Create_Interface(Pointer_Name(Interface_Extrapolate_Recent_Curve), (char*)"1", nullptr);
 
-	// 1: Proven Segregation classic base + Fake Clone dual-pitch/side anti-lock and Classic_Mid_Choke (smooth bhop).
-	Create_Interface(Pointer_Name(Interface_Anti_Aim_Classic), (char*)"1", nullptr);
+	// Predictive defense is the default; Classic AA remains available as an alternate profile.
+	Create_Interface(Pointer_Name(Interface_Anti_Aim_Classic), (char*)"1", nullptr); // r12.9.35: the only anti-aim (Copy_Command.hpp)
 
 	// r6: against [T-B] Gamer CSS v34 the r5 classic anti-aim took 14 hits in 25 shots, 10 in the head, and after his
 	// resolver found the fixed offsets he hit 6 of his last 7 shots, all headshot kills. 1 mirrors the offsets
@@ -698,7 +696,7 @@ void Implement_Extended_Interface()
 
 	Create_Interface(Pointer_Name(Interface_Pitch_Arm_Decay), (char*)"1", nullptr);
 
-	Create_Interface(Pointer_Name(Interface_Classic_Peek_Send), (char*)"0", nullptr);
+	Create_Interface(Pointer_Name(Interface_Classic_Peek_Send), (char*)"0", nullptr); // r12.9.35: unused, classic has one packet policy
 
 	// r12.3: Гитлер Капут! (3 Dec 16:47) fired 37 shots at me, I fired 2: his simulation time sat on a whole second
 	// (14387.000 with the server at 14387.41) while 812 of his updates moved him, so every scan found no record and no

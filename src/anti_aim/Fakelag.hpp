@@ -21,55 +21,25 @@ struct Fakelag_Structure
 	__int8 Hide_Shot_Active;
     int Planned_Choke = 0;
     bool Controlled = false;
+    Classic_Send_Cause Classic_Cause = Classic_No_Send;
+    float Classic_Break_Distance = 0.f;
+    float Classic_Break_Margin = 0.f;
+    int Classic_Maximum = 0;
+    bool Classic_Fast_Send = false;
+    bool Classic_Repeated = false;
 
 	// Local_Networked_Origin before this command: Hide_Shot puts it back when it turns a send into a choke
 
 	float Previous_Networked_Origin[3];
 };
 
-// Peek-aware budget reset: when moving fast behind wall cover and choked >= 4 ticks, check whether 3 ticks ahead
-// enters the nearest threat's line of sight so we send once in cover and enter the peek with a fresh choke budget.
-inline bool Fakelag_Peek_Trigger(void* Local_Player, const float* Local_Origin, const float* Velocity, float Interval)
+// Same visibility/forecast policy as the non-Classic cover path.
+inline bool Fakelag_Peek_Trigger(void* local, const float* origin, const float* velocity, float interval)
 {
-	if (!Local_Player || !Local_Origin || !Velocity || Interval <= 0.f || Interface_Cover_Lag.Integer == 0) return false;
-	if (__builtin_hypotf(Velocity[0], Velocity[1]) < 130.f) return false;
-	auto* Globals = *(Global_Variables_Structure**)607726732;
-	if (!Globals) return false;
-
-	void* Nearest = nullptr;
-	float Best_Dist_Sq = 1e30f;
-	const __int32 Local_Team = *(__int32*)((unsigned __int32)Local_Player + 144);
-	for (__int32 Num = 1; Num <= Globals->Maximum_Clients && Num < 65; ++Num)
-	{
-		if (Players_Data[Num].Priority == -1) continue;
-		void* Enemy = *(void**)((unsigned __int32)607973860 + ((Num - 4097) << 4));
-		if (!Enemy || Enemy == Local_Player || *(__int8*)((unsigned __int32)Enemy + 135) != 0
-			|| *(__int8*)((unsigned __int32)Enemy + 320) != 0
-			|| *(__int32*)((unsigned __int32)Enemy + 144) == Local_Team) continue;
-		const float* E_Org = (const float*)((unsigned __int32)Enemy + 668);
-		const float Dx = E_Org[0] - Local_Origin[0], Dy = E_Org[1] - Local_Origin[1], Dz = E_Org[2] - Local_Origin[2];
-		const float D2 = Dx * Dx + Dy * Dy + Dz * Dz;
-		if (D2 < Best_Dist_Sq) { Best_Dist_Sq = D2; Nearest = Enemy; }
-	}
-	if (!Nearest) return false;
-
-	const float* Enemy_Org = (const float*)((unsigned __int32)Nearest + 668);
-	float Enemy_Eye[3] = { Enemy_Org[0], Enemy_Org[1], Enemy_Org[2] + 64.f };
-	const float Head_Z = (*(__int32*)((unsigned __int32)Local_Player + 692) & 2) ? 46.f : 64.f;
-	float Now_Head[3] = { Local_Origin[0], Local_Origin[1], Local_Origin[2] + Head_Z };
-	Autowall_Trace_Structure Trace_Now;
-	Autowall_Trace_Line_World(Enemy_Eye, Now_Head, &Trace_Now);
-	if (Trace_Now.Fraction >= 0.98f) return false;
-
-	const float Ahead_Time = Interval * 3.f;
-	float Ahead_Head[3] = {
-		Local_Origin[0] + Velocity[0] * Ahead_Time,
-		Local_Origin[1] + Velocity[1] * Ahead_Time,
-		Local_Origin[2] + Velocity[2] * Ahead_Time + Head_Z
-	};
-	Autowall_Trace_Structure Trace_Ahead;
-	Autowall_Trace_Line_World(Enemy_Eye, Ahead_Head, &Trace_Ahead);
-	return Trace_Ahead.Fraction >= 0.98f;
+    if (Interface_Cover_Lag.Integer == 0 || !Defense_Vector_Valid(velocity, 4000.f)
+        || std::hypot(velocity[0], velocity[1]) < 130.f) return false;
+    const auto peek = Defense_Runtime_Peek(local, origin, Local_Networked_Origin, velocity, interval);
+    return peek.Send();
 }
 
 void Fakelag_Decide(void* Local_Player, float* Local_Origin, float* Local_Previous_Origin, float* Velocity, __int32 Choked_Commands, __int8& Send_Packet, __int8& Force_Send_Packet, Fakelag_Structure* Fakelag)
@@ -100,47 +70,26 @@ void Fakelag_Decide(void* Local_Player, float* Local_Origin, float* Local_Previo
 
 		const __int32 Classic_Minimum = std::clamp(Interface_Minimum_Choked_Commands.Integer, 0, Classic_Config_Max);
 
-		static __int32 Classic_Group_Cap = 14;
-		// r12.9.28: the lengths of my last two packet groups (Anti_Aim_Classic.hpp Classic_Group_Rhythm), and for the log how
-		// many fast groups repeated the one before
-		static Classic_Group_Rhythm Classic_Rhythm;
-		static unsigned __int32 Rhythm_Groups, Rhythm_Repeats;
+		// r12.9.35 (Anti_Aim_Classic.hpp Classic_Packet_Start): the one classic packet policy. A fast group ends at the
+		// 64-unit break (one command more only to avoid repeating the last length); a slow group (standing, ground, slow air)
+		// holds Maximum, alternating 20/21. The mid-choke caps, the latency budget (4-9 command groups at a 180-220 ms round
+		// trip: 39% head hits standing), the per-shooter extra choke and the peek send are gone from this path.
+		static Classic_Packet_State Classic_Packets;
+		static Classic_Packet_Group Classic_Group;
 		const auto* Classic_Clock = *(Global_Variables_Structure**)607726732;
 		const float Classic_Speed = __builtin_hypotf(Velocity[0], Velocity[1]);
-		// r12.9.33 (Anti_Aim_Classic.hpp Classic_Full_Choke_Target): long groups at every speed, no 64-unit send
-		// r12.9.34 (Anti_Aim_Classic.hpp Classic_Adaptive_Fast_Group): mode 2 decides at each group's start whether this
-		// group ends at the 64-unit break (fast) or is held near the maximum (slow, standing)
-		static bool Classic_Group_Fast = false;
-		const __int32 Classic_Full_Mode = Interface_Classic_Full_Choke.Integer;
-		if (Classic_Full_Mode != 2) Classic_Group_Fast = false;
-		else if (Choked_Commands == 0)
-			Classic_Group_Fast = Classic_Clock && Classic_Adaptive_Fast_Group(Classic_Speed, Classic_Clock->Interval_Per_Tick,
-				Classic_Break_Margin(Prediction_Origin_Margin(Classic_Clock->Real_Time)), Classic_Config_Max);
-		const bool Classic_Full = Classic_Full_Mode == 1 || (Classic_Full_Mode == 2 && !Classic_Group_Fast);
-
-		if (Classic_Full || Classic_Full_Mode == 2) Classic_Group_Cap = Classic_Config_Max;
-		else if (Choked_Commands == 0 || Classic_Group_Cap > Classic_Config_Max || Classic_Group_Cap < Classic_Minimum
-			|| (Interface_Classic_Mid_Choke.Integer == 1 && Classic_Speed >= 480.f && Classic_Group_Cap < (std::min)(14, Classic_Config_Max)))
-		{
-			if (Interface_Classic_Mid_Choke.Integer == 1 && Classic_Config_Max > 0)
-			{
-				const __int32 Learned_Limit = Interface_Break_Lag_Maximum.Integer > 0
-					? Interface_Break_Lag_Maximum.Integer
-					: (std::max)(Break_Lag_Current(Classic_Clock ? Classic_Clock->Real_Time : 0.f, Classic_Speed),
-						Classic_Speed >= 480.f ? 14 : 7);
-				Classic_Group_Cap = Classic_Adaptive_Group_Cap(Classic_Speed,
-					Classic_Clock ? Classic_Clock->Interval_Per_Tick : 0.01f,
-					Classic_Minimum, Classic_Config_Max, Learned_Limit, Choke_Random_U32());
-			}
-			else
-			{
-				Classic_Group_Cap = Classic_Config_Max;
-			}
-		}
-		const __int32 Classic_Maximum = (Interface_Alternative.Integer & Interface_Hide_Shot.Integer) == 1 && Classic_Group_Cap >= 3
-			? (std::min)(Classic_Group_Cap, (std::max)(Classic_Minimum, Classic_Config_Max - 1))
-			: Classic_Group_Cap;
-		// Keep Hide_Shot headroom bounded strictly within the active Classic_Maximum ceiling.
+		const float Classic_Interval = Classic_Clock ? Classic_Clock->Interval_Per_Tick : 0.f;
+		const float Classic_Now = Classic_Clock ? Classic_Clock->Real_Time : 0.f;
+		// Tightened break-LC margin (max 5.5 u instead of 16 u) avoids extra frozen air ticks per packet.
+		const float Classic_Margin = Classic_Break_Margin(Prediction_Origin_Margin(Classic_Now));
+		// Hide_Shot keeps one command of headroom under the configured maximum
+		const __int32 Classic_Maximum = (Interface_Alternative.Integer & Interface_Hide_Shot.Integer) == 1 && Classic_Config_Max >= 3
+			? (std::max)(Classic_Minimum, Classic_Config_Max - 1)
+			: Classic_Config_Max;
+		if (Choked_Commands == 0)
+			Classic_Group = Classic_Packet_Start(Classic_Packets, Classic_Speed, Classic_Interval, Classic_Margin, Classic_Maximum, Classic_Minimum);
+		const bool Classic_Full = !Classic_Group.Fast;
+		const __int32 Classic_Target = std::clamp(Classic_Group.Target, Classic_Minimum, Classic_Maximum);
 		const __int32 Hide_Room = (Interface_Alternative.Integer & Interface_Hide_Shot.Integer) == 1 ? Classic_Maximum : 0;
 
 		Byte_Manager::Copy_Bytes(1, Fakelag->Previous_Networked_Origin, sizeof(Fakelag->Previous_Networked_Origin), Local_Networked_Origin);
@@ -148,11 +97,29 @@ void Fakelag_Decide(void* Local_Player, float* Local_Origin, float* Local_Previo
 		Fakelag->Hide_Shot_Active = (Interface_Alternative.Integer & Interface_Hide_Shot.Integer) == 1
 			&& Choked_Commands < Hide_Room;
 
-		Fakelag->Planned_Choke = Classic_Maximum;
+		Fakelag->Planned_Choke = Classic_Full ? Classic_Target
+			: Classic_Packet_Fast_Planned(Classic_Speed, Classic_Interval, Classic_Margin, Classic_Group.Avoid_Length, Classic_Minimum, Classic_Maximum);
 
 		Fakelag->Controlled = false;
 
 		Fakelag->Predicted_Send_Packet = 0;
+
+		// CLASSIC PACKETS log (every 10 s): what the policy sent, by group kind
+		static unsigned __int32 Log_Fast, Log_Slow, Log_Shot, Log_Fast_Sum, Log_Slow_Sum, Log_Flips_Base;
+		static __int32 Log_Fast_Min = 99, Log_Fast_Max, Log_Slow_Min = 99, Log_Slow_Max;
+		static float Log_Time;
+		if (Classic_Now >= Log_Time + 10.f || Classic_Now < Log_Time)
+		{
+			if (Log_Fast + Log_Slow + Log_Shot != 0)
+				Statistics_Log("CLASSIC PACKETS -> fast groups %u (avg %.1f, %d-%d choked) | slow groups %u (avg %.1f, %d-%d choked) | shot sends %u | fast/slow switches %u | maximum %d",
+					Log_Fast, Log_Fast ? (float)Log_Fast_Sum / Log_Fast : 0.f, Log_Fast ? Log_Fast_Min : 0, Log_Fast_Max,
+					Log_Slow, Log_Slow ? (float)Log_Slow_Sum / Log_Slow : 0.f, Log_Slow ? Log_Slow_Min : 0, Log_Slow_Max,
+					Log_Shot, Classic_Packets.Flips - Log_Flips_Base, Classic_Maximum);
+			Log_Fast = Log_Slow = Log_Shot = Log_Fast_Sum = Log_Slow_Sum = 0;
+			Log_Fast_Min = Log_Slow_Min = 99; Log_Fast_Max = Log_Slow_Max = 0;
+			Log_Flips_Base = Classic_Packets.Flips;
+			Log_Time = Classic_Now;
+		}
 
 		if (Interface_Alternative.Integer == 1 && Force_Send_Packet == 1)
 		{
@@ -164,106 +131,53 @@ void Fakelag_Decide(void* Local_Player, float* Local_Origin, float* Local_Previo
 
 			Fakelag_Send_Reason = 2;
 
-			Classic_Rhythm.Note_Send(Choked_Commands);
+			Classic_Packets.Note_Send(Choked_Commands);
+
+			Log_Shot += 1;
 
 			return;
 		}
 
 		Force_Send_Packet = 0;
 
-		// r8: 0..Anti_Aim_Classic_Jitter extra commands once the group is past 64 units, drawn at each group's start
-		// (Anti_Aim_Classic.hpp). 0 is the old source's send on the first command past 64 units.
-
-		static __int32 Classic_Extra_Left;
-		static __int32 Classic_Full_Target = -1;
-
-		if (Classic_Full && (Choked_Commands == 0 || Classic_Full_Target < Classic_Minimum || Classic_Full_Target > Classic_Maximum))
-			Classic_Full_Target = Classic_Full_Choke_Target(Classic_Minimum, Classic_Maximum, Classic_Rhythm.Last, Choke_Random_U32());
-
-		if (Choked_Commands == 0 && !Classic_Full)
-		{
-			// r12.9.16: the faced shooter's learned level (Anti_Bruteforce.hpp), capped by Anti_Aim_Classic_Jitter.
-			// When moving fast in air/bhop (>= 305 u/s), add occasional 0..1 extra tick cycle jitter when enabled so
-			// fixed break lengths do not feed enemy Rhythm_Lead packet predictors.
-			const __int32 Classic_Jitter = Anti_Aim_Classic_Jitter_For(Classic_Pitch_Target);
-			const unsigned int Rng = Choke_Random_U32();
-			// r12.9.28: fast, the extra commands also keep this group's length off the last one's (Classic_Group_Extra)
-			Classic_Extra_Left = Classic_Group_Extra(Classic_Rhythm, Classic_Speed, Classic_Clock->Interval_Per_Tick,
-				Classic_Break_Margin(Prediction_Origin_Margin(Classic_Clock->Real_Time)), Classic_Minimum, Classic_Maximum,
-				Classic_Jitter, Interface_Anti_Aim_Classic_Jitter.Integer, Rng);
-		}
-
-		// Tightened break-LC margin (max 5.5 u instead of 16 u) avoids extra frozen air ticks per packet.
-		const float Classic_Margin = Classic_Break_Margin(Prediction_Origin_Margin(Classic_Clock->Real_Time));
-		// r12.9.29: fast, a group never repeats the length of the one before (Classic_Choke_Decide Avoid_Length), even
-		// when the speed moved since Classic_Group_Extra drew this group's extra commands
-		const __int32 Classic_Avoid_Length = Classic_Speed >= 305.f && Interface_Anti_Aim_Classic_Jitter.Integer >= 1
-			&& Classic_Clock->Interval_Per_Tick > 0.f && Classic_Clock->Interval_Per_Tick <= 0.1f ? Classic_Rhythm.Last : -1;
-		if (Classic_Full) Fakelag->Planned_Choke = Classic_Full_Target;
-		else if (Classic_Speed >= 305.f && Classic_Clock->Interval_Per_Tick > 0.f)
-		{
-			const int Break_Ticks = static_cast<int>(std::ceil((64.f + Classic_Margin) / (Classic_Speed * Classic_Clock->Interval_Per_Tick)));
-			int Planned = Break_Ticks + Classic_Extra_Left;
-			if (Classic_Avoid_Length >= 0 && Planned - 1 == Classic_Avoid_Length) Planned += 1;
-			Fakelag->Planned_Choke = std::clamp(Planned, Classic_Minimum, Classic_Maximum);
-		}
-
+		// A slow group sends at its target, or earlier once it has itself moved past the break (a takeoff that sped up
+		// mid-group): fast air never sits frozen 14-21 commands (33% head hits per shot in that bucket)
 		const Classic_Choke_Result Classic = Classic_Full
-			? Classic_Full_Choke_Decide(Choked_Commands, Classic_Full_Target, Local_Origin, Local_Networked_Origin)
-			: Classic_Choke_Decide(Choked_Commands, Classic_Minimum, Classic_Maximum, Local_Previous_Origin, Local_Origin, Local_Networked_Origin, &Classic_Extra_Left, Classic_Margin, Classic_Avoid_Length);
+			? Classic_Choke_Decide(Choked_Commands, Classic_Minimum, Classic_Target, Local_Previous_Origin, Local_Origin, Local_Networked_Origin,
+				nullptr, Classic_Margin, -1)
+			: Classic_Choke_Decide(Choked_Commands, Classic_Minimum, Classic_Maximum, Local_Previous_Origin, Local_Origin, Local_Networked_Origin,
+				nullptr, Classic_Margin, Classic_Group.Avoid_Length);
 
+		Fakelag->Classic_Cause = Classic_Classify_Send(Classic.Send, Classic_Full, Choked_Commands, Classic_Maximum);
+		Fakelag->Classic_Maximum = Classic_Maximum;
+		if (Fakelag->Classic_Cause == Classic_Distance_Break)
 		{
-			static unsigned __int32 Break_Sends, Cap_Sends;
-			static float Break_Distance, Break_Margin_Sum, Break_Margin_Maximum, Break_Log_Time;
-			if (Classic.Send)
-			{
-				const float X = Local_Origin[0] - Fakelag->Previous_Networked_Origin[0], Y = Local_Origin[1] - Fakelag->Previous_Networked_Origin[1], Z = Local_Origin[2] - Fakelag->Previous_Networked_Origin[2];
-				if (Choked_Commands < Classic_Maximum)
-				{
-					Break_Sends += 1;
-					Break_Distance += __builtin_sqrtf(X * X + Y * Y + Z * Z);
-					Break_Margin_Sum += Classic_Margin;
-					Break_Margin_Maximum = (std::max)(Break_Margin_Maximum, Classic_Margin);
-				}
-				else Cap_Sends += 1;
-			}
-			if (Classic_Clock->Real_Time >= Break_Log_Time + 10.f || Classic_Clock->Real_Time < Break_Log_Time)
-			{
-				if (Break_Sends + Cap_Sends != 0)
-					Statistics_Log("FAKELAG BREAK -> sends past 64 units %u (avg %.1f units, margin avg %.2f max %.2f from origin corrections) | sends at the %d-command cap %u | fast groups %u, same length as the one before %u",
-						Break_Sends, Break_Sends ? Break_Distance / Break_Sends : 0.f, Break_Sends ? Break_Margin_Sum / Break_Sends : 0.f, Break_Margin_Maximum, Classic_Maximum, Cap_Sends, Rhythm_Groups, Rhythm_Repeats);
-				Break_Sends = Cap_Sends = 0;
-				Rhythm_Groups = Rhythm_Repeats = 0;
-				Break_Distance = Break_Margin_Sum = Break_Margin_Maximum = 0.f;
-				Break_Log_Time = Classic_Clock->Real_Time;
-			}
+			const float X = Local_Origin[0] - Fakelag->Previous_Networked_Origin[0], Y = Local_Origin[1] - Fakelag->Previous_Networked_Origin[1], Z = Local_Origin[2] - Fakelag->Previous_Networked_Origin[2];
+			Fakelag->Classic_Break_Distance = __builtin_sqrtf(X * X + Y * Y + Z * Z);
+			Fakelag->Classic_Break_Margin = Classic_Margin;
 		}
 
-		bool Peek_Reset = false;
-		if (Interface_Classic_Peek_Send.Integer == 1 && !Classic.Send && Choked_Commands >= max(Classic_Minimum, 4) && Choked_Commands + 2 < Classic_Maximum)
-		{
-			const float Classic_Interval = (*(Global_Variables_Structure**)607726732)->Interval_Per_Tick;
-			Peek_Reset = Fakelag_Peek_Trigger(Local_Player, Local_Origin, Velocity, Classic_Interval);
-			if (Peek_Reset)
-			{
-				Byte_Manager::Copy_Bytes(1, Local_Networked_Origin, sizeof(Local_Networked_Origin), Local_Origin);
-			}
-		}
-
-		Send_Packet = (Classic.Send || Peek_Reset) ? 1 : 0;
-		Fakelag_Send_Reason = Classic.Send ? 1 : Peek_Reset ? 5 : 0;
+		Send_Packet = Classic.Send ? 1 : 0;
+		Fakelag_Send_Reason = Classic.Send ? 1 : 0;
 
 		if (Send_Packet != 0)
 		{
-			if (Classic_Speed >= 305.f)
+			if (Classic_Group.Fast)
 			{
-				Rhythm_Groups += 1;
-				Rhythm_Repeats += Classic_Rhythm.Last == Choked_Commands ? 1u : 0u;
+				Fakelag->Classic_Fast_Send = true;
+				Fakelag->Classic_Repeated = Classic_Packets.Last_Length == Choked_Commands;
+				Log_Fast += 1; Log_Fast_Sum += Choked_Commands;
+				Log_Fast_Min = (std::min)(Log_Fast_Min, Choked_Commands); Log_Fast_Max = (std::max)(Log_Fast_Max, Choked_Commands);
 			}
-			Classic_Rhythm.Note_Send(Choked_Commands);
+			else
+			{
+				Log_Slow += 1; Log_Slow_Sum += Choked_Commands;
+				Log_Slow_Min = (std::min)(Log_Slow_Min, Choked_Commands); Log_Slow_Max = (std::max)(Log_Slow_Max, Choked_Commands);
+			}
+			Classic_Packets.Note_Send(Choked_Commands);
 		}
 
-		Fakelag->Predicted_Send_Packet = (Classic.Predicted_Send || Peek_Reset) ? 1 : 0;
+		Fakelag->Predicted_Send_Packet = Classic.Predicted_Send ? 1 : 0;
 
 		return;
 	}
@@ -432,74 +346,13 @@ void Fakelag_Decide(void* Local_Player, float* Local_Origin, float* Local_Previo
 
 	if (Interface_Cover_Lag.Integer == 1 && Cover_Needed == 1)
 	{
-		auto Seen = [&](float* Origin) -> __int8
-		{
-			__int32 Enemy_Number = 1;
-
-			Traverse_Enemies_Label:
-			{
-				void* Enemy = *(void**)((unsigned __int32)607973860 + ((Enemy_Number - 4097) << 4));
-
-				if (Enemy != nullptr)
-				{
-					if (Enemy != Local_Player)
-					{
-						if (*(__int8*)((unsigned __int32)Enemy + 135) == 0)
-						{
-							if (*(__int32*)((unsigned __int32)Enemy + 144) != *(__int32*)((unsigned __int32)Local_Player + 144))
-							{
-								if (*(__int8*)((unsigned __int32)Enemy + 320) == 0)
-								{
-									float* Enemy_Origin = (float*)((unsigned __int32)Enemy + 668);
-
-									float Enemy_Eye[3] = { Enemy_Origin[0], Enemy_Origin[1], Enemy_Origin[2] + 64.f };
-
-									// My head, chest and shins
-
-									float Heights[3] = { 60.f, 36.f, 10.f };
-
-									for (float Height : Heights)
-									{
-										float Point[3] = { Origin[0], Origin[1], Origin[2] + Height };
-
-										Autowall_Trace_Structure Trace;
-
-										Autowall_Trace_Line(Enemy_Eye, Point, Enemy, &Trace);
-
-										if (Trace.Fraction == 1.f || Trace.Entity == Local_Player)
-										{
-											return 1;
-										}
-									}
-								}
-							}
-						}
-					}
-				}
-
-				if (Enemy_Number != (*(Global_Variables_Structure**)607726732)->Maximum_Clients)
-				{
-					Enemy_Number += 1;
-
-					goto Traverse_Enemies_Label;
-				}
-			}
-
-			return 0;
-		};
-
-		if (Seen(Local_Origin) == 1)
-		{
-			Cover_Hold = Seen(Local_Networked_Origin) == 0;
-		}
-		else
-		{
-			float Ahead = (*(Global_Variables_Structure**)607726732)->Interval_Per_Tick * 2.f;
-
-			float Next_Origin[3] = { Local_Origin[0] + Velocity[0] * Ahead, Local_Origin[1] + Velocity[1] * Ahead, Local_Origin[2] + Velocity[2] * Ahead };
-
-			Cover_Send = Seen(Next_Origin);
-		}
+        const auto peek = Defense_Runtime_Peek(Local_Player, Local_Origin, Local_Networked_Origin,
+            Velocity, Defense_Globals->Interval_Per_Tick);
+        if (peek.Known)
+        {
+            Cover_Hold = peek.Hold();
+            Cover_Send = peek.Send();
+        }
 	}
 
 	if (Interface_Alternative.Integer == 0)

@@ -1,0 +1,3 @@
+#include "../../src/movement/Circle_Turn_Search.hpp"
+#include <cstdio>
+int main(){for(float nz:{1.f,-1.f}){Adaptive_Circle_Input i;i.Velocity[0]=900;i.Velocity[2]=nz>0?-96:104;int n=0;auto tr=[&](auto,auto,float,float,Adaptive_Circle_Trace& h){h.Fraction=++n<=2?.25f:.75f;h.Normal_Z=n<=2?nz:0;return true;}; Adaptive_Circle_Plan p; Adaptive_Circle_Budget b;Adaptive_Circle_Forecast<true>(i,1,[](auto,int){return Adaptive_Circle_Control{};},tr,b,p);printf("nz %.0f clear %.6f failure %d\n",nz,p.Clear_Time,p.Failure);}} 

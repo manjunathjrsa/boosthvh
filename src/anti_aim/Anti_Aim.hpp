@@ -21,6 +21,7 @@
 
 #include "Anti_Aim_Patterns.hpp"
 #include "Anti_Aim_Classic.hpp"
+#include "Defense_Sampling_Runtime.hpp"
 
 Anti_Aim_Patterns Anti_Aim_Pattern_State;
 
@@ -359,89 +360,8 @@ __int8 Anti_Aim_Compute_Base(void* Local_Player, float* Local_Origin, float View
 
 	if (Interface_Freestanding.Integer == 1 && Anti_Aim_Freestand_Mode != 2)
 	{
-        using Get_Weapon_Type = void*(__thiscall*)(void* Entity);
-        void* Primary_Weapon = Get_Weapon_Type(604036352)(Primary);
-        int Side = Anti_Aim_Cover.Side;
-        if (!Anti_Aim_Cover.Matches(Global_Variables->Real_Time, Local_Origin, Primary_Origin, Primary, Primary_Weapon, Primary_Yaw))
-        {
-		float Enemy_Eye[3] = { Primary_Origin[0], Primary_Origin[1], Primary_Origin[2] + 64.f };
-
-		float Left_Yaw = (Primary_Yaw + 90.f) * 3.1415927f / 180.f;
-
-		float Left[2] = { __builtin_cosf(Left_Yaw) * 20.f, __builtin_sinf(Left_Yaw) * 20.f };
-
-		float Left_Point[3] = { My_Head[0] + Left[0], My_Head[1] + Left[1], My_Head[2] };
-
-		float Right_Point[3] = { My_Head[0] - Left[0], My_Head[1] - Left[1], My_Head[2] };
-
-		Autowall_Trace_Structure Left_Trace;
-
-		Autowall_Trace_Line_World(Enemy_Eye, Left_Point, &Left_Trace);
-
-		Autowall_Trace_Structure Right_Trace;
-
-		Autowall_Trace_Line_World(Enemy_Eye, Right_Point, &Right_Trace);
-
-		__int8 Left_Hidden = Left_Trace.Fraction < 1.f;
-
-		__int8 Right_Hidden = Right_Trace.Fraction < 1.f;
-
-        Side = 0;
-
-		// Prefer the side with less bullet damage after the primary threat's weapon penetrates the cover. The stop
-		// distance form traces the world up to the prospective head point, so it also works before the model actually
-		// occupies that anti-aim pose. Fall back to the binary visibility test if no weapon is available.
-
-		if (Primary_Weapon != nullptr)
-		{
-			auto Incoming_Damage = [&](float* Point) -> float
-			{
-				float Direction[3] = { Point[0] - Enemy_Eye[0], Point[1] - Enemy_Eye[1], Point[2] - Enemy_Eye[2] };
-
-				float Distance = __builtin_sqrtf(Direction[0] * Direction[0] + Direction[1] * Direction[1] + Direction[2] * Direction[2]);
-
-				if (Distance < 1.f)
-				{
-					return 1e30f;
-				}
-
-				Direction[0] /= Distance;
-				Direction[1] /= Distance;
-				Direction[2] /= Distance;
-
-				__int32 Group = 0;
-
-				__int8 Penetrated = 0;
-
-				return Autowall_Damage(Enemy_Eye, Direction, Primary, Primary_Weapon, Local_Player, &Group, &Penetrated, Distance);
-			};
-
-			float Left_Damage = Incoming_Damage(Left_Point);
-
-			float Right_Damage = Incoming_Damage(Right_Point);
-
-			if (Left_Damage + 3.f < Right_Damage)
-			{
-				Side = 1;
-			}
-			else if (Right_Damage + 3.f < Left_Damage)
-			{
-				Side = 2;
-			}
-		}
-
-		if (Side == 0 && Left_Hidden == 1 && Right_Hidden == 0)
-		{
-			Side = 1;
-		}
-
-		if (Side == 0 && Right_Hidden == 1 && Left_Hidden == 0)
-		{
-			Side = 2;
-		}
-        Anti_Aim_Cover.Store(Global_Variables->Real_Time, Local_Origin, Primary_Origin, Primary, Primary_Weapon, Primary_Yaw);
-        Anti_Aim_Cover.Side = Side;
-        }
+        const int selected = Defense_Runtime_Cover(Local_Player, Local_Origin, Primary_Number);
+        const int Side = selected > 0 ? 1 : selected < 0 ? 2 : 0;
 
 		if (Side != 0)
 		{
@@ -503,42 +423,8 @@ __int8 Anti_Aim_Compute_Base(void* Local_Player, float* Local_Origin, float View
 	return 1;
 }
 
-// Choked-side-only edge cover selection: finds which side hides the real head behind wall geometry relative to
-// Anti_Aim_Primary without rotating Sent Eye Yaw (keeps eye yaw steady while tucking desync into cover).
+// The hidden and visible freestanding paths share geometry and damage samples.
 inline int Anti_Aim_Hidden_Cover_Side(void* Local_Player, const float* Local_Origin)
 {
-	if (!Local_Player || !Local_Origin || Anti_Aim_Primary <= 0 || Anti_Aim_Primary >= 65) return 0;
-	void* Threat = *(void**)((unsigned __int32)607973860 + ((Anti_Aim_Primary - 4097) << 4));
-	if (!Threat || Threat == Local_Player || *(__int8*)((unsigned __int32)Threat + 135) != 0
-		|| *(__int8*)((unsigned __int32)Threat + 320) != 0)
-		return 0;
-
-	Global_Variables_Structure* Global_Variables = *(Global_Variables_Structure**)607726732;
-	if (!Global_Variables) return 0;
-
-	const float* Threat_Origin = (const float*)((unsigned __int32)Threat + 668);
-	const float Dx = Threat_Origin[0] - Local_Origin[0];
-	const float Dy = Threat_Origin[1] - Local_Origin[1];
-	const float Len = __builtin_hypotf(Dx, Dy);
-	if (Len < 16.f) return 0;
-
-	const float Bearing = __builtin_atan2f(Dy, Dx) * 57.29578f;
-	if (!Anti_Aim_Hidden_Cover.Matches(Global_Variables->Real_Time, Local_Origin, Threat_Origin, Threat, nullptr, Bearing))
-	{
-		const float Head_Z = Local_Origin[2] + ((*(__int32*)((unsigned __int32)Local_Player + 692) & 2) ? 46.f : 64.f);
-		const float Left_X = (-Dy / Len) * 20.f;
-		const float Left_Y = (Dx / Len) * 20.f;
-		float Enemy_Eye[3] = { Threat_Origin[0], Threat_Origin[1], Threat_Origin[2] + 64.f };
-		float Left_Pt[3] = { Local_Origin[0] + Left_X, Local_Origin[1] + Left_Y, Head_Z };
-		float Right_Pt[3] = { Local_Origin[0] - Left_X, Local_Origin[1] - Left_Y, Head_Z };
-		Autowall_Trace_Structure Trace_L, Trace_R;
-		Autowall_Trace_Line_World(Enemy_Eye, Left_Pt, &Trace_L);
-		Autowall_Trace_Line_World(Enemy_Eye, Right_Pt, &Trace_R);
-		int Side = 0;
-		if (Trace_L.Fraction < 0.98f && Trace_L.Fraction + 0.10f < Trace_R.Fraction) Side = 1;
-		else if (Trace_R.Fraction < 0.98f && Trace_R.Fraction + 0.10f < Trace_L.Fraction) Side = -1;
-		Anti_Aim_Hidden_Cover.Store(Global_Variables->Real_Time, Local_Origin, Threat_Origin, Threat, nullptr, Bearing);
-		Anti_Aim_Hidden_Cover.Side = Side;
-	}
-	return Anti_Aim_Hidden_Cover.Side;
+    return Defense_Runtime_Cover(Local_Player, Local_Origin, Anti_Aim_Primary);
 }

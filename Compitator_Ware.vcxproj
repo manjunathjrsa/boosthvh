@@ -149,6 +149,9 @@
     <ClInclude Include="src\aim\Lag_Records.hpp" />
     <ClInclude Include="src\anti_aim\Anti_Aim.hpp" />
     <ClInclude Include="src\movement\Strafe.hpp" />
+    <ClInclude Include="src\movement\Circle_Turn_Search.hpp" />
+    <ClInclude Include="src\anti_aim\Defense_Sampling.hpp" />
+    <ClInclude Include="src\anti_aim\Defense_Sampling_Runtime.hpp" />
     <ClInclude Include="src\core\Extended_Interface.hpp" />
     <ClInclude Include="src\prediction\Compute_Torso_Rotation.hpp" />
     <ClInclude Include="src\render\Draw_Crosshair.hpp" />

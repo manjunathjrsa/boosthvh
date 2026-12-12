@@ -551,6 +551,22 @@ struct Classic_Group_Rhythm
     }
 };
 
+// Diagnostic only: classify classic sends by the path that selected them, not by displacement alone.
+enum Classic_Send_Cause { Classic_No_Send, Classic_Distance_Break, Classic_Full_Target, Classic_Choke_Cap };
+
+inline Classic_Send_Cause Classic_Classify_Send(bool Send, bool Full, int Choked, int Maximum)
+{
+    if (!Send) return Classic_No_Send;
+    if (Full) return Classic_Full_Target;
+    return Choked < Maximum ? Classic_Distance_Break : Classic_Choke_Cap;
+}
+
+// Aimbot (Hide Shot included) and burst processing can replace the fakelag decision before submission.
+inline Classic_Send_Cause Classic_Final_Send_Cause(Classic_Send_Cause Planned, bool Final_Send, int Send_Reason)
+{
+    return Final_Send && Send_Reason == 1 ? Planned : Classic_No_Send;
+}
+
 // r12.9.33 full choke (Classic_Full_Choke 1, the default). The 64-unit break send ended fast groups after 4-6 commands
 // and Classic_Mid_Choke capped slow ones at 3-6 (12-11 log: 2/3 of packets carried 4-7 choked commands, caps moving
 // 4/5/6/8): long groups at every speed instead. A group's length is drawn at its start from the top of the range,
@@ -606,6 +622,75 @@ inline bool Classic_Adaptive_Fast_Group(float Speed, float Interval, float Margi
 {
     const int Natural = Classic_Natural_Choked(Speed, Interval, Margin, 0);
     return Natural >= 0 && Natural + 3 <= std::clamp(Maximum, 0, 21);
+}
+
+// r12.9.35 the one classic packet policy (Fakelag.hpp). Head hits per enemy shot at me, 12-09..12-12 logs (darkniger,
+// NIGHT1717, tiktok): standing 4-7 choked 39.1% (23 shots) against 14-21 choked 6.2% (16); air under 600 u/s with
+// lag compensation intact 1-3 choked 40.7%, 4-7 25.0%; air 600+ broken 4-7 8.5% (744), 8-13 12.8% (86), 14-21 33% (15).
+// The classic sessions that held 20-21 when slow and sent at the break when fast took 6.2% (darkniger) and 6.8%
+// (NIGHT1717); the latency budget that capped slow groups at 4-9 commands and the r4 pipeline (4.4 choked) took 40%.
+//   Fast group (its break fits with room): send on the first command whose own end is past 64 + margin; one command
+//     more only when the send would repeat the last group's length. No per-shooter extra, no caps under Maximum.
+//   Slow group (standing, ground, slow air): Maximum, alternating with Maximum - 1 so no two lengths repeat.
+//   Hysteresis, decided only at a group's start: fast from natural + 3 <= Maximum, back to slow only when
+//   natural + 1 > Maximum, so a speed near the line does not swap 5-command and 21-command groups every packet.
+struct Classic_Packet_State
+{
+    bool Fast = false;
+
+    int Last_Length = -1;
+
+    unsigned int Flips = 0;
+
+    void Reset() { *this = {}; }
+
+    // A packet was sent after Length choked commands
+    void Note_Send(int Length) { Last_Length = Length; }
+};
+
+struct Classic_Packet_Group
+{
+    bool Fast = false;
+
+    // Slow groups: the choked commands before the send. Fast groups: -1 (the break decides)
+    int Target = -1;
+
+    // Fast groups: the length the send must not repeat (Classic_Choke_Decide Avoid_Length), -1 none
+    int Avoid_Length = -1;
+};
+
+inline Classic_Packet_Group Classic_Packet_Start(Classic_Packet_State& State, float Speed, float Interval, float Margin,
+    int Maximum, int Minimum = 0)
+{
+    Maximum = std::clamp(Maximum, 0, 21);
+    Minimum = std::clamp(Minimum, 0, Maximum);
+    const int Natural = Classic_Natural_Choked(Speed, Interval, Margin, 0);
+    bool Fast = false;
+    if (Natural >= 0) Fast = State.Fast ? Natural + 1 <= Maximum : Natural + 3 <= Maximum;
+    if (Fast != State.Fast) State.Flips += 1;
+    State.Fast = Fast;
+
+    Classic_Packet_Group Group;
+    Group.Fast = Fast;
+    if (Fast)
+    {
+        Group.Avoid_Length = State.Last_Length;
+        return Group;
+    }
+    int Target = Maximum;
+    if (State.Last_Length == Maximum && Maximum - 1 >= Minimum) Target = Maximum - 1;
+    Group.Target = Target;
+    return Group;
+}
+
+// The planned length a fast group will carry at this speed (for Planned_Choke and the log), never past Maximum
+inline int Classic_Packet_Fast_Planned(float Speed, float Interval, float Margin, int Avoid_Length, int Minimum, int Maximum)
+{
+    Maximum = std::clamp(Maximum, 0, 21);
+    int Planned = Classic_Natural_Choked(Speed, Interval, Margin, 0);
+    if (Planned < 0) return Maximum;
+    if (Avoid_Length >= 0 && Planned == Avoid_Length) Planned += 1;
+    return std::clamp(Planned, (std::min)(Minimum, Maximum), Maximum);
 }
 
 // The extra commands of a group about to start (Fakelag.hpp). Learned_Level: the faced shooter's level

@@ -146,6 +146,15 @@
     <ClInclude Include="src\movement\Setup_Move.hpp">
       <Filter>src\movement</Filter>
     </ClInclude>
+    <ClInclude Include="src\anti_aim\Defense_Sampling.hpp">
+      <Filter>src\anti_aim</Filter>
+    </ClInclude>
+    <ClInclude Include="src\anti_aim\Defense_Sampling_Runtime.hpp">
+      <Filter>src\anti_aim</Filter>
+    </ClInclude>
+    <ClInclude Include="src\movement\Circle_Turn_Search.hpp">
+      <Filter>src\movement</Filter>
+    </ClInclude>
     <ClInclude Include="src\movement\Strafe.hpp">
       <Filter>src\movement</Filter>
     </ClInclude>

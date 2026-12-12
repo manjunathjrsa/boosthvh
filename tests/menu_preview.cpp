@@ -394,12 +394,12 @@ int main()
         Interface_Structure* expected[] = {
             &Interface_Extrapolate_Recent_Curve, &Interface_Anti_Aim_Roll,
             &Interface_AA_Model_Mode, &Interface_AA_Model_Air_Mode,
-            &Interface_AA_Model_Prefix_Mode, &Interface_Circle_Strafe_Variation
+            &Interface_AA_Model_Prefix_Mode, &Interface_Circle_Strafe
         };
         const char* names[] = {
             "Extrapolate_Recent_Curve", "Anti_Aim_Roll",
             "AA_Model_Mode", "AA_Model_Air_Mode",
-            "AA_Model_Prefix_Mode", "Circle_Strafe_Variation"
+            "AA_Model_Prefix_Mode", "Circle_Strafe"
         };
         for (int k = 0; k < 6; ++k)
             V7_Register_Setting(expected[k], names[k], "0", nullptr);

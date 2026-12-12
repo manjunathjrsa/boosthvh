@@ -936,7 +936,7 @@ void Anti_Bruteforce_Record_Eye(float Time, float* Position)
 
 // Shortest distance between the bullet path (Start -> End) and any of my recent eye positions
 
-float Anti_Bruteforce_Bullet_Distance(float Time, float* Start, float* End)
+float Anti_Bruteforce_Bullet_Distance(float Time, float* Start, float* End, float Center = -1.f, float Uncertainty = .15f)
 {
 	float Segment[3] =
 	{
@@ -965,7 +965,8 @@ float Anti_Bruteforce_Bullet_Distance(float Time, float* Start, float* End)
 			{
 				if (Entry->Time <= Time)
 				{
-					if (Time - Entry->Time <= Anti_Bruteforce_Eye_Window)
+					if (Time - Entry->Time <= Anti_Bruteforce_Eye_Window
+                            && (Center < 0.f || std::fabs(Entry->Time - Center) <= Uncertainty))
 					{
 						float* Position = Entry->Position;
 

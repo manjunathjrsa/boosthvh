@@ -1,0 +1,47 @@
+--- pre-task/src/diagnostics/Statistics.hpp
++++ src/diagnostics/Statistics.hpp
+@@ -1235,7 +1235,7 @@
+ 
+ 		if (Age >= 0.f && Age <= 1.5f)
+ 		{
+-			snprintf(Text, Size, "%s, state %.0f ms before death", Statistics_Alive_State_Text, Age * 1000.f);
++			snprintf(Text, Size, "%s, cached sample age %.0f ms", Statistics_Alive_State_Text, Age * 1000.f);
+ 
+ 			return;
+ 		}
+@@ -2648,7 +2648,7 @@
+ 
+ 	Statistics_Format_Speed_Before(Speed_Text, sizeof(Speed_Text));
+ 
+-	Statistics_Log("SHOT AT ME -> %s (#%d) | %s | my anti-aim angle when he fired %s | %s%s", Name, Enemy, Result_Text, Angle_Text, State_Text, Speed_Text);
++	Statistics_Log("SHOT AT ME -> %s (#%d) | %s | legacy arm estimate %s | %s%s", Name, Enemy, Result_Text, Angle_Text, State_Text, Speed_Text);
+ }
+ 
+ void Statistics_On_Hurt_By(__int32 Enemy, __int32 Hitgroup, __int32 Damage)
+@@ -2689,7 +2689,7 @@
+ 
+ 	Statistics_Format_Speed_Before(Speed_Text, sizeof(Speed_Text));
+ 
+-	Statistics_Log("HURT BY    -> %s (#%d) | my anti-aim angle when he fired %s | %s, %d dmg | %s%s", Name, Enemy, Angle_Text, Statistics_Hitgroup_Name(Hitgroup), Damage, State_Text, Speed_Text);
++	Statistics_Log("HURT BY    -> %s (#%d) | legacy arm estimate %s | %s, %d dmg | %s%s", Name, Enemy, Angle_Text, Statistics_Hitgroup_Name(Hitgroup), Damage, State_Text, Speed_Text);
+ }
+ 
+ void Statistics_On_Killed_By(__int32 Enemy, __int8 Headshot)
+@@ -2706,7 +2706,7 @@
+ 
+ 	Statistics_Format_Angle(Angle_Text, sizeof(Angle_Text), Statistics_Last_Hurt_Has_Angle, Statistics_Last_Hurt_Angle);
+ 
+-	Statistics_Log("KILLED BY  -> %s (#%d) | my anti-aim angle when he fired %s | %s", Name, Enemy, Angle_Text, Headshot == 1 ? "headshot" : "body");
++	Statistics_Log("KILLED BY  -> %s (#%d) | legacy arm estimate %s | %s", Name, Enemy, Angle_Text, Headshot == 1 ? "headshot" : "body");
+ }
+ 
+ // Performance: how long the cheat's own work takes, and the game's frame rate.
+@@ -3055,7 +3055,7 @@
+ 		}
+ 	}
+ 
+-	Statistics_Print("Anti-aim (enemy shots that passed near me or hit me, per Anti_Bruteforce angle)");
++	Statistics_Print("Anti-aim (enemy shots that passed near me or hit me, per legacy arm estimate)");
+ 
+ 	Statistics_Print("              state  angle  fired   hurt   head deaths  hurt%%  head%%");
+ 

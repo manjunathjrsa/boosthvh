@@ -29,7 +29,7 @@ struct Adaptive_Circle_Plan
 {
     int Side = 1;
     float Strength = 1.f, Clear_Time = 0.f, Launch_Offset = 0.f;
-    int Traces = 0, Candidates = 0, Failure = 0; // 1 solid start, 2 invalid trace, 3 wall, 4 ceiling, 5 landing sweep
+    int Traces = 0, Candidates = 0, Failure = 0; // 1 solid start, 2 invalid trace, 3 wall, 4 ceiling, 5 landing sweep, 6 speed loss
     bool Complete = false, Blocked = false, Limited = false;
     // Where the forecast ended (the horizon, or the last clear command before an obstruction)
     float End_Position[3]{}, End_Velocity[3]{};
@@ -108,10 +108,11 @@ struct Adaptive_Circle_Budget
 
 // Forecast of one steering policy over `ticks` commands: Steer(velocity) returns the command for a given velocity. Four-tick
 // swept envelopes conserve native queries; if an envelope touches geometry its individual ticks are refined with the exact
-// hull. Shared by the circle strafe (constant side and strength) and the bhop strafe (tracks a target heading).
-template <typename Steer, typename Trace>
+// hull. Indexed policies receive the simulated command index, including during refinement;
+// velocity-relative policies keep the original one-argument interface.
+template <bool Indexed = false, typename Steer, typename Trace>
 inline bool Adaptive_Circle_Forecast(const Adaptive_Circle_Input& in, int ticks, Steer steer, Trace& trace,
-    Adaptive_Circle_Budget& budget, Adaptive_Circle_Plan& path)
+    Adaptive_Circle_Budget& budget, Adaptive_Circle_Plan& path, float minimum_speed = 0.f)
 {
     auto sweep = [&](const float* from, const float* to, float height, float padding, Adaptive_Circle_Trace& hit)
     {
@@ -137,16 +138,21 @@ inline bool Adaptive_Circle_Forecast(const Adaptive_Circle_Input& in, int ticks,
         const int group = (std::min)(4, ticks - completed);
         float points[5][3], speeds[5][3];
         for (int axis = 0; axis < 3; ++axis) { points[0][axis] = position[axis]; speeds[0][axis] = velocity[axis]; }
-        auto integrate = [&](const float* from, const float* start_velocity, float* end, float* next_velocity)
+        auto integrate = [&](const float* from, const float* start_velocity, float* end, float* next_velocity, int tick)
         {
             for (int axis = 0; axis < 3; ++axis) next_velocity[axis] = start_velocity[axis];
-            Adaptive_Circle_Accelerate(in, steer(start_velocity), next_velocity);
+            if constexpr (Indexed) Adaptive_Circle_Accelerate(in, steer(start_velocity, tick), next_velocity);
+            else Adaptive_Circle_Accelerate(in, steer(start_velocity), next_velocity);
             next_velocity[2] -= 400.f * in.Interval;
             for (int axis = 0; axis < 3; ++axis) end[axis] = from[axis] + next_velocity[axis] * in.Interval;
             next_velocity[2] -= 400.f * in.Interval;
         };
         for (int step = 1; step <= group; ++step)
-            integrate(points[step-1], speeds[step-1], points[step], speeds[step]);
+            integrate(points[step-1], speeds[step-1], points[step], speeds[step], completed + step - 1);
+        bool speed_lost = false;
+        for (int step = 1; step <= group; ++step)
+            speed_lost = speed_lost || std::hypot(speeds[step][0], speeds[step][1]) < minimum_speed;
+        if (speed_lost) { path.Blocked = true; path.Failure = 6; break; }
         float padding = 0.f, lower = 0.f, upper = 0.f;
         for (int step = 1; step < group; ++step)
             for (int axis = 0; axis < 3; ++axis)
@@ -172,7 +178,7 @@ inline bool Adaptive_Circle_Forecast(const Adaptive_Circle_Input& in, int ticks,
         for (int step = 0; step < group && !path.Blocked && !budget.Limited; ++step)
         {
             float end[3], next_velocity[3];
-            integrate(position, velocity, end, next_velocity);
+            integrate(position, velocity, end, next_velocity, completed);
             Adaptive_Circle_Trace hit;
             if (!sweep(position, end, in.Height, 0.f, hit)) break;
             if (!valid(hit) || hit.Solid) { path.Blocked = true; path.Failure = hit.Solid ? 1 : 2; break; }
@@ -189,8 +195,26 @@ inline bool Adaptive_Circle_Forecast(const Adaptive_Circle_Input& in, int ticks,
                     position[2] += hit.Normal_Z < 0.f ? -.03125f : .03125f;
                     const float normal[3] = {Prediction_Time_Finite(hit.Normal_X) ? hit.Normal_X : 0.f,
                         Prediction_Time_Finite(hit.Normal_Y) ? hit.Normal_Y : 0.f, hit.Normal_Z};
+                    // Clip the mid-tick velocity before applying the second gravity half-step.
+                    if constexpr (Indexed) next_velocity[2] += 400.f * in.Interval;
                     const float into = next_velocity[0] * normal[0] + next_velocity[1] * normal[1] + next_velocity[2] * normal[2];
                     if (into < 0.f) for (int axis = 0; axis < 3; ++axis) next_velocity[axis] -= normal[axis] * into;
+                    if constexpr (Indexed)
+                    {
+                        const float remaining = (1.f - hit.Fraction) * in.Interval;
+                        for (int axis = 0; axis < 3; ++axis) end[axis] = position[axis] + remaining * next_velocity[axis];
+                        Adaptive_Circle_Trace slide;
+                        if (!sweep(position, end, in.Height, 0.f, slide)) break;
+                        if (!valid(slide) || slide.Solid || slide.Fraction < 1.f)
+                        {
+                            path.Clear_Time += hit.Fraction * in.Interval;
+                            if (valid(slide) && !slide.Solid) path.Clear_Time += remaining * slide.Fraction;
+                            path.Blocked = true; path.Failure = slide.Solid ? 1 : !valid(slide) ? 2 : 3;
+                            break;
+                        }
+                        for (int axis = 0; axis < 3; ++axis) position[axis] = end[axis];
+                        next_velocity[2] -= 400.f * in.Interval;
+                    }
                     for (int axis = 0; axis < 3; ++axis) velocity[axis] = next_velocity[axis];
                     ++completed; path.Clear_Time += in.Interval;
                     continue;
@@ -201,7 +225,13 @@ inline bool Adaptive_Circle_Forecast(const Adaptive_Circle_Input& in, int ticks,
                 Adaptive_Circle_Trace remainder;
                 if (!sweep(position, landed_end, in.Height, 0.f, remainder)) break;
                 if (!valid(remainder) || remainder.Solid || remainder.Fraction < 1.f)
-                { path.Blocked = true; path.Failure = 5; break; }
+                {
+                    path.Clear_Time += hit.Fraction * in.Interval;
+                    if (valid(remainder) && !remainder.Solid)
+                        path.Clear_Time += (1.f - hit.Fraction) * in.Interval * remainder.Fraction;
+                    path.Blocked = true; path.Failure = 5;
+                    break;
+                }
                 for (int axis = 0; axis < 3; ++axis) { position[axis] = landed_end[axis]; velocity[axis] = next_velocity[axis]; }
                 velocity[2] = 301.993377f;
             }

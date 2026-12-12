@@ -45,6 +45,60 @@ int main()
         if (result.Send) break;
     }
 
+    // Diagnostic cause follows the selected path: a standing full target below the cap is not a 64-unit break.
+    unsigned int break_sends = 0, full_sends = 0, cap_sends = 0;
+    auto count = [&](Classic_Send_Cause cause)
+    {
+        break_sends += cause == Classic_Distance_Break;
+        full_sends += cause == Classic_Full_Target;
+        cap_sends += cause == Classic_Choke_Cap;
+    };
+    float still_networked[3] = {};
+    const float still[3] = {};
+    const int still_target = Classic_Full_Choke_Target(2, 21, -1, 0u); // 19, strictly below the 21 cap
+    assert(still_target == 19);
+    for (int choked = 0; choked <= still_target; ++choked)
+    {
+        const auto result = Classic_Full_Choke_Decide(choked, still_target, still, still_networked);
+        count(Classic_Classify_Send(result.Send, true, choked, 21));
+    }
+    assert(break_sends == 0 && full_sends == 1 && cap_sends == 0);
+    assert(still_networked[0] == 0.f);
+
+    // Fast mode-2 group uses the distance decision; a threshold-crossing send below the cap is a break.
+    float fast_networked[3] = {};
+    for (int choked = 0; choked < 21; ++choked)
+    {
+        const float previous[3] = {choked * 15.f, 0.f, 0.f};
+        const float current[3] = {(choked + 1) * 15.f, 0.f, 0.f};
+        const auto result = Classic_Choke_Decide(choked, 2, 21, previous, current, fast_networked, nullptr, .5f);
+        count(Classic_Classify_Send(result.Send, false, choked, 21));
+        if (result.Send) { assert(current[0] > 64.5f); break; }
+    }
+    assert(break_sends == 1 && full_sends == 1 && cap_sends == 0);
+    const auto full_cap = Classic_Full_Choke_Decide(21, 21, still, still_networked);
+    count(Classic_Classify_Send(full_cap.Send, true, 21, 21));
+    assert(break_sends == 1 && full_sends == 2 && cap_sends == 0);
+    const auto fast_cap = Classic_Choke_Decide(21, 2, 21, still, still, fast_networked, nullptr, .5f);
+    count(Classic_Classify_Send(fast_cap.Send, false, 21, 21));
+    assert(break_sends == 1 && full_sends == 2 && cap_sends == 1);
+
+    // Fakelag plans a full-target send at 18 (max 20); Hide Shot later chokes the same command.
+    // Count only at the final submission decision, and never relabel a shot/peek send as a group send.
+    float hidden_networked[3] = {};
+    const auto hidden = Classic_Full_Choke_Decide(18, 18, still, hidden_networked);
+    const auto planned = Classic_Classify_Send(hidden.Send, true, 18, 20);
+    assert(planned == Classic_Full_Target);
+    count(Classic_Final_Send_Cause(planned, false, 1)); // Hide Shot sets Send_Packet = 0
+    assert(break_sends == 1 && full_sends == 2 && cap_sends == 1);
+    count(Classic_Final_Send_Cause(planned, true, 2)); // a shot replaced the group send
+    assert(break_sends == 1 && full_sends == 2 && cap_sends == 1);
+    count(Classic_Final_Send_Cause(planned, true, 1)); // no override: actual group send
+    assert(break_sends == 1 && full_sends == 3 && cap_sends == 1);
+    count(Classic_Final_Send_Cause(Classic_Distance_Break, false, 1));
+    count(Classic_Final_Send_Cause(Classic_Choke_Cap, true, 1));
+    assert(break_sends == 1 && full_sends == 3 && cap_sends == 2);
+
     // r12.9.34 mode 2: a group whose break fits with 3 commands to spare ends at the break, any other is held long
     const float tick66 = 1.f / 66.f, tick100 = .01f;
     assert(Classic_Adaptive_Fast_Group(1280.f, tick66, 0.f, 21));  // tiktok's bhop speed: 4 commands break

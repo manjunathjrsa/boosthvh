@@ -49,6 +49,33 @@ $Results = @()
 foreach ($Source in Get-ChildItem $Tests -Filter *.cpp | Sort-Object Name) {
     $Name = $Source.BaseName
     if ($Only.Count -and $Only -notcontains $Name) { continue }
+    if ($Name -eq 'shot_attribution') {
+        # Compile the real handlers in an isolated fixture, without the rest of the game DLL.
+        $Statistics = Get-Content (Join-Path $Root 'src\diagnostics\Statistics.hpp') -Raw
+        $Parts = @()
+        foreach ($Symbol in @('Statistics_Pending_Count', 'Statistics_Pending_At', 'Statistics_Has_Events',
+            'Statistics_Find_Serial', 'Statistics_On_Ray', 'Statistics_On_Local_Impact', 'Statistics_On_Local_Hurt', 'Statistics_On_Local_Kill',
+            'Statistics_Format_Angle', 'Statistics_Hitgroup_Name', 'Statistics_Move_State_Name', 'Statistics_Find_Anti_Aim',
+            'Statistics_Format_My_State', 'Statistics_Anti_Aim_Angle', 'Statistics_On_Shot_At_Me',
+            'Statistics_On_Hurt_By', 'Statistics_On_Killed_By')) {
+            $Match = [regex]::Match($Statistics, '(?m)^\s*[^\r\n{};]+\b' + $Symbol + '\([^;{}]*\)\s*\{.*?^\}', 'Singleline')
+            if (-not $Match.Success) { throw "Cannot extract $Symbol" }
+            $Parts += $Match.Value
+        }
+        $Start = $Statistics.IndexOf('void Statistics_Finalize_Shot()')
+        $End = $Statistics.IndexOf('Statistics_Resolver_Structure* Entry =', $Start)
+        if ($Start -lt 0 -or $End -lt 0) { throw 'Cannot extract finalization gate' }
+        $Parts += $Statistics.Substring($Start, $End - $Start) + "`n}"
+        $Start = $Statistics.IndexOf('if (Died_Before_Run == 1)', $End)
+        $End = $Statistics.IndexOf('// With no feedback', $Start)
+        if ($Start -lt 0 -or $End -lt 0) { throw 'Cannot extract unknown result wording' }
+        $Parts += 'void Test_Unknown_Result(int Died_Before_Run, char (&Result)[96]) {' + $Statistics.Substring($Start, $End - $Start) + "`n}"
+        $Start = $Statistics.IndexOf('Statistics_Print("Anti-aim (')
+        $End = $Statistics.IndexOf('Statistics_Print("My shots by target choke', $Start)
+        if ($Start -lt 0 -or $End -lt 0) { throw 'Cannot extract anti-aim table formatting' }
+        $Parts += 'void Test_Anti_Aim_Table() { int Number = 0;' + $Statistics.Substring($Start, $End - $Start) + "`n}"
+        Set-Content (Join-Path $Out 'shot_attribution_subject.hpp') ($Parts -join "`n")
+    }
     $Text = Get-Content $Source.FullName -Raw
     $Has_Main = $Text -match '\bint\s+main\s*\('
     $Exe = Join-Path $Out "$Name.exe"

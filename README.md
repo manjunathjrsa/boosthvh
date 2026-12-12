@@ -1,5 +1,11 @@
 # COMPITATOR WARE
 
+Default defense now uses Predictive defense with shared cover/peek sampling; Classic AA is off. The saved default profile matches the compiled settings.
+
+Cover/peek sampling, event-aligned impact feedback and the Classic latency budget are implemented; see [the implementation notes](docs/DEFENSE_SAMPLING_IMPLEMENTATION.md).
+
+The circle strafe now uses a Samoware-style constant-turn simulation search. See [the replacement notes](docs/CIRCLE_TURN_SEARCH.md) for behavior, validation and limits.
+
 The working source and the release CPL identify as **v7.6.1-r12.9.8** (the r12.7.9 combat code plus a visuals pack: per-element ESP, an on-screen event log with miss reasons, local indicators and an optional hit sound), carrying r12.7.9's fire-priority global AA, alternate head points and default extrapolated resolver mode 2; private choked-side selection with independent sent yaw and adaptive high-ping group ceilings; weighted global AA feedback, resolver exploration and curved-path calibration; circle wall recovery and stable tight turns; tighter adaptive circle strafe with longer swept lookahead; latency-aware backtracking, interpolation tick alignment, submitted animation reference and a high-ping packet budget; shared global AA; strict head only at every health level; resolver angles start from their logged rates; shots held until their packet breaks lag compensation; enemies with a frozen simulation time are shot again; slow jumps held while an enemy sees me), with the classic anti-aim and fakelag from the old Segregation source enabled by default (`Anti_Aim_Classic 1`). r12.1 tests the r12 changes one at a time, starting with `Classic_Mid_Choke`. r6 keeps it on while no enemy is sent. r10 learns a fake pitch from close extrapolated passes and remembers it by player name, sends a fake-up pitch, and holds slow takeoffs in sight. r9 keeps the pitch learned for an enemy's fake pitch through round starts. r8 adds 0-2 random extra choked commands past 64 units to the classic fakelag. r7 learns which side each shooter hits less, and lets the resolver learn from shots at lag-comp breakers. The r4 predictive-defense pipeline is still in the build and comes back with `Anti_Aim_Classic 0`. The saved v7.6.1 BEST build remains available for rollback.
 
 - [Current CPL](Release/Compitator_Ware.cpl)

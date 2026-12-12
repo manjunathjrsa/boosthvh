@@ -150,12 +150,11 @@ namespace Boost_Combat_Policy
 		return Reason == Miss_Resolver || Reason == Miss_Unknown;
 	}
 
-	// r7 (Resolver_Extrapolated): an extrapolated head-aimed shot says something about his angle only when it hit him.
-	// A head hit confirms the angle; a body hit means the bullet reached him but his head wasn't where the angle put
-	// it. A plain miss can be a path error, so it stays out, as before.
-	inline bool Resolver_Extrapolated_Relevant(bool Body_Aim, bool Damaged)
+	// Extrapolated body contact cannot isolate yaw from position, pitch or pose error.
+	// Only a registered head hit confirms the selected angle; misses remain excluded.
+	inline bool Resolver_Extrapolated_Relevant(bool Body_Aim, bool Damaged, bool Head_Hit)
 	{
-		return !Body_Aim && Damaged;
+		return !Body_Aim && Damaged && Head_Hit;
 	}
 
 	// r12.5 (Resolver_Angle_Prior): the head-hit chance an angle starts with before he was shot at it. Record shots,

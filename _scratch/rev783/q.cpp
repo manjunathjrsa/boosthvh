@@ -1,0 +1,3 @@
+#include "Circle_Turn_Search.hpp"
+#include <cstdio>
+int main(){for(int angle:{0,90,-90,180})for(int cap:{15,384}){Adaptive_Circle_Input i;i.Velocity[0]=900;i.Air_Accelerate=1000;Circle_Turn_State s;s.Active=s.Expected=true;s.Expected_Position[0]=10;s.Yaw=angle;int zero=0;for(int j=0;j<200;j++){int n=0;auto p=s.Choose(i,[&](auto...){return ++n<=cap;});zero+=i.Velocity[1]==0;if(!j)printf("%d %d calls %d limited %d delta %.3f ",angle,cap,n,p.Path.Limited,p.Delta);Adaptive_Circle_Accelerate(i,p.Control,i.Velocity);for(int k=0;k<3;k++)i.Origin[k]=s.Expected_Position[k];}printf("coast %d vy %.2f\n",zero,i.Velocity[1]);}}

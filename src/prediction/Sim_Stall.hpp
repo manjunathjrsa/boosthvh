@@ -233,7 +233,8 @@ struct Snapshot_Clock_Check
     // True when Valid changed
     bool Observe(float Sample, float Interval)
     {
-        if (!(Sample > -1.f && Sample < 1.f)) return false;
+        if (!Prediction_Time_Finite(Sample) || !Prediction_Time_Finite(Interval)
+            || Interval <= 0.f || Interval > .1f || !(Sample > -1.f && Sample < 1.f)) return false;
 
         Offset = Samples == 0 ? Sample : Offset + 0.05f * (Sample - Offset);
 

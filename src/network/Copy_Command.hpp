@@ -45,6 +45,19 @@ void* Original_Copy_Command_Caller;
 void __thiscall Redirected_Copy_Command(void* Unknown_Parameter, Command_Structure* Command)
 {
     V7_Command_Start = V7_Now_Ms();
+    // r12.9.35: classic is the only anti-aim. The r4 desync pipeline took 40% head hits per enemy shot (darkniger,
+    // 12-12) against 6.2-6.8% for classic; a saved config can no longer route there (Fakelag.hpp Classic_Packet_Start)
+    if (Interface_Anti_Aim_Classic.Integer != 1)
+    {
+        static bool Classic_Only_Logged = false;
+        if (!Classic_Only_Logged)
+        {
+            Statistics_Log("AA MODE -> classic only (saved Anti_Aim_Classic %d ignored)", Interface_Anti_Aim_Classic.Integer);
+            Classic_Only_Logged = true;
+        }
+        Interface_Anti_Aim_Classic.Integer = 1;
+        Interface_Anti_Aim_Classic.Floating_Point = 1.f;
+    }
     V7_Command = {Command->Command_Number, V7_Shift.In_Burst ? V7_Shift.Id : 0,
         V7_Shift.In_Burst ? V7_Shift.Ordinal : 0, 0, V7_Shift.In_Burst};
 	double Perf_Start = Statistics_Perf_Now();
@@ -1757,6 +1770,39 @@ void __thiscall Redirected_Copy_Command(void* Unknown_Parameter, Command_Structu
             Defense_Control_Calls = 0; Defense_Control_Time = Defense_Control_Max = 0.;
             Next_Control_Log = Global_Variables->Real_Time + 5.f;
         }
+
+		// Count classic causes only after Aimbot, Hide Shot and burst have made the final packet decision.
+		if (Interface_Anti_Aim_Classic.Integer == 1)
+		{
+			static unsigned __int32 Break_Sends, Full_Target_Sends, Cap_Sends, Rhythm_Groups, Rhythm_Repeats;
+			static float Break_Distance, Break_Margin_Sum, Break_Margin_Maximum, Break_Log_Time;
+			const Classic_Send_Cause Cause = Classic_Final_Send_Cause(Fakelag.Classic_Cause, Send_Packet != 0, Fakelag_Send_Reason);
+			if (Cause == Classic_Full_Target) ++Full_Target_Sends;
+			else if (Cause == Classic_Distance_Break)
+			{
+				++Break_Sends;
+				Break_Distance += Fakelag.Classic_Break_Distance;
+				Break_Margin_Sum += Fakelag.Classic_Break_Margin;
+				Break_Margin_Maximum = (std::max)(Break_Margin_Maximum, Fakelag.Classic_Break_Margin);
+			}
+			else if (Cause == Classic_Choke_Cap) ++Cap_Sends;
+			if (Send_Packet != 0 && Fakelag.Classic_Fast_Send)
+			{
+				++Rhythm_Groups;
+				Rhythm_Repeats += Fakelag.Classic_Repeated ? 1u : 0u;
+			}
+			const float Now = Global_Variables->Real_Time;
+			if (Now >= Break_Log_Time + 10.f || Now < Break_Log_Time)
+			{
+				if (Break_Sends + Full_Target_Sends + Cap_Sends != 0)
+					Statistics_Log("FAKELAG BREAK -> sends past 64 units %u (avg %.1f units, margin avg %.2f max %.2f from origin corrections) | full target sends %u | sends at the %d-command cap %u | fast groups %u, same length as the one before %u",
+						Break_Sends, Break_Sends ? Break_Distance / Break_Sends : 0.f, Break_Sends ? Break_Margin_Sum / Break_Sends : 0.f, Break_Margin_Maximum, Full_Target_Sends, Fakelag.Classic_Maximum, Cap_Sends, Rhythm_Groups, Rhythm_Repeats);
+				Break_Sends = Full_Target_Sends = Cap_Sends = 0;
+				Rhythm_Groups = Rhythm_Repeats = 0;
+				Break_Distance = Break_Margin_Sum = Break_Margin_Maximum = 0.f;
+				Break_Log_Time = Now;
+			}
+		}
 
 		// r12.9.33: what ended each packet group, and its length (FAKELAG SENDS, every 10 s)
 		{

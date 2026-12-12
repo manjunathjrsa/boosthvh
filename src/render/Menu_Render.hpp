@@ -50,8 +50,7 @@ const wchar_t* Menu_Description(const Menu_Item_Structure& item)
     if (item.Interface == &Interface_Pitch_Arm_Keep) return L"A fake pitch's learned head height survives freeze time; 0 = r8.";
     if (item.Interface == &Interface_Resolver_Extrapolated) return L"1: shared table. 2: separate extrapolated yaw table with Aim_Height targeting.";
     if (item.Interface == &Interface_Anti_Aim_Always) return L"Off: no anti-aim while no enemy is sent (old source).";
-    if (item.Interface == &Interface_Circle_Strafe) return L"Checks circle turns with a swept player hull and uses wall normals to hold a brief escape direction when blocked.";
-    if (item.Interface == &Interface_Circle_Strafe_Variation) return L"Varies the turn rate when the predicted player hull path stays clear.";
+    if (item.Interface == &Interface_Circle_Strafe) return L"Simulates turn rates ahead and chooses a clear path that preserves speed. Hold the circle key to use.";
     if (item.Interface == &Interface_Fake_Duck) return L"Active while the key is held, including during bhop. Defaults to Left Ctrl.";
     if (item.Interface == &Interface_Fake_Clone) return L"179.91 dual-pitch adaptation on all headshots (even fast) plus Classic/Desync decoy separation.";
     if (item.Interface == &Interface_Fake_Clone_Yaw) return L"Diagonal decoy angle used when Classic AA (Segregation) is turned off.";

@@ -44,6 +44,7 @@ constexpr float Defense_Steer(float feet, float target, float interval)
 struct Defense_Animation_Controller
 {
     float Feet = 0.f, Last_Eye = 0.f, Last_Worst_Error = 0.f, Radius = 12.f;
+    float Hypotheses[4]{};
     unsigned int Command = 0, Session = 0, Epoch = 0;
     bool Valid = false;
     constexpr void Reset() { *this = {}; }
@@ -53,6 +54,8 @@ struct Defense_Animation_Controller
         {
             Feet = Last_Eye = Defense_Wrap(native_feet);
             Radius = 12.f;
+            Hypotheses[0] = Defense_Wrap(Feet - Radius); Hypotheses[1] = Defense_Wrap(Feet + Radius);
+            Hypotheses[2] = Hypotheses[3] = Feet;
         }
         Command = command; Session = session; Epoch = epoch; Valid = true;
     }
@@ -78,11 +81,10 @@ struct Defense_Animation_Controller
         // Every hypothesis receives the SAME planned commands. The planner
         // cannot pretend to know which seed/rate is correct in future ticks.
         float worst = 0.f;
-        const float shifts[5] = {0.f, -Radius, Radius, 0.f, 0.f};
         constexpr float rates[5] = {720.f, 720.f, 720.f, 612.f, 828.f};
         for (int hypothesis = 0; hypothesis < 5; ++hypothesis)
         {
-            float feet = Defense_Wrap(Feet + shifts[hypothesis]);
+            float feet = hypothesis == 0 ? Feet : Hypotheses[hypothesis - 1];
             for (int step = 0; step < count; ++step)
                 feet = Defense_Turn(feet, goals[step], interval, rates[hypothesis]);
             feet = Defense_Turn(feet, base, interval, rates[hypothesis]);
@@ -120,12 +122,11 @@ struct Defense_Animation_Controller
     }
     constexpr float Final_Error(float eye, float desired, float interval) const
     {
-        const float shifts[5] = {0.f, -Radius, Radius, 0.f, 0.f};
         constexpr float rates[5] = {720.f, 720.f, 720.f, 612.f, 828.f};
         float worst = 0.f;
         for (int i = 0; i < 5; ++i)
         {
-            const float feet = Defense_Turn(Defense_Wrap(Feet + shifts[i]), eye, interval, rates[i]);
+            const float feet = Defense_Turn(i == 0 ? Feet : Hypotheses[i - 1], eye, interval, rates[i]);
             worst = (std::max)(worst, Defense_Abs(Defense_Wrap(feet - eye - desired)));
         }
         return worst;
@@ -137,7 +138,15 @@ struct Defense_Animation_Controller
         float selected = base;
         Last_Worst_Error = Final_Error(base, desired, interval);
         if (Last_Worst_Error <= 12.f) return base;
-        float best = Last_Worst_Error;
+        // A wide uncertainty envelope must not improve its worst hypothesis by
+        // sacrificing the known nominal pose. Penalize nominal errors beyond
+        // the normal landing tolerance while retaining rate/seed robustness.
+        auto nominal_penalty = [&](float eye)
+        {
+            const float error = Defense_Abs(Defense_Wrap(Defense_Turn(Feet, eye, interval) - eye - desired));
+            return 4.f * (std::max)(0.f, error - 10.f);
+        };
+        float best = Last_Worst_Error + nominal_penalty(base);
         for (int i = 0; i < 14; ++i)
         {
             const float eye = i == 13 ? Defense_Wrap(Feet - Defense_Pre_Send(desired, interval))
@@ -145,7 +154,7 @@ struct Defense_Animation_Controller
             const float departure = Defense_Abs(Defense_Wrap(eye - base));
             if (departure > 90.f) continue;
             const float error = Final_Error(eye, desired, interval);
-            const float cost = error + departure * .03f;
+            const float cost = error + departure * .03f + nominal_penalty(eye);
             if (cost + .001f < best)
             { best = cost; selected = eye; Last_Worst_Error = error; }
         }
@@ -162,12 +171,15 @@ struct Defense_Animation_Controller
     {
         const float next = Defense_Turn(Feet, eye, interval);
         float spread = 1.5f; // Model spread only; not a server-pose guarantee.
-        const float possible[4] = {
-            Defense_Turn(Defense_Wrap(Feet - Radius), eye, interval),
-            Defense_Turn(Defense_Wrap(Feet + Radius), eye, interval),
-            Defense_Turn(Feet, eye, interval, 612.f),
-            Defense_Turn(Feet, eye, interval, 828.f)};
-        for (float feet : possible) spread = (std::max)(spread, Defense_Abs(Defense_Wrap(feet - next)));
+        // Propagate each seed/rate hypothesis along its own trajectory. Re-
+        // expanding a radius around every nominal step invents combinations
+        // of incompatible histories and can grow to a full-circle envelope.
+        constexpr float rates[4] = {720.f, 720.f, 612.f, 828.f};
+        for (int i = 0; i < 4; ++i)
+        {
+            Hypotheses[i] = Defense_Turn(Hypotheses[i], eye, interval, rates[i]);
+            spread = (std::max)(spread, Defense_Abs(Defense_Wrap(Hypotheses[i] - next)));
+        }
         Radius = (std::min)(spread, 180.f);
         Feet = next;
         Last_Eye = Defense_Wrap(eye);
